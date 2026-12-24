@@ -1,0 +1,61 @@
+---
+name: compile-and-run
+description: Use when changing how RustBlock compiles, runs, stops, tests or debugs C++ and Python programs, including compiler settings, stack size, sample tests and .INP/.OUT files.
+---
+
+# Compile and run
+
+## Compile command
+Pass arguments as a list to the process, never as one shell string: paths contain spaces and Vietnamese letters.
+
+| Setting | Argument | Default |
+|---|---|---|
+| C++ version | `-std=c++11` … `-std=c++23` | `-std=c++17` |
+| Optimisation | `-O0`, `-O1`, `-O2`, `-O3`, `-Ofast` | `-O2` |
+| Warnings | `-Wall`, `-Wextra`, `-Wshadow` | `-Wall` |
+| Stack memory | see below | 128 MB |
+| Extra options | split like a command line, quotes respected | none |
+
+- `-O2 -std=c++17` is what the site's judge uses, with GCC 9.2. Keep the defaults equal to it.
+- **Debugging is a separate build** with `-O0 -g` in place of the chosen optimisation. Never debug the `-O2` program: steps jump and variables are missing.
+- The settings page shows the real command. Build it with the same function that runs it.
+- Recompile only when the code, the settings or the compiler changed.
+
+## Stack size
+A program that passes the judge must not crash here because of deep recursion.
+
+| System | Argument (128 MB) |
+|---|---|
+| Windows, MinGW GCC | `-Wl,--stack,134217728` |
+| Mac, Apple's compiler | `-Wl,-stack_size,0x8000000` (hexadecimal, a multiple of the page size) |
+
+Test each on its own system with a recursion one million calls deep.
+
+## Compilers
+- **Windows:** the GCC and GDB that come with the installer. The student configures nothing.
+- **Mac:** Apple's command line tools. Without them, offer `xcode-select --install`.
+- Apple's compiler has no `bits/stdc++.h`; RustBlock ships its own. `ext/pb_ds` does not work there: say so in the error, instead of leaving only the compiler's message.
+- `bits/stdc++.h` is slow to compile. A precompiled header may help on slow computers, but it must match the exact compiler and options, so measure before adding it.
+- **Python:** the Python 3 already installed. On Windows, the `python` command may only open the Microsoft Store: check that it really runs.
+
+## Running
+- Run in the file's own folder, so programs that read `.INP` and write `.OUT` work.
+- Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Output panel needs a pseudo-terminal (ConPTY on Windows).
+- **Stop ends the program and everything it started**: a job object on Windows, a process group on Mac.
+- Limit how much output is kept. An endless loop that prints must not fill the memory or freeze the window.
+- Show the exit code, and explain the common crashes (stack overflow, division by zero, memory access).
+
+## Sample tests
+- Stored in `.rustblock/` beside the code.
+- Each run uses a new temporary folder, removed afterwards, also after a crash or Stop. The student's own files are never touched.
+- **Keyboard and screen:** input goes to stdin, stdout is compared.
+- **Files:** write the input as the `.INP` name, run, read the `.OUT` name. `bai1.cpp` starts with `BAI1.INP` and `BAI1.OUT`; both can be changed. A missing `.OUT` file gets its own message, not just "wrong answer".
+- **Comparing:** split both sides on whitespace and compare the words in order, like the site's `tokens` checker.
+- **Results:** pass, wrong answer, too slow, crashed. Compiling does not count towards the time limit (1 second by default).
+- Run tests one after another, because parallel runs distort the times on two cores.
+
+## Debugging
+GDB on Windows, LLDB on Mac, behind one interface in our code. Input comes from the chosen sample test, or is typed if there is none.
+
+## Check a change with
+Paths with spaces and Vietnamese letters · a compile error · a warning only · an endless loop, silent and printing · one million calls deep · output without a final line break · Windows line endings · a missing `.OUT` file.
