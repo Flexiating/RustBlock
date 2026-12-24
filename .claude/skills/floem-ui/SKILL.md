@@ -53,6 +53,15 @@ Use the site's colours, through named theme values in one module. Never write a 
 - Spacing is on a 4 px grid.
 - The logo is a wireframe globe in an open ring. Its paths are in `src/components/shared/logoPaths.ts` in the site's repo; use the small version for icons.
 
+## Designing a screen
+Use the [unslop](../unslop/SKILL.md) skill for every new or restyled screen: audit, direction, then its passes in order. It is written for web pages, so here:
+
+- The direction is already set: a quiet tool for students who write contest code, from the same family as Minhfxb CP. Keep the site's logo, colours and fonts above; they win over the values in unslop.
+- The code is the content. Bars and panels stay quiet, and the richest thing on the screen is the coloured code.
+- Skip hero pictures, generated images, snapshots and story videos.
+- Its CSS and Tailwind examples show the intent. Do the same with Floem styles, and leave out shadows and motion that cost too much on slow computers.
+- Show the owner the audit and a picture of the result before restyling a screen that is already approved.
+
 ## Texts and typing
 - Each text has a key with a Vietnamese and an English version. A missing one must fail the build or a test.
 - Labels and errors of one sentence have no final period.

@@ -11,6 +11,8 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Flo
 |---|---|
 | What to build, what is left out, the plan, keys, settings | [docs/design.md](docs/design.md) |
 | Windows, panels, colours, fonts, texts, anything that uses Floem | [.claude/skills/floem-ui/SKILL.md](.claude/skills/floem-ui/SKILL.md) |
+| Designing or restyling a screen | [.claude/skills/unslop/SKILL.md](.claude/skills/unslop/SKILL.md), together with `floem-ui`, which wins where they differ |
+| A bug, crash, freeze or failing test in RustBlock | [.claude/skills/debugging/SKILL.md](.claude/skills/debugging/SKILL.md), with `engineering:debug` when it is installed |
 | Compiling, running, stopping, sample tests, `.INP`/`.OUT`, compiler settings, debugging | [.claude/skills/compile-and-run/SKILL.md](.claude/skills/compile-and-run/SKILL.md) |
 | A new dependency, or a change to startup, typing, drawing or background work | [.claude/skills/performance-check/SKILL.md](.claude/skills/performance-check/SKILL.md) |
 
@@ -21,7 +23,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Flo
 4. **Stay within the design.** No connection to the site, plugins, Git, remote work or AI features in the first version. Ask the owner before adding something the design leaves out.
 5. **Windows and Mac both count.** Keep code for one system in its own module, and say which systems you tested on.
 6. **No hardcoded UI text.** Every text exists in Vietnamese (the default) and English.
-7. **Licences.** Lapce's code is Apache 2.0: keep its notices and credit it. Never copy code from Zed's editor, which is GPL. RustBlock has no licence yet; the owner chooses it.
+7. **Licences.** Lapce's code is Apache 2.0: keep its notices and credit it. Never copy code from Zed's editor, which is GPL. The `unslop` skill is CC BY 4.0: keep its credit and licence file. RustBlock has no licence yet; the owner chooses it.
 8. **Nothing invented.** Report only measurements and test results you really got.
 9. No secrets in the repo.
 
