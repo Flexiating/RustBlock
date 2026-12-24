@@ -1,6 +1,6 @@
 # RustBlock design and plan
 
-> Draft of 24 December 2026, waiting for the owner's approval. Copied from the [shared document](https://claude.ai/artifact/VY2LN9tfaURaMmUdQUifQM), where it is edited until it is approved; after that, this file is the one to change.
+> Approved by the owner on 25 December 2026. This file is the one to change; ask the owner before changing what it promises.
 
 ## What RustBlock is
 
