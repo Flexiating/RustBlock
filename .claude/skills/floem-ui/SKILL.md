@@ -24,8 +24,9 @@ Floem 0.3 changed most of the API that 0.2 examples use, so examples from memory
 Signals and effects belong to the UI thread and are not `Send` in 0.3. Do slow work on another thread and bring the result back with a sender or `ChannelSignal` (both in `floem::reactive`).
 
 ## Drawing
-- Floem draws with the processor when setting up the graphics card fails. A weak card that starts successfully stays in use.
+- Floem draws with the processor when setting up the graphics card fails. A weak card that starts successfully stays in use. When only a software driver is found, it changes to the processor without any message, so a missing `[Floem]` line proves nothing.
 - `FLOEM_FORCE_TINY_SKIA=1` forces drawing with the processor. Check every visual change both ways.
+- Drawing with the processor repaints the whole window for every change, also for each blink of the cursor (see [the step 1 results](../../../docs/step-1-results.md)). Stop the blinking after a few seconds without typing.
 - Avoid blur, large shadows, and animation that never stops: they are costly without a graphics card.
 - Draw only the rows that are visible in lists and in the editor.
 

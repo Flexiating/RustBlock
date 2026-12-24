@@ -2,7 +2,7 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in a VS Code-style layout, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** the design in [docs/design.md](docs/design.md) is approved. Step 1 is in progress: [spike/](spike/README.md) is a throwaway window that measures Floem. The real app does not exist yet; do not build it on the spike's code.
+**State:** the design in [docs/design.md](docs/design.md) is approved. Step 1 is in progress: [spike/](spike/README.md) is a throwaway window that measures Floem, with the numbers in [docs/step-1-results.md](docs/step-1-results.md). The real app does not exist yet; do not build it on the spike's code.
 
 Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Floem misses the limits in step 1 of the plan, the fallback is Slint.
 

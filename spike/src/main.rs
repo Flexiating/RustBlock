@@ -122,7 +122,14 @@ fn app_view(
     )>,
 ) -> impl IntoView {
     let status = RwSignal::new(String::from("Sẵn sàng"));
-    let editor = TextEditor::new(text);
+    let mut editor = TextEditor::new(text);
+    if let Some(blink) = std::env::var("SPIKE_BLINK_MS")
+        .ok()
+        .and_then(|ms| ms.parse::<u64>().ok())
+    {
+        editor =
+            editor.with_editor_mut(|ed| ed.cursor_info.blink_interval = Rc::new(move || blink));
+    }
     let doc = editor.doc();
     let base = SimpleStylingBuilder::default()
         .wrap(WrapMethod::None)
