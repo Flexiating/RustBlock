@@ -26,6 +26,8 @@ pub struct Debug {
     pub open: RwSignal<HashSet<String>>,
     /// The program was started with typed input.
     pub typed: RwSignal<bool>,
+    /// It goes on from `pause`, and nobody knows yet if only for a moment.
+    moves: RwSignal<bool>,
     steps: RwSignal<u64>,
 }
 
@@ -36,6 +38,7 @@ impl Debug {
             before: RwSignal::new(None),
             open: RwSignal::new(HashSet::new()),
             typed: RwSignal::new(true),
+            moves: RwSignal::new(false),
             steps: RwSignal::new(0),
         }
     }
@@ -49,7 +52,8 @@ impl App {
     /// Starts to debug, or goes on.
     pub fn debug(self, go: Go) {
         if let Job::Debugging(_, debugger) = self.jobs.job.get_untracked() {
-            if self.debug.pause.with_untracked(Option::is_some) {
+            if self.debug.pause.with_untracked(Option::is_some) && !self.debug.moves.get_untracked()
+            {
                 debugger.send(debug::Command::Go(go));
             }
             return;
@@ -107,6 +111,7 @@ impl App {
     fn paused(self, pause: Arc<Pause>) {
         let debug = self.debug;
         debug.steps.update(|n| *n += 1);
+        debug.moves.set(false);
         // Another function of the same pause has other variables, but none that changed.
         let old = debug.pause.get_untracked().or_else(|| debug.before.get_untracked());
         let same_place = |old: &Arc<Pause>| {
@@ -136,12 +141,13 @@ impl App {
         let debug = self.debug;
         let step = debug.steps.get_untracked() + 1;
         debug.steps.set(step);
-        debug.before.set(debug.pause.get_untracked());
-        debug.pause.set(None);
+        debug.moves.set(true);
         Timer::after(STEP, move || {
             if debug.steps.get_untracked() != step || !self.is_debugging() {
                 return;
             }
+            debug.before.set(debug.pause.get_untracked());
+            debug.pause.set(None);
             self.jobs.status.set(Status::Running);
             if let Some(tab) = self.source_tab() {
                 tab.mark(|marks| marks.now = None);
@@ -156,6 +162,7 @@ impl App {
     /// Nothing is debugged any more.
     pub fn clear_debug(self) {
         self.debug.steps.update(|n| *n += 1);
+        self.debug.moves.set(false);
         self.debug.pause.set(None);
         self.debug.before.set(None);
         for tab in self.tabs.get_untracked() {

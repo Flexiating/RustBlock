@@ -206,7 +206,7 @@ fn can_be_stopped_at_any_time() {
             let started = Instant::now();
             bench.running.stop();
             assert!(matches!(bench.next(), Event::Ended(Ending::Stopped, _)), "{tool:?}");
-            assert!(started.elapsed() < Duration::from_secs(5), "{tool:?}");
+            assert!(started.elapsed() < Duration::from_millis(1500), "{tool:?}");
         }
     }
 }
@@ -234,5 +234,20 @@ fn large_arrays_show_their_start_quickly() {
         let took = started.elapsed();
         println!("{tool:?} {took:?}");
         assert!(took < Duration::from_secs(5), "{tool:?} {took:?}");
+    }
+}
+
+#[test]
+fn shows_where_a_division_by_zero_happened() {
+    let code = "int main() {\n    volatile int zero = 0;\n    return 5 / zero;\n}\n";
+    for tool in tools() {
+        let bench = Bench::new(&tool, code, Some(""), &[1000]);
+        let pause = bench.pause();
+        // Apple's processors only have the trap that Clang adds.
+        let wanted = if cfg!(target_os = "macos") { Crash::Trap } else { Crash::DivisionByZero };
+        assert_eq!((pause.crash, line(&pause)), (Some(wanted), 3), "{tool:?}");
+        bench.debugger.send(Command::Go(Go::Continue));
+        let end = bench.next();
+        assert!(matches!(end, Event::Ended(Ending::Crashed(crash, _), _) if crash == wanted));
     }
 }

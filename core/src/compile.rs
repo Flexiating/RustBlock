@@ -219,6 +219,10 @@ fn build_as(
         let mut all = arguments(settings, compiler, system, &headers, &copy, &output);
         // The last one counts. The copy's includes are beside the student's file.
         all.extend(["-O0", "-g", "-iquote", "."].map(OsString::from));
+        // With a reason for the trap, Clang 21 and later give it no line in the code.
+        if system == System::Mac && compiler.family == Family::Clang && compiler.major >= 21 {
+            all.push("-fsanitize-debug-trap-reasons=none".into());
+        }
         all.push(start.into());
         all
     } else {

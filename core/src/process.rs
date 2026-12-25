@@ -33,6 +33,34 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
+/// Ends a program that a debugger holds. On Mac its parent is LLDB's `debugserver`, which would keep
+/// it for two seconds after LLDB is gone.
+pub fn kill_debugged(pid: u32) {
+    #[cfg(target_os = "macos")]
+    if let Some(parent) = about(pid).map(|info| info.pbi_ppid)
+        && about(parent).is_some_and(|info| {
+            info.pbi_comm.iter().map(|c| c.cast_unsigned()).take(11).eq(*b"debugserver")
+        })
+    {
+        // SAFETY: kill only sends a signal.
+        unsafe { libc::kill(parent.cast_signed(), libc::SIGKILL) };
+    }
+    kill_tree(pid);
+}
+
+/// What the system knows about a process. `None` when it is gone.
+#[cfg(target_os = "macos")]
+fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
+    // SAFETY: a zeroed `proc_bsdinfo` is valid.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdinfo>() as i32;
+    let to = (&raw mut info).cast();
+    // SAFETY: `to` leads to a variable of `size` bytes.
+    let filled =
+        unsafe { libc::proc_pidinfo(pid.cast_signed(), libc::PROC_PIDTBSDINFO, 0, to, size) };
+    (filled == size).then_some(info)
+}
+
 /// Programs that crash end at once, without the error window or the report of Windows, which can take
 /// many seconds. Everything started from here on follows this.
 pub fn quiet_crashes() {

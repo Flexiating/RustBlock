@@ -92,7 +92,7 @@ impl Running {
             life.stopped = true;
             process::kill_tree(pid);
             if let Some(pid) = life.debugged.take() {
-                process::kill_tree(pid);
+                process::kill_debugged(pid);
             }
         }
     }
@@ -368,12 +368,20 @@ mod tests {
         let child: i32 = child.and_then(|c| c.parse().ok()).expect("the child's number");
         running.stop();
         assert_eq!(end(&events), Ending::Stopped);
-        let state = std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &child.to_string()])
-            .output()
-            .unwrap();
-        let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
-        assert!(state.is_empty() || state.starts_with('Z'), "{state}");
+        let is_gone = || {
+            let state = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &child.to_string()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+            state.is_empty() || state.starts_with('Z')
+        };
+        // A busy computer needs a moment to end it.
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            is_gone()
+        });
+        assert!(gone);
         running.stop();
     }
 

@@ -203,7 +203,7 @@ impl Link {
         let mut life = self.life.lock().unwrap();
         life.debugged = Some(pid);
         if life.stopped {
-            process::kill_tree(pid);
+            process::kill_debugged(pid);
         }
     }
 }
@@ -321,7 +321,8 @@ pub fn start(
         let stopped = {
             let mut life = life.lock().unwrap();
             let pid = life.pid.take();
-            pid.into_iter().chain(life.debugged.take()).for_each(process::kill_tree);
+            pid.into_iter().for_each(process::kill_tree);
+            life.debugged.take().into_iter().for_each(process::kill_debugged);
             life.stopped
         };
         let _ = child.wait();
@@ -455,6 +456,11 @@ impl Session<'_> {
                         }
                         Some(Happened::Killed(crash)) => return Ok(Ending::Crashed(crash, 0)),
                         Some(Happened::Paused(crash)) => {
+                            // On Mac, a crashed program that goes on only crashes again, at the same
+                            // place and without end.
+                            if let (Some(_), Some(crash)) = (self.crash, crash) {
+                                return Ok(Ending::Crashed(crash, 0));
+                            }
                             if let Some(lines) = waiting.take() {
                                 let _ = self.backend.set_breakpoints(&mut self.link, &lines);
                             }

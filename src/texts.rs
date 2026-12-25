@@ -157,7 +157,8 @@ texts! {
     PASSED: "Đúng", "Passed";
     WRONG: "Sai kết quả", "Wrong answer";
     RAN: "Đã chạy", "Ran";
-    NO_FILE: "Không có tệp {}", "No file {}";
+    NO_FILE: "Không có tệp ra", "No output file";
+    NO_FILE_NAMED: "Chương trình không tạo tệp {}", "The program did not write {}";
     TOO_SLOW: "Quá thời gian", "Too slow";
     CRASHED: "Lỗi khi chạy", "Crashed";
     BAD_EXIT: "Mã thoát {}", "Exit code {}";

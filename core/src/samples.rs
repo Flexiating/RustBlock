@@ -381,7 +381,7 @@ impl End {
         }
         let time = |t: libc::timeval| {
             Duration::from_secs(t.tv_sec.cast_unsigned())
-                + Duration::from_micros(u64::from(t.tv_usec.unsigned_abs() as u32))
+                + Duration::from_micros(t.tv_usec.try_into().unwrap_or(0))
         };
         let crash = libc::WIFSIGNALED(status).then(|| Crash::of_signal(libc::WTERMSIG(status)));
         let code = if crash.is_some() { 0 } else { libc::WEXITSTATUS(status).cast_unsigned() };

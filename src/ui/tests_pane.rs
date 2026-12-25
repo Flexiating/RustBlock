@@ -353,7 +353,7 @@ fn verdict_text(app: App, state: &State) -> String {
         Verdict::Passed => texts::PASSED,
         Verdict::Wrong(_) => texts::WRONG,
         Verdict::Ran => texts::RAN,
-        Verdict::NoFile(name) => return fill(app.t(texts::NO_FILE), &[name]),
+        Verdict::NoFile(_) => texts::NO_FILE,
         Verdict::TooSlow => texts::TOO_SLOW,
         Verdict::Crashed(_) => texts::CRASHED,
         Verdict::BadExit(code) => {
@@ -398,6 +398,10 @@ fn reason(verdict: &Verdict) -> Option<Box<dyn Fn(App) -> String>> {
         Verdict::Crashed(crash) => {
             let crash = *crash;
             Some(Box::new(move |app| app.t(super::panel::crash_text(crash)).into()))
+        }
+        Verdict::NoFile(name) => {
+            let name = name.clone();
+            Some(Box::new(move |app| fill(app.t(texts::NO_FILE_NAMED), &[&name])))
         }
         Verdict::Failed(error) => {
             let error = error.clone();

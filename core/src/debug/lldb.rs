@@ -201,6 +201,8 @@ impl Lldb {
             let name = name.split(" @ ").next().unwrap_or(name).trim_start_matches("::");
             // A mark of the compiler on globals that hold a `string`.
             let name = name.strip_suffix("[abi:cxx11]").unwrap_or(name);
+            // What a function gave back, after stepping out of it.
+            let name = if name == "(Return Value)" { "return" } else { name };
             if depth == 0 {
                 self.asked = 0;
             }
