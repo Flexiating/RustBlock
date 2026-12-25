@@ -30,3 +30,22 @@ After these measurements the layout learned to go farther between two pictures w
 
 `core/src/graph/site.json` holds what the site's own code gives for several graphs: links, layouts, shapes of edges and every step of every algorithm. The tests compare all of it. The page itself was run from the site's source and used by hand next to its code; what differs on purpose is in [the design](design.md).
 
+## Checked on Linux
+
+All 242 tests: every tool, button, key and field of the graph editor is used in a window without a screen. By eye, in both themes, from 1366x768 down to 720x480.
+
+Found on the way and mended: text pasted into a sample test was shown but not kept.
+
+## Checked on Windows
+
+Windows 11 for Arm in Parallels, at 200%, with the graphics card, the x64 program of `4f894df`: drawing, dragging, zooming, BFS step by step and playing, loops and double edges, a drawing as a new sample test, a PNG, a link, the light theme, and the last drawing after a restart. It used no measurable processor time when nothing moved. The keys in the list of compilers and F10 in a menu, which were still open from the step before, work too.
+
+Changed after that and only tried on Linux: fewer pictures where drawing is slow, the layout in the smallest window, and the keyboard going back to the drawing after Enter in a menu.
+
+A loop is always drawn above its node, as on the site, so it can cross an edge that leaves upwards.
+
+## Not checked
+
+- A Mac, a Windows computer with an Intel or AMD processor, and a real slow computer.
+- Saving an SVG through the dialog.
+- Typing Vietnamese with UniKey into the names of nodes.
