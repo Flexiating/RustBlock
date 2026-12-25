@@ -25,6 +25,7 @@ use rustblock_core::{Language, compile, edit, quick_open, samples};
 use crate::commands::Command;
 use crate::debug::Debug;
 use crate::find::{Find, Search};
+use crate::graph::GraphTab;
 use crate::jobs::{JobMessage, Jobs, What};
 use crate::tab::{Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
@@ -102,6 +103,8 @@ pub enum Message {
     Files(PathBuf, Vec<PathBuf>),
     Tools(Tools),
     Job(u64, JobMessage),
+    /// Whether a picture of the graph was written.
+    GraphSaved(bool),
 }
 
 struct Inner {
@@ -156,6 +159,8 @@ pub struct App {
     pub tests_width: RwSignal<f64>,
     /// The watches take the place of the tests while debugging.
     pub watches_width: RwSignal<f64>,
+    /// The graph editor.
+    pub graph: GraphTab,
     inner: RwSignal<Rc<Inner>>,
 }
 
@@ -204,6 +209,7 @@ impl App {
             tests: RwSignal::new(window.tests),
             tests_width: RwSignal::new(window.tests_width),
             watches_width: RwSignal::new(window.watches_width),
+            graph: GraphTab::new(),
             inner: RwSignal::new(Rc::new(inner)),
         };
         app.restore(session);
@@ -306,7 +312,7 @@ impl App {
 
     pub fn show_panel(self, panel: Panel) {
         self.panel.set(panel);
-        self.logs.set(true);
+        Effect::untrack(|| self.logs_now()).set(true);
     }
 
     fn inner(self) -> Rc<Inner> {
@@ -338,6 +344,7 @@ impl App {
             Message::Found(number, hits) => self.search.found(number, hits),
             Message::Tools(tools) => self.tools.set(Some(tools)),
             Message::Job(id, message) => self.job_message(id, message),
+            Message::GraphSaved(saved) => self.graph_saved(saved),
         }
     }
 
@@ -441,13 +448,18 @@ impl App {
         self.focus_editor();
     }
 
-    /// Gives the keyboard to the open file, once its view is there.
+    /// Gives the keyboard to the open file or the graph, once its view is there.
     pub fn focus_editor(self) {
         Timer::next_frame(move || {
-            if self.overlay.with_untracked(Option::is_none)
-                && let Some(tab) = self.active_tab()
-            {
+            if self.overlay.with_untracked(Option::is_some) {
+                return;
+            }
+            if let Some(tab) = self.active_tab() {
                 tab.focus();
+            } else if let Some(canvas) = self.graph.canvas.get_untracked()
+                && Effect::untrack(|| self.graph_in_front())
+            {
+                canvas.request_focus();
             }
         });
     }
@@ -522,7 +534,7 @@ impl App {
         });
     }
 
-    fn dialog_folder(self, dialog: FileDialog) -> FileDialog {
+    pub fn dialog_folder(self, dialog: FileDialog) -> FileDialog {
         match self.folder.get_untracked().filter(|folder| folder.is_dir()) {
             Some(folder) => dialog.force_starting_directory(folder),
             None => dialog,
@@ -668,13 +680,18 @@ impl App {
     }
 
     fn step_tab(self, forward: bool) {
-        let ids: Vec<TabId> =
-            self.tabs.with_untracked(|tabs| tabs.iter().map(|tab| tab.id).collect());
-        let at =
-            self.active.get_untracked().and_then(|id| ids.iter().position(|other| *other == id));
-        if let Some(at) = at {
-            let step = if forward { 1 } else { ids.len() - 1 };
-            self.activate(ids[(at + step) % ids.len()]);
+        let ids =
+            self.tabs.with_untracked(|tabs| tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
+        // The graph editor is the last tab.
+        let graph = self.graph.open.get_untracked().then_some(None);
+        let all: Vec<_> = ids.into_iter().map(Some).chain(graph).collect();
+        let now = self.active.get_untracked();
+        if let Some(at) = all.iter().position(|tab| *tab == now) {
+            let step = if forward { 1 } else { all.len() - 1 };
+            match all[(at + step) % all.len()] {
+                Some(id) => self.activate(id),
+                None => self.show_graph(),
+            }
         }
     }
 
@@ -690,7 +707,8 @@ impl App {
 
     fn snapshot(self) -> Session {
         let tabs = self.tabs.get_untracked();
-        let active = tabs.iter().position(|tab| Some(tab.id) == self.active.get_untracked());
+        let front = self.active.get_untracked().or(self.graph.behind.get_untracked());
+        let active = tabs.iter().position(|tab| Some(tab.id) == front);
         Session {
             folder: self.folder.get_untracked(),
             active: active.unwrap_or(0),
@@ -828,7 +846,10 @@ impl App {
             Command::Save => tab.iter().for_each(|tab| self.save(tab, || {})),
             Command::SaveAll => self.save_all(),
             Command::SaveAs => tab.iter().for_each(|tab| self.save_as(tab, || {})),
-            Command::CloseTab => tab.iter().for_each(|tab| self.close(tab.id)),
+            Command::CloseTab => match &tab {
+                Some(tab) => self.close(tab.id),
+                None => self.close_graph(),
+            },
             Command::NextTab => self.step_tab(true),
             Command::PreviousTab => self.step_tab(false),
             Command::QuickOpen => self.quick_open(""),
@@ -838,6 +859,8 @@ impl App {
             Command::FindInFiles => self.search.show(self),
             Command::FindNext => self.find.step(self, true),
             Command::FindPrevious => self.find.step(self, false),
+            Command::Undo if tab.is_none() => self.graph.undo(),
+            Command::Redo if tab.is_none() => self.graph.redo(),
             Command::Undo => edit(EditorCommand::Edit(EditCommand::Undo)),
             Command::Redo => edit(EditorCommand::Edit(EditCommand::Redo)),
             Command::Cut => edit(EditorCommand::Edit(EditCommand::ClipboardCut)),
@@ -869,8 +892,9 @@ impl App {
             }
             Command::Stop | Command::StopDebugger => self.stop(),
             Command::Sidebar => self.sidebar.update(|open| *open = !*open),
+            Command::GraphEditor => self.show_graph(),
             Command::Panel => {
-                self.logs.update(|open| *open = !*open);
+                Effect::untrack(|| self.logs_now()).update(|open| *open = !*open);
                 self.focus_editor();
             }
             Command::Theme => self.change_settings(|s| s.light = !s.light),
@@ -909,6 +933,7 @@ impl App {
         if self.inner().window_waits.get() {
             self.keep_window();
         }
+        self.keep_graph();
         self.stop();
         true
     }

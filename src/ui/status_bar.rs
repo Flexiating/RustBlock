@@ -5,7 +5,7 @@ use floem::views::editor::core::cursor::Cursor;
 use rustblock_core::Language;
 use rustblock_core::settings::UiLanguage;
 
-use super::LOGO_SMALL;
+use super::{LOGO_SMALL, graph_page};
 use crate::app::App;
 use crate::texts::{self, fill};
 
@@ -21,6 +21,15 @@ pub fn status_bar(app: App) -> impl IntoView {
                 .apply_if(app.active.get().is_none(), |s| s.hide())
         })
     };
+    let graph = Label::new(move || graph_text(app)).style(move |s| {
+        s.height_full()
+            .flex_shrink(0.0)
+            .items_center()
+            .padding_horiz(10.0)
+            .border_left(1.0)
+            .border_color(app.colours().border)
+            .apply_if(!app.graph_in_front(), |s| s.hide())
+    });
     let path = Label::new(move || path_text(app)).style(|s| {
         s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).padding_horiz(10.0).text_ellipsis()
     });
@@ -44,6 +53,7 @@ pub fn status_bar(app: App) -> impl IntoView {
     Stack::horizontal()
         .children((
             path,
+            graph,
             part(language_text),
             part(ends_text),
             part(encoding_text),
@@ -75,8 +85,15 @@ fn path_text(app: App) -> String {
             Some(path) => path.display().to_string(),
             None => app.name(&tab),
         },
+        None if app.graph.open.get() => graph_page::hint(app),
         None => app.t(texts::WELCOME).into(),
     }
+}
+
+/// How large the graph is.
+fn graph_text(app: App) -> String {
+    let (nodes, edges) = app.graph.graph.with(|graph| (graph.nodes.len(), graph.edges.len()));
+    fill(app.t(texts::G_COUNTS), &[&nodes.to_string(), &edges.to_string()])
 }
 
 fn language_text(app: App) -> String {

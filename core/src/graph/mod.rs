@@ -4,6 +4,7 @@
 //! same, so that a link made in one opens in the other: `site.json` holds the site's answers.
 
 pub mod algorithms;
+pub mod keep;
 pub mod layout;
 pub mod link;
 pub mod list;

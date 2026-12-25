@@ -31,6 +31,7 @@ pub fn start_page(app: App) -> impl IntoView {
         }),
         action(app, icons::FILE_PLUS, texts::START_NEW, Command::NewFile),
         action(app, icons::FOLDER_OPEN, texts::START_OPEN, Command::OpenFile),
+        action(app, icons::GRAPH, texts::GRAPH_EDITOR, Command::GraphEditor),
     ));
     let recent = Stack::vertical()
         .keyed_children(move || app.recent.get(), PathBuf::clone, move |path| file(app, path))
@@ -53,8 +54,9 @@ pub fn start_page(app: App) -> impl IntoView {
     let middle = Stack::vertical()
         .children((both,))
         .style(|s| s.width_full().min_height_full().justify_center());
-    Scroll::new(middle)
-        .style(move |s| s.size_full().apply_if(app.active.get().is_some(), |s| s.hide()))
+    Scroll::new(middle).style(move |s| {
+        s.size_full().apply_if(app.active.get().is_some() || app.graph.open.get(), |s| s.hide())
+    })
 }
 
 fn action(app: App, svg: &'static str, text: Text, command: Command) -> impl IntoView {

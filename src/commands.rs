@@ -44,6 +44,7 @@ pub enum Command {
     Rebuild,
     Test,
     Tests,
+    GraphEditor,
     Debug,
     RunToCursor,
     StepOver,
@@ -165,6 +166,7 @@ const TABLE: &[Entry] = &[
     entry(Command::Rebuild, texts::M_REBUILD, texts::REBUILD, true, false, Named(NamedKey::F11)),
     entry(Command::Test, texts::TEST_ALL, texts::TEST_ALL, true, true, Letter('t')),
     entry(Command::Tests, texts::TESTS, texts::TESTS, true, false, Letter('t')),
+    entry(Command::GraphEditor, texts::GRAPH_EDITOR, texts::OPEN_GRAPH, false, false, Press::None),
     entry(Command::Debug, texts::M_DEBUG, texts::DEBUG_GO, false, false, Named(NamedKey::F8)),
     entry(
         Command::RunToCursor,
@@ -272,12 +274,19 @@ pub fn can(app: App, command: Command) -> bool {
         Stop => app.jobs.is_busy(),
         StopDebugger => app.is_debugging(),
         StepOver | StepInto | StepOut => app.debug.pause.with(Option::is_some),
-        Save | SaveAll | SaveAs | CloseTab | NextTab | PreviousTab | GoToLine | Undo | Redo
-        | Cut | Copy | Paste | SelectAll | Find | Replace | FindNext | FindPrevious | Comment
-        | CommentLines | Uncomment | Duplicate | Tests => app.active.get().is_some(),
-        NewFile | OpenFile | OpenFolder | QuickOpen | FindInFiles | Watches | Sidebar | Panel
-        | Theme | Compiler | Environment | EditorSettings | DebuggerSettings | ZoomIn | ZoomOut
-        | About | Quit => true,
+        CloseTab => app.active.get().is_some() || app.graph.open.get(),
+        NextTab | PreviousTab => {
+            let files = app.tabs.with(Vec::len);
+            app.active.get().is_some() || (files > 0 && app.graph.open.get())
+        }
+        Undo if app.graph_in_front() => app.graph.can_undo(),
+        Redo if app.graph_in_front() => app.graph.can_redo(),
+        Save | SaveAll | SaveAs | GoToLine | Undo | Redo | Cut | Copy | Paste | SelectAll
+        | Find | Replace | FindNext | FindPrevious | Comment | CommentLines | Uncomment
+        | Duplicate | Tests => app.active.get().is_some(),
+        NewFile | OpenFile | OpenFolder | QuickOpen | FindInFiles | GraphEditor | Watches
+        | Sidebar | Panel | Theme | Compiler | Environment | EditorSettings | DebuggerSettings
+        | ZoomIn | ZoomOut | About | Quit => true,
     }
 }
 
@@ -418,7 +427,7 @@ pub fn groups() -> Vec<Group> {
                 &[StopDebugger],
             ],
         ),
-        (texts::MENU_TOOLS, 't', &[&[Tests, Test]]),
+        (texts::MENU_TOOLS, 't', &[&[Tests, Test], &[GraphEditor]]),
         (texts::MENU_SETTINGS, 's', &[&[Environment, EditorSettings, Compiler, DebuggerSettings]]),
         (texts::MENU_HELP, 'h', &[about]),
     ];

@@ -13,13 +13,14 @@ pub fn tab_bar(app: App) -> impl IntoView {
     let tabs = Stack::horizontal()
         .keyed_children(move || app.tabs.get(), |tab| tab.id, move |tab| tab_view(app, tab))
         .style(|s| s.height_full());
+    let tabs = Stack::horizontal().children((tabs, graph_tab(app))).style(|s| s.height_full());
     let tabs = Scroll::new(tabs)
         .scroll_style(|s| s.hide_bars(true).vertical_scroll_as_horizontal(true))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     let start = Label::new(move || app.t(texts::START_HERE)).style(move |s| {
         tab_look(s, app.colours(), true)
             .padding_horiz(12.0)
-            .apply_if(app.active.get().is_some(), |s| s.hide())
+            .apply_if(app.active.get().is_some() || app.graph.open.get(), |s| s.hide())
     });
     Stack::horizontal().children((start, tabs)).style(move |s| {
         let c = app.colours();
@@ -30,6 +31,36 @@ pub fn tab_bar(app: App) -> impl IntoView {
             .border_bottom(1.0)
             .border_color(c.border)
     })
+}
+
+/// The graph editor, after the files.
+fn graph_tab(app: App) -> impl IntoView {
+    let close = icon(icons::CLOSE, 14.0).style(move |s| s.color(app.colours().muted));
+    let close = Stack::new()
+        .children(close)
+        .style(move |s| {
+            s.size(20.0, 20.0)
+                .items_center()
+                .justify_center()
+                .border_radius(4.0)
+                .hover(|s| s.background(app.colours().hover))
+        })
+        .on_event_stop(listener::PointerDown, |_, _| {})
+        .on_click(move |_| app.close_graph());
+    Stack::horizontal()
+        .children((Label::new(move || app.t(texts::GRAPH_EDITOR)), close))
+        .style(move |s| {
+            tab_look(s, app.colours(), app.graph_in_front())
+                .gap(6.0)
+                .padding_left(12.0)
+                .padding_right(6.0)
+                .apply_if(!app.graph.open.get(), |s| s.hide())
+        })
+        .on_event_cont(listener::PointerDown, move |_, press| match press.button {
+            Some(PointerButton::Primary) => app.show_graph(),
+            Some(PointerButton::Auxiliary) => app.close_graph(),
+            _ => {}
+        })
 }
 
 fn tab_view(app: App, tab: Tab) -> impl IntoView {

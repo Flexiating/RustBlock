@@ -32,6 +32,13 @@ pub enum Owner {
     More,
     /// The compiler, in the settings.
     Compiler,
+    /// Those of the graph editor.
+    GraphLayout,
+    GraphAlgorithm,
+    GraphStart,
+    GraphSpeed,
+    GraphTests,
+    GraphShare,
 }
 
 #[derive(Clone)]

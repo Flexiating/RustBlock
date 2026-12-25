@@ -7,6 +7,7 @@ mod commands;
 mod debug;
 mod editor;
 mod find;
+mod graph;
 mod jobs;
 mod output;
 mod samples;

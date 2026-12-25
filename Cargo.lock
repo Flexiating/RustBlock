@@ -2702,6 +2702,7 @@ name = "rustblock"
 version = "0.1.0"
 dependencies = [
  "floem",
+ "resvg",
  "rustblock-core",
  "tempfile",
  "winresource",

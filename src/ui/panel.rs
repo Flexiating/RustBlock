@@ -68,7 +68,7 @@ pub fn panel(app: App) -> impl IntoView {
     let header = Stack::vertical()
         .children((
             pane_head(app, texts::LOGS, move || {
-                app.logs.set(false);
+                Effect::untrack(|| app.logs_now()).set(false);
                 app.focus_editor();
             }),
             pane_tabs(app, tabs),
@@ -101,7 +101,7 @@ pub fn panel(app: App) -> impl IntoView {
                 .background(c.background)
                 .border_top(1.0)
                 .border_color(c.border)
-                .apply_if(!app.logs.get(), |s| s.hide())
+                .apply_if(!app.logs_now().get(), |s| s.hide())
         },
     )
 }

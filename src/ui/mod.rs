@@ -5,6 +5,12 @@ mod dialog;
 mod drop_down;
 mod find_bar;
 mod find_in_files;
+mod graph_canvas;
+mod graph_inspector;
+mod graph_page;
+mod graph_player;
+mod graph_side;
+mod graph_tools;
 mod menu_bar;
 mod panel;
 mod quick_open;
@@ -15,6 +21,8 @@ mod status_bar;
 mod tab_bar;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_graph;
 mod tests_pane;
 mod toolbar;
 mod watches;
@@ -30,6 +38,7 @@ use floem::window::Theme;
 use crate::app::{App, Overlay};
 use crate::commands;
 use crate::editor::code_editor;
+use crate::texts;
 use crate::title_bar;
 
 pub use drop_down::Menus;
@@ -91,6 +100,17 @@ mod icons {
         ABORT: "circle-x";
         BUG_PLAY: "bug-play";
         MORE: "chevrons-right";
+        GRAPH: "waypoints";
+        MOVE: "hand";
+        ADD_NODE: "circle-plus";
+        CONNECT: "spline";
+        PALETTE: "palette";
+        ERASE: "eraser";
+        NONE: "ban";
+        FIT: "maximize";
+        STEP_BACK: "skip-back";
+        STEP_ON: "skip-forward";
+        PAUSE: "pause";
     }
 }
 
@@ -110,7 +130,8 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         Timer::next_frame(move || title_bar::paint(app.colours()));
     });
     Effect::new(move |_| {
-        let name = app.follow_active_tab().map(|tab| app.name(&tab));
+        let graph = app.graph_in_front().then(|| app.t(texts::GRAPH_EDITOR).to_string());
+        let name = app.follow_active_tab().map(|tab| app.name(&tab)).or(graph);
         window.set_title(name.map_or_else(|| NAME.into(), |name| format!("{name} - {NAME}")));
     });
     if !menu_bar::HERE {
@@ -202,7 +223,7 @@ fn editors(app: App) -> impl IntoView {
         .keyed_children(move || app.tabs.get(), |tab| tab.id, move |tab| code_editor(app, tab))
         .style(move |s| s.size_full().apply_if(app.active.get().is_none(), |s| s.hide()));
     Stack::new()
-        .children((open, start_page::start_page(app)))
+        .children((open, graph_page::graph_page(app), start_page::start_page(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full())
 }
 

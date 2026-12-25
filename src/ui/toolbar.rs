@@ -71,6 +71,7 @@ const TOOLS: &[Tool] = &[
     Button(icons::STOP_DEBUGGER, Command::StopDebugger, Red),
     Line,
     Button(icons::TESTS, Command::Tests, Green),
+    Button(icons::GRAPH, Command::GraphEditor, Blue),
 ];
 
 impl Tool {
@@ -207,6 +208,7 @@ fn button(app: App, svg: &'static str, command: Command, tint: Colour) -> impl I
         Command::Run => can() && !app.jobs.is_busy(),
         Command::Debug => app.is_debugging(),
         Command::Tests => app.tests.get() && app.active.get().is_some() && !app.shows_watches(),
+        Command::GraphEditor => app.graph_in_front(),
         _ => false,
     };
     let view = view
@@ -322,9 +324,6 @@ mod tests {
     #[test]
     fn all_is_visible_on_a_small_laptop() {
         assert_eq!(shown(1366.0), TOOLS.len());
-        // Also with what is still to come: the graph editor.
-        let all: f64 = TOOLS.iter().map(|tool| tool.width()).sum();
-        assert!(all + 2.0 * (BUTTON + GAP) + BUTTON + GAP < 1366.0);
     }
 
     #[test]
@@ -333,7 +332,7 @@ mod tests {
             let count = shown(width);
             let used: f64 = TOOLS[..count].iter().map(|tool| tool.width()).sum();
             assert!(used + 2.0 * (BUTTON + GAP) + 2.0 * PADDING <= width || count == 0);
-            assert!(rest(count).any(|command| command == Command::Tests), "{width}");
+            assert!(rest(count).any(|command| command == Command::GraphEditor), "{width}");
         }
     }
 }
