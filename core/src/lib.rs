@@ -2,9 +2,11 @@
 
 pub mod build_log;
 pub mod compile;
+pub mod complete;
 pub mod debug;
 pub mod diagnostics;
 pub mod edit;
+pub mod editing;
 pub mod files;
 pub mod graph;
 pub mod highlight;
@@ -16,8 +18,10 @@ pub mod samples;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod snippets;
 pub mod terminal;
 pub mod toolchain;
+pub mod typing;
 
 /// The languages RustBlock can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

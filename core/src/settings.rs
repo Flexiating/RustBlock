@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::compile::System;
+use crate::complete::Completion;
+use crate::editing::Editing;
+use crate::snippets::{self, DefaultCode, Snippet};
+use crate::typing::Typing;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Standard {
     Cpp11,
@@ -49,10 +55,11 @@ pub enum Optimisation {
     O2,
     O3,
     Ofast,
+    Os,
 }
 
 impl Optimisation {
-    pub const ALL: [Self; 5] = [Self::O0, Self::O1, Self::O2, Self::O3, Self::Ofast];
+    pub const ALL: [Self; 6] = [Self::O0, Self::O1, Self::O2, Self::O3, Self::Ofast, Self::Os];
 
     pub fn flag(self) -> &'static str {
         match self {
@@ -61,8 +68,51 @@ impl Optimisation {
             Self::O2 => "-O2",
             Self::O3 => "-O3",
             Self::Ofast => "-Ofast",
+            Self::Os => "-Os",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlagKind {
+    Warning,
+    Optimisation,
+    Generation,
+}
+
+/// The other flags of Code::Blocks for GCC that a program of one file can use.
+pub const FLAGS: &[(&str, FlagKind)] = &[
+    ("-Wfatal-errors", FlagKind::Warning),
+    ("-w", FlagKind::Warning),
+    ("-pedantic", FlagKind::Warning),
+    ("-pedantic-errors", FlagKind::Warning),
+    ("-Wmain", FlagKind::Warning),
+    ("-Wzero-as-null-pointer-constant", FlagKind::Warning),
+    ("-Weffc++", FlagKind::Warning),
+    ("-Wswitch-default", FlagKind::Warning),
+    ("-Wswitch-enum", FlagKind::Warning),
+    ("-Wmissing-declarations", FlagKind::Warning),
+    ("-Wunreachable-code", FlagKind::Warning),
+    ("-Winline", FlagKind::Warning),
+    ("-Wfloat-equal", FlagKind::Warning),
+    ("-Wundef", FlagKind::Warning),
+    ("-Wcast-align", FlagKind::Warning),
+    ("-Wredundant-decls", FlagKind::Warning),
+    ("-Winit-self", FlagKind::Warning),
+    ("-Wnon-virtual-dtor", FlagKind::Warning),
+    ("-flto", FlagKind::Optimisation),
+    ("-fexpensive-optimizations", FlagKind::Optimisation),
+    ("-fomit-frame-pointer", FlagKind::Optimisation),
+    ("-g", FlagKind::Generation),
+    ("-s", FlagKind::Generation),
+    ("-static", FlagKind::Generation),
+    ("-static-libgcc", FlagKind::Generation),
+    ("-static-libstdc++", FlagKind::Generation),
+];
+
+/// Apple's linker cannot do what these ask for.
+pub fn has_flag(system: System, flag: &str) -> bool {
+    system != System::Mac || !(flag == "-s" || flag.starts_with("-static"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +123,8 @@ pub struct CompilerSettings {
     pub wall: bool,
     pub wextra: bool,
     pub wshadow: bool,
+    /// Those of [`FLAGS`] that are on.
+    pub flags: Vec<String>,
     pub stack_mb: u32,
     pub extra: String,
     /// Names, or `NAME=value`, with spaces between them.
@@ -92,6 +144,7 @@ impl Default for CompilerSettings {
             wall: true,
             wextra: false,
             wshadow: false,
+            flags: Vec::new(),
             stack_mb: 128,
             extra: String::new(),
             defines: String::new(),
@@ -107,6 +160,17 @@ impl CompilerSettings {
     pub fn stack_bytes(&self) -> u64 {
         let mb = self.stack_mb.clamp(*Self::STACK_MB.start(), *Self::STACK_MB.end());
         u64::from(mb) << 20
+    }
+
+    pub fn has(&self, flag: &str) -> bool {
+        self.flags.iter().any(|other| other == flag)
+    }
+
+    pub fn set(&mut self, flag: &str, on: bool) {
+        self.flags.retain(|other| other != flag);
+        if on {
+            self.flags.push(flag.into());
+        }
     }
 
     pub fn extra_arguments(&self) -> Vec<OsString> {
@@ -131,6 +195,35 @@ pub enum UiLanguage {
     English,
 }
 
+/// What the program does by itself around the files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Environment {
+    /// The files of the last time. Work that was not saved always comes back.
+    pub reopen: bool,
+    pub watch_files: bool,
+    pub show_logs: bool,
+    pub focus_error: bool,
+    /// 0 when it is off.
+    pub autosave_minutes: u32,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            reopen: true,
+            watch_files: true,
+            show_logs: true,
+            focus_error: true,
+            autosave_minutes: 0,
+        }
+    }
+}
+
+impl Environment {
+    pub const AUTOSAVE: std::ops::RangeInclusive<u32> = 0..=60;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -141,6 +234,13 @@ pub struct Settings {
     pub language: UiLanguage,
     pub light: bool,
     pub font_size: usize,
+    pub environment: Environment,
+    pub editing: Editing,
+    pub typing: Typing,
+    pub completion: Completion,
+    pub default_code: DefaultCode,
+    pub templates: Vec<Snippet>,
+    pub abbreviations: Vec<Snippet>,
 }
 
 impl Default for Settings {
@@ -152,6 +252,13 @@ impl Default for Settings {
             language: UiLanguage::default(),
             light: false,
             font_size: 14,
+            environment: Environment::default(),
+            editing: Editing::default(),
+            typing: Typing::default(),
+            completion: Completion::default(),
+            default_code: DefaultCode::default(),
+            templates: snippets::templates(),
+            abbreviations: snippets::abbreviations(),
         }
     }
 }
@@ -177,6 +284,7 @@ impl Settings {
         });
         settings.font_size =
             settings.font_size.clamp(*Self::FONT_SIZE.start(), *Self::FONT_SIZE.end());
+        settings.editing.tidy();
         settings
     }
 

@@ -68,29 +68,16 @@ pub fn uncomment(block: &str, marker: &str) -> Vec<(Range<usize>, String)> {
     lines_with_text(block).filter_map(remove).collect()
 }
 
-/// What goes in front of the new line when Enter is pressed after `before`, on the same line.
-pub fn new_line_indent(before: &str, language: Language) -> String {
-    let space = &before[..before.len() - before.trim_start().len()];
-    let code = before.trim_end();
-    let deeper = match language {
-        Language::Cpp => code.ends_with(['{', '(', '[']),
-        Language::Python => code.ends_with([':', '{', '(', '[']),
-        Language::Other => false,
-    };
-    let unit = if space.contains('\t') { "\t" } else { INDENT };
-    format!("{space}{}", if deeper { unit } else { "" })
-}
-
-/// How many bytes to remove in front of a `}` typed after `before`, which is only space.
-pub fn closing_dedent(before: &str) -> usize {
+/// How many bytes of `before`, which is only space, take it one step to the left.
+pub fn closing_dedent(before: &str, size: usize) -> usize {
     if before.is_empty() || !before.trim().is_empty() {
         0
     } else if before.ends_with('\t') {
         1
     } else {
         let spaces = before.len() - before.trim_end_matches(' ').len();
-        match spaces % INDENT.len() {
-            0 => INDENT.len().min(spaces),
+        match spaces % size {
+            0 => size.min(spaces),
             part => part,
         }
     }
@@ -142,14 +129,10 @@ mod tests {
 
     #[test]
     fn indents() {
-        assert_eq!(new_line_indent("    if (a) {", Language::Cpp), "        ");
-        assert_eq!(new_line_indent("\tfor x in y:  ", Language::Python), "\t\t");
-        assert_eq!(new_line_indent("  a = 1", Language::Python), "  ");
-        assert_eq!(new_line_indent("case 1:", Language::Cpp), "");
-        assert_eq!(closing_dedent("        "), 4);
-        assert_eq!(closing_dedent("      "), 2);
-        assert_eq!(closing_dedent("\t\t"), 1);
-        assert_eq!(closing_dedent("  a "), 0);
-        assert_eq!(closing_dedent(""), 0);
+        assert_eq!(closing_dedent("        ", 4), 4);
+        assert_eq!(closing_dedent("      ", 4), 2);
+        assert_eq!(closing_dedent("\t\t", 4), 1);
+        assert_eq!(closing_dedent("  a ", 4), 0);
+        assert_eq!(closing_dedent("", 4), 0);
     }
 }

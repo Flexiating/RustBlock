@@ -1,3 +1,13 @@
 # Changed copies of other people's code
 
 `floem_ui_events_winit` is from Floem at the commit in `Cargo.toml`, under Apache 2.0 or MIT; the licences are in its folder. One thing is changed, in `from_winit_keyboard_event` in `src/keyboard.rs`: a letter that a program sends on Windows, as UniKey does, arrives without a key but with its text, and that text was dropped. When Floem's version changes, copy this crate again, or remove it if Floem handles this by then.
+
+`floem_tiny_skia_renderer` is from the same commit, under MIT. It draws the window with the processor, and all of it for each picture, so what it does there decides how smooth scrolling is without a graphics card. Changed in `src/lib.rs`:
+
+- What lies under the last fill of the whole window is not drawn.
+- A clip that is a rectangle needs no mask, except for what reaches out of it. Floem's rounded rectangles without a radius count as rectangles.
+- Fills of whole pixels are quick at every scale of the screen.
+- Copying to the window handles each pixel as one number.
+- Clips that have no place in common hide everything, and a rectangle inside a round clip stays inside it. Both went wrong before.
+
+One of its tests needs a font from Floem's own folder, so run them there: copy `src` over `crates/tiny_skia_renderer/src` and call `cargo test -p floem_tiny_skia_renderer`.

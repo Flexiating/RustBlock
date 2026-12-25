@@ -14,6 +14,8 @@ use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MoveCommand};
 use floem::views::editor::core::cursor::Cursor;
 use floem::views::editor::core::editor::EditType;
+use floem::views::editor::core::indent::IndentStyle;
+use floem::views::editor::core::mode::Mode;
 use floem::views::editor::core::selection::Selection;
 use floem::views::editor::core::xi_rope::Rope;
 use floem::views::editor::id::EditorId;
@@ -21,19 +23,22 @@ use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::layout::{LineExtraStyle, TextLayoutLine};
 use floem::views::editor::phantom_text::PhantomTextLine;
 use floem::views::editor::text::{
-    Document, DocumentPhantom, PreeditData, SimpleStylingBuilder, Styling, WrapMethod,
+    Document, DocumentPhantom, PreeditData, RenderWhitespace, SimpleStylingBuilder, Styling,
+    WrapMethod,
 };
 use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
-use rustblock_core::edit;
+use rustblock_core::editing::Spaces;
 use rustblock_core::highlight::States;
+use rustblock_core::settings::Settings;
 
 use crate::app::App;
 use crate::commands;
 use crate::tab::{Tab, TabData, caret, same_start};
 use crate::theme::Palette;
+use crate::typist::{Suggester, Typist};
 
 pub const CODE_FONT: &str = "IBM Plex Mono";
 
@@ -46,20 +51,21 @@ struct CodeStyle {
     id: u64,
     font_size: usize,
     fonts: Vec<FamilyOwned>,
+    tab_size: usize,
     palette: &'static Palette,
     tab: Tab,
     colours: RefCell<Colouring>,
 }
 
 #[derive(Default)]
-struct Colouring {
+pub struct Colouring {
     text: Rope,
-    states: States,
+    pub states: States,
 }
 
 impl Colouring {
     /// Forgets the lines from the first one that is different in `text`.
-    fn follow(&mut self, text: &Rope) {
+    pub fn follow(&mut self, text: &Rope) {
         if self.text.ptr_eq(text) {
             return;
         }
@@ -81,6 +87,10 @@ impl Styling for CodeStyle {
 
     fn font_family(&self, _: EditorId, _: usize) -> Cow<'_, [FamilyOwned]> {
         Cow::Borrowed(&self.fonts)
+    }
+
+    fn tab_width(&self, _: EditorId, _: usize) -> usize {
+        self.tab_size
     }
 
     fn apply_attr_styles(
@@ -170,30 +180,34 @@ impl Styling for CodeStyle {
     }
 }
 
-/// The tab's text, with what typing a `}` does besides.
-struct CodeDocument(Rc<TextDocument>);
+/// The tab’s text, with what typing a letter does besides.
+struct CodeDocument {
+    doc: Rc<TextDocument>,
+    typist: Typist,
+    suggester: Suggester,
+}
 
 impl DocumentPhantom for CodeDocument {
     fn phantom_text(&self, id: EditorId, style: &EditorStyle, line: usize) -> PhantomTextLine {
-        self.0.phantom_text(id, style, line)
+        self.doc.phantom_text(id, style, line)
     }
 
     fn has_multiline_phantom(&self, id: EditorId, style: &EditorStyle) -> bool {
-        self.0.has_multiline_phantom(id, style)
+        self.doc.has_multiline_phantom(id, style)
     }
 }
 
 impl Document for CodeDocument {
     fn text(&self) -> Rope {
-        self.0.text()
+        self.doc.text()
     }
 
     fn cache_rev(&self) -> RwSignal<u64> {
-        self.0.cache_rev()
+        self.doc.cache_rev()
     }
 
     fn preedit(&self) -> PreeditData {
-        self.0.preedit()
+        self.doc.preedit()
     }
 
     fn run_command(
@@ -203,68 +217,23 @@ impl Document for CodeDocument {
         count: Option<usize>,
         held: Modifiers,
     ) -> CommandExecuted {
-        self.0.run_command(ed, command, count, held)
+        self.doc.run_command(ed, command, count, held)
     }
 
     fn receive_char(&self, ed: &Editor, typed: &str) {
-        if typed == "}"
-            && let Some((before, at)) = before_caret(ed)
-        {
-            let spaces = edit::closing_dedent(&before);
-            if spaces > 0 {
-                edit_text(&*self.0, at - spaces..at, "");
-            }
+        if !self.typist.typed(ed, typed) {
+            self.doc.receive_char(ed, typed);
         }
-        self.0.receive_char(ed, typed);
+        self.suggester.typed(ed, typed);
     }
 
     fn edit(&self, edits: &mut dyn Iterator<Item = (Selection, &str)>, kind: EditType) {
-        self.0.edit(edits, kind);
+        self.doc.edit(edits, kind);
     }
 
     fn text_document(&self) -> Option<&TextDocument> {
-        Some(&self.0)
+        Some(&self.doc)
     }
-}
-
-/// The text in front of the cursor on its line, when there is one cursor and nothing is selected.
-fn before_caret(ed: &Editor) -> Option<(String, usize)> {
-    let at = ed.cursor.with_untracked(|cursor| {
-        let mut regions = cursor.regions_iter();
-        let (start, end, _) = regions.next()?;
-        (start == end && regions.next().is_none()).then_some(end)
-    })?;
-    let text = ed.text();
-    let start = text.offset_of_line(text.line_of_offset(at));
-    Some((text.slice_to_cow(start..at).into_owned(), at))
-}
-
-fn edit_text(doc: &dyn Document, range: std::ops::Range<usize>, new: &str) {
-    use floem::views::editor::core::cursor::CursorAffinity::Backward;
-    doc.edit_single(Selection::region(range.start, range.end, Backward), new, EditType::Other);
-}
-
-/// Enter, with the indentation the new line needs. `false` leaves it to Floem.
-fn new_line(ed: &Editor, tab: &Tab) -> bool {
-    let Some((before, at)) = before_caret(ed) else {
-        return false;
-    };
-    let text = ed.text();
-    let end = text.line_end_offset(text.line_of_offset(at), true);
-    let after = text.slice_to_cow(at..end);
-    let indent = edit::new_line_indent(&before, tab.language());
-    let base = &before[..before.len() - before.trim_start().len()];
-    let new = format!("\n{indent}");
-    let caret_at = at + new.len();
-    if indent.len() > base.len() && after.trim_start().starts_with(['}', ')', ']']) {
-        // Between two brackets, the closing one goes on a line of its own.
-        let space = after.len() - after.trim_start().len();
-        edit_text(&*ed.doc(), at..at + space, &format!("{new}\n{base}"));
-    } else {
-        edit_text(&*ed.doc(), at..at, &new);
-    }
-    ed.cursor.set(caret(caret_at));
-    true
 }
 
 /// What to put in from the clipboard, with the line breaks that the editor uses.
@@ -334,7 +303,7 @@ fn brackets(tab: &Tab, offset: usize) -> Vec<usize> {
 }
 
 /// Stops the blinking of `ed`'s cursor when nothing was typed for a while.
-pub fn calm_cursor(ed: &Editor) {
+pub fn calm_cursor(ed: &Editor, blinks: impl Fn() -> bool + 'static) {
     let info = ed.cursor_info.clone();
     let cursor = ed.cursor;
     let focused = ed.editor_view_focused;
@@ -343,12 +312,59 @@ pub fn calm_cursor(ed: &Editor) {
         cursor.track();
         focused.track();
         let info = info.clone();
+        let after = if blinks() { BLINK } else { Duration::from_millis(1) };
         // Dropping the timer from before cancels it.
-        waiting.set(Some(Timer::after(BLINK, move || {
+        waiting.set(Some(Timer::after(after, move || {
             info.blink_timer.set(None);
             info.hidden.set(false);
         })));
     });
+}
+
+/// The font that was chosen, then the ones that are always there.
+pub fn code_fonts(chosen: &str) -> Vec<FamilyOwned> {
+    let chosen = Some(chosen.trim()).filter(|name| !name.is_empty());
+    let chosen = chosen.map(|name| FamilyOwned::Name(name.to_string()));
+    chosen
+        .into_iter()
+        .chain([FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace])
+        .collect()
+}
+
+/// The same for a view that is no editor.
+pub fn font_names(chosen: &str) -> String {
+    let chosen = chosen.trim();
+    if chosen.is_empty() { CODE_FONT.into() } else { format!("{chosen}, {CODE_FONT}") }
+}
+
+/// How wide a letter of the code is.
+fn letter_width(settings: &Settings) -> f64 {
+    let family = code_fonts(&settings.editing.font);
+    let look = Attrs::new().family(&family).font_size(settings.font_size as f32);
+    let mut layout = TextLayout::new();
+    layout.set_text("0000000000", AttrsList::new(look), None);
+    layout.size().width / 10.0
+}
+
+/// The line that shows how wide the code should be.
+fn right_margin(app: App, ed: &Editor) -> impl IntoView + use<> {
+    let viewport = ed.viewport;
+    let left = Memo::new(move |_| {
+        app.settings.with(|s| {
+            s.editing.right_margin.then(|| s.editing.right_margin_column as f64 * letter_width(s))
+        })
+    });
+    Empty::new().style(move |s| {
+        let left = left.get().map(|left| left - viewport.get().x0).filter(|left| *left >= 0.0);
+        s.absolute()
+            .inset_left(left.unwrap_or(0.0))
+            .inset_top(0.0)
+            .width(1.0)
+            .height_full()
+            .background(app.colours().border)
+            .pointer_events_none()
+            .apply_if(left.is_none(), |s| s.hide())
+    })
 }
 
 /// How every editor looks, also the one with the output.
@@ -367,22 +383,39 @@ pub fn look(editor: TextEditor, app: App, wrap: WrapMethod) -> TextEditor {
 
 pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     let keys = Rc::new(keymap());
-    let key_tab = tab.clone();
+    let typist = Typist::new(app, tab.clone());
+    let suggester = Suggester::new(typist.clone());
+    let (keys_typist, keys_suggester) = (typist.clone(), suggester.clone());
     let editor = TextEditor::with_key_handler("", move |ed, press| {
         if let Some(command) = commands::find(&press.key, press.modifiers) {
             app.run(command);
             return CommandExecuted::Yes;
         }
         let ed_now = ed.get_untracked();
+        if press.modifiers.is_empty() && keys_suggester.key(&ed_now, &press.key) {
+            return CommandExecuted::Yes;
+        }
         match &press.key {
             Key::Named(NamedKey::Escape) if app.find.open.get_untracked() => {
                 app.find.close(app);
                 return CommandExecuted::Yes;
             }
             Key::Named(NamedKey::Enter)
-                if press.modifiers.is_empty() && new_line(&ed_now, &key_tab) =>
+                if press.modifiers.is_empty() && keys_typist.new_line(&ed_now) =>
             {
                 return CommandExecuted::Yes;
+            }
+            Key::Named(NamedKey::Backspace)
+                if press.modifiers.is_empty() && keys_typist.backspace(&ed_now) =>
+            {
+                return CommandExecuted::Yes;
+            }
+            Key::Named(NamedKey::Home)
+                if (press.modifiers - Modifiers::SHIFT).is_empty()
+                    && app.settings.with_untracked(|s| s.editing.simple_home) =>
+            {
+                let start = EditorCommand::Move(MoveCommand::LineStart);
+                return ed_now.doc().run_command(&ed_now, &start, None, press.modifiers);
             }
             key if is_paste(key, press.modifiers) => {
                 paste(&ed_now);
@@ -390,16 +423,48 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             }
             _ => {}
         }
-        keys.handle_keypress(ed, press)
+        let listed = keys_suggester.is_open();
+        let done = keys.handle_keypress(ed, press);
+        if press.key == Key::Named(NamedKey::Backspace) && listed {
+            keys_suggester.look(&ed_now, false);
+        }
+        done
     })
-    .use_doc(Rc::new(CodeDocument(tab.doc.clone())));
+    .use_doc(Rc::new(CodeDocument {
+        doc: tab.doc.clone(),
+        typist,
+        suggester: suggester.clone(),
+    }));
     // `margin` has the line numbers.
-    let editor = look(editor, app, WrapMethod::None).editor_style(|s| s.hide_gutter(true));
+    let look_tab = tab.clone();
+    let editor = look(editor, app, WrapMethod::None).editor_style(move |s| {
+        let c = app.colours();
+        look_tab.path.track();
+        let editing = app.settings.with(|s| s.editing.clone());
+        let text = look_tab.text();
+        let indent = editing.indent(text.lines(..));
+        s.hide_gutter(true)
+            .wrap_method(if editing.word_wrap { WrapMethod::EditorWidth } else { WrapMethod::None })
+            .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
+            .indent_guide(editing.guides)
+            .indent_guide_color(c.muted.multiply_alpha(0.35))
+            .visible_whitespace(c.muted.multiply_alpha(0.6))
+            .render_white_space(match editing.spaces {
+                Spaces::Hidden => RenderWhitespace::None,
+                Spaces::Ends => RenderWhitespace::Boundary,
+                Spaces::Always => RenderWhitespace::All,
+            })
+            .indent_style(if indent.tabs {
+                IndentStyle::Tabs
+            } else {
+                IndentStyle::Spaces(indent.size as u8)
+            })
+    });
 
     let ed = editor.editor().clone();
     ed.cursor.set(caret(tab.start.get()));
-    let ed_strip = ed.clone();
-    calm_cursor(&ed);
+    let (ed_strip, list_ed) = (ed.clone(), ed.clone());
+    calm_cursor(&ed, move || app.settings.with(|s| s.editing.caret_blinks));
     tab.editor.set(Some(ed.clone()));
 
     // The colours and sizes that Floem keeps for each line.
@@ -411,7 +476,8 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         style_ed.update_styling(Rc::new(CodeStyle {
             id,
             font_size: app.settings.with(|s| s.font_size),
-            fonts: vec![FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace],
+            fonts: app.settings.with(|s| code_fonts(&s.editing.font)),
+            tab_size: app.settings.with(|s| s.editing.tab_size),
             palette: app.colours(),
             tab: style_tab.clone(),
             colours: RefCell::default(),
@@ -446,6 +512,17 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             .color(c.foreground)
             .background(c.background)
     });
+    let list = suggester.view(&list_ed);
+    let right = right_margin(app, &list_ed);
+    let asked = tab.asked;
+    Effect::new(move |_| {
+        if asked.get() > 0 {
+            Effect::untrack(|| suggester.look(&list_ed, true));
+        }
+    });
+    let editor = Stack::horizontal()
+        .children((editor, right, list))
+        .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     Stack::horizontal()
         .children((strip, editor))
         .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))
@@ -459,25 +536,37 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
     const SPACE: f64 = 8.0;
     const RADIUS: f64 = 5.5;
     let over = RwSignal::new(None::<usize>);
-    // Code lines are never wrapped here, so all have the same height.
     let height = {
         let ed = ed.clone();
         move || f64::from(ed.line_height(0))
     };
     let line_at = {
         let (height, viewport) = (height.clone(), ed.viewport);
-        move |y: f64| ((y + viewport.get_untracked().y0) / height()).max(0.0) as usize
+        let ed = ed.clone();
+        move |y: f64| {
+            let y = y + viewport.get_untracked().y0;
+            if app.settings.with_untracked(|s| s.editing.word_wrap) {
+                let (offset, ..) = ed.offset_of_point(Mode::Insert, Point::new(0.0, y));
+                ed.line_of_offset(offset)
+            } else {
+                (y / height()).max(0.0) as usize
+            }
+        }
     };
     // With room for four numbers, so that it seldom moves the code.
     let count_tab = tab.clone();
     let numbers = Memo::new(move |_| {
+        if !app.settings.with(|s| s.editing.line_numbers) {
+            return 0.0;
+        }
         count_tab.edits.track();
         let digits = (count_tab.text().last_line() + 1).to_string().len().max(4);
         let letter = 0.6 * app.settings.with(|s| s.font_size) as f64;
         (digits as f64 * letter + 10.0).round()
     });
     let (paint_tab, style_tab) = (tab.clone(), tab.clone());
-    let (viewport, cursor) = (ed.viewport, ed.cursor);
+    let (viewport, cursor, screen) = (ed.viewport, ed.cursor, ed.screen_lines);
+    let paint_ed = ed.clone();
     let revision = ed.doc().cache_rev();
     let drawn = RefCell::new(Numbers::default());
     let move_at = line_at.clone();
@@ -489,8 +578,13 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let (top, height) = (viewport.get().y0, height());
         let numbers = numbers.get();
         let edge = numbers + MARKS;
+        let (wrapped, caret_line, numbered) = app
+            .settings
+            .with(|s| (s.editing.word_wrap, s.editing.caret_line, s.editing.line_numbers));
+        // A line that is wrapped takes several rows.
+        let row = |line: usize| if wrapped { paint_ed.vline_of_line(line).get() } else { line };
         let band = |line: usize| {
-            Rect::from_origin_size((0.0, line as f64 * height - top), (size.width, height))
+            Rect::from_origin_size((0.0, row(line) as f64 * height - top), (size.width, height))
         };
         let line_of = |offset: usize| text.line_of_offset(offset.min(text.len()));
 
@@ -501,7 +595,7 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
             first.map(|(_, end, _)| line_of(end))
         });
         let paused = paint_tab.marks.borrow().now.map(line_of);
-        if let Some(line) = caret {
+        if let Some(line) = caret.filter(|_| caret_line) {
             cx.fill(&band(line), c.line, 0.0);
         }
         if let Some(line) = paused {
@@ -512,9 +606,22 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
 
         let mut drawn = drawn.borrow_mut();
         drawn.follow(app.settings.with(|s| s.font_size), c.muted);
-        let last =
-            (((top + size.height) / height).ceil().max(0.0) as usize).min(text.last_line() + 1);
-        for line in (top / height).max(0.0) as usize..last {
+        let end = text.last_line() + 1;
+        let seen = if !numbered {
+            0..0
+        } else if wrapped {
+            let lines = screen.with(|seen| {
+                seen.iter_lines().fold(None, |all, line| match all {
+                    None => Some((line, line)),
+                    Some((first, last)) => Some((line.min(first), line.max(last))),
+                })
+            });
+            lines.map_or(0..0, |(first, last)| first..(last + 1).min(end))
+        } else {
+            let last = ((top + size.height) / height).ceil().max(0.0) as usize;
+            (top / height).max(0.0) as usize..last.min(end)
+        };
+        for line in seen {
             let number = drawn.number(line + 1);
             let place = number.size();
             let y = band(line).y0 + (height - place.height) / 2.0;
@@ -562,7 +669,9 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
     })
     .on_event_cont(listener::PointerLeave, move |_, _| over.set(None))
     .on_event_stop(listener::PointerDown, move |_, press| {
-        app.toggle_breakpoint(&tab, line_at(press.state.logical_point().y));
+        if app.settings.with_untracked(|s| s.editing.click_breakpoints) {
+            app.toggle_breakpoint(&tab, line_at(press.state.logical_point().y));
+        }
     })
 }
 
@@ -601,7 +710,7 @@ impl Numbers {
 pub fn small_editor(
     app: App,
     text: &str,
-    on_tab: impl Fn() + 'static,
+    on_tab: impl Fn(&Editor) + 'static,
     changed: impl Fn(String) + 'static,
 ) -> TextEditor {
     let keys = Rc::new(keymap());
@@ -611,7 +720,7 @@ pub fn small_editor(
             return CommandExecuted::Yes;
         }
         if press.key == Key::Named(NamedKey::Tab) {
-            on_tab();
+            on_tab(&ed.get_untracked());
             return CommandExecuted::Yes;
         }
         if is_paste(&press.key, press.modifiers) {
@@ -624,7 +733,7 @@ pub fn small_editor(
         s.hide_gutter(true).current_line_color(Color::TRANSPARENT).scroll_beyond_last_line(false)
     });
     let ed = editor.editor().clone();
-    calm_cursor(&ed);
+    calm_cursor(&ed, move || app.settings.with(|s| s.editing.caret_blinks));
     let style_ed = ed.clone();
     Effect::new(move |_| {
         style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));

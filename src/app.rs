@@ -19,6 +19,7 @@ use rustblock_core::remember::Window;
 use rustblock_core::search::Hit;
 use rustblock_core::session::{self, Session, Store};
 use rustblock_core::settings::Settings;
+use rustblock_core::snippets::{self, FileKind, Snippet};
 use rustblock_core::toolchain::{self, Compiler, Python};
 use rustblock_core::{Language, compile, edit, quick_open, samples};
 
@@ -27,9 +28,10 @@ use crate::debug::Debug;
 use crate::find::{Find, Search};
 use crate::graph::GraphTab;
 use crate::jobs::{JobMessage, Jobs, What};
-use crate::tab::{Tab, TabData, TabId};
+use crate::tab::{Content, Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
 use crate::theme::{DARK, LIGHT, Palette};
+use crate::typist::{self, Blanks};
 use crate::ui::Menus;
 
 /// Unsaved text is written to the recovery file this long after an edit, so a crash loses no more.
@@ -53,6 +55,8 @@ pub enum Panel {
 pub enum Overlay {
     QuickOpen,
     FindInFiles,
+    NewFile,
+    Blanks(Blanks),
     Settings(Section),
     Dialog(Dialog),
 }
@@ -64,6 +68,8 @@ pub enum Section {
     /// The part of the compiler's page where one is chosen.
     Toolchain,
     Editor,
+    /// The part of the editor's page with the templates.
+    Templates,
     Debugger,
     Tests,
     Environment,
@@ -232,6 +238,7 @@ impl App {
             compile::forget_old_builds(&cache);
             samples::forget_old_folders(&cache);
         });
+        self.autosave();
         self.find.start(self);
         // A new folder, or one that was opened in the list.
         Effect::new(move |_| {
@@ -251,6 +258,39 @@ impl App {
                 Timer::after(WINDOW_DELAY, move || self.keep_window());
             }
         });
+    }
+
+    /// Saves the files that have a name, now and then. It asks nothing: what cannot be saved waits
+    /// for the student.
+    fn autosave(self) {
+        let timer = RwSignal::new(None::<Timer>);
+        Effect::new(move |_| {
+            let minutes = self.settings.with(|s| s.environment.autosave_minutes);
+            if let Some(timer) = timer.get_untracked() {
+                timer.cancel();
+            }
+            timer.set((minutes > 0).then(|| self.autosave_after(minutes, timer)));
+        });
+    }
+
+    fn autosave_after(self, minutes: u32, timer: RwSignal<Option<Timer>>) -> Timer {
+        Timer::after(Duration::from_secs(60 * u64::from(minutes)), move || {
+            self.save_quietly();
+            timer.set(Some(self.autosave_after(minutes, timer)));
+        })
+    }
+
+    pub fn save_quietly(self) {
+        for tab in self.tabs.get_untracked() {
+            let Some(path) = tab.path.get_untracked().filter(|_| tab.dirty.get_untracked()) else {
+                continue;
+            };
+            let (text, format) = (tab.text(), tab.format.get_untracked());
+            if let Ok(stamp) = files::save(&path, &text.to_string(), format, tab.stamp.get()) {
+                tab.was_saved(text, Some(stamp));
+            }
+        }
+        self.keep_unsaved();
     }
 
     /// Keeps the panes for the next start.
@@ -428,7 +468,7 @@ impl App {
             .unwrap_or_else(|| fill(self.t(texts::UNTITLED), &[&tab.number.to_string()]))
     }
 
-    fn add_tab(self, path: Option<PathBuf>, file: Option<Loaded>) -> Tab {
+    fn add_tab(self, path: Option<PathBuf>, content: Content) -> Tab {
         let inner = self.inner();
         let id = inner.next_tab.replace(inner.next_tab.get() + 1);
         let number = self.tabs.with_untracked(|tabs| {
@@ -436,7 +476,7 @@ impl App {
                 tabs.iter().all(|tab| tab.path.with_untracked(Option::is_some) || tab.number != *n)
             })
         });
-        let tab = TabData::new(id, number.unwrap_or(1), path, file, move || self.keep_unsaved());
+        let tab = TabData::new(id, number.unwrap_or(1), path, content, move || self.keep_unsaved());
         self.tabs.update(|tabs| tabs.push(tab.clone()));
         tab
     }
@@ -464,9 +504,24 @@ impl App {
         });
     }
 
-    pub fn new_file(self) {
-        let tab = self.add_tab(None, None);
+    /// A new file with the default code of its kind.
+    fn new_file(self, kind: FileKind) {
+        let text = self.settings.with_untracked(|s| s.default_code.of(kind).clone());
+        self.new_with(kind, text);
+    }
+
+    /// A new file that starts with `text`, for which nobody is asked before it closes.
+    pub fn new_with(self, kind: FileKind, text: String) {
+        let at = snippets::first_place(&text);
+        let tab = self.add_tab(None, Content::New(kind, text));
+        tab.start.set(at);
+        let crlf = self.settings.with_untracked(|s| s.editing.line_ends.is_crlf());
+        tab.format.update(|format| format.crlf = crlf);
         self.activate(tab.id);
+    }
+
+    pub fn new_from(self, template: &Snippet) {
+        self.new_with(template.kind, template.text.clone());
     }
 
     /// Opens a file, or shows its tab. Says why if it can't.
@@ -490,7 +545,7 @@ impl App {
                     self.folder.set(path.parent().map(Path::to_path_buf));
                 }
                 self.remember_file(&path);
-                let tab = self.add_tab(Some(path), Some(file));
+                let tab = self.add_tab(Some(path), Content::File(file));
                 self.activate(tab.id);
                 self.keep_unsaved();
                 Some(tab)
@@ -552,7 +607,7 @@ impl App {
     pub fn save_as(self, tab: &Tab, then: impl Fn() + 'static) {
         let name = match tab.path.get_untracked() {
             Some(path) => shown_name(&path),
-            None => format!("bai{}.cpp", tab.number),
+            None => format!("bai{}.{}", tab.number, tab.kind.extension()),
         };
         let dialog = FileDialog::new().title(self.t(texts::SAVE_AS)).default_name(name);
         let (tab, then) = (tab.clone(), Rc::new(then));
@@ -574,7 +629,22 @@ impl App {
         }
     }
 
+    /// What the editor's settings change in a file when it is saved.
+    fn tidy(self, tab: &Tab) {
+        let text = tab.text().to_string();
+        let edits = self.settings.with_untracked(|s| s.editing.before_saving(&text, tab.offset()));
+        let caret = tab.editor.get_untracked().and_then(|ed| typist::one_caret(&ed));
+        tab.replace(edits);
+        let now = tab.text().len();
+        // The new last line comes after the cursor, not before it.
+        if caret == Some(text.len()) && !text.ends_with('\n') && tab.offset() == now && now > 0 {
+            let at = now - usize::from(tab.text().byte_at(now - 1) == b'\n');
+            tab.select(at..at);
+        }
+    }
+
     fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
+        self.tidy(tab);
         let text = tab.text();
         let known = tab.stamp.get().filter(|_| check);
         match files::save(&path, &text.to_string(), tab.format.get_untracked(), known) {
@@ -630,6 +700,9 @@ impl App {
 
     /// Another program may have changed the files while the window was away.
     pub fn look_at_disk(self) {
+        if !self.settings.with_untracked(|s| s.environment.watch_files) {
+            return;
+        }
         for tab in self.tabs.get_untracked() {
             let Some(path) = tab.path.get_untracked() else { continue };
             let now = files::Stamp::of(&path).ok();
@@ -716,7 +789,11 @@ impl App {
                 .iter()
                 .map(|tab| session::Tab {
                     path: tab.path.get_untracked(),
-                    unsaved: tab.dirty.get_untracked().then(|| tab.text().to_string()),
+                    kind: tab.kind,
+                    // The text of a template is nowhere else.
+                    unsaved: (tab.dirty.get_untracked()
+                        || tab.path.with_untracked(Option::is_none) && !tab.text().is_empty())
+                    .then(|| tab.text().to_string()),
                     format: tab.format.get_untracked(),
                     stamp: tab.stamp.get(),
                     cursor: tab.offset(),
@@ -753,13 +830,17 @@ impl App {
 
     fn restore(self, session: Session) {
         self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        let reopen = self.settings.with_untracked(|s| s.environment.reopen);
         let mut ids = Vec::new();
         for old in session.tabs {
             let file = old.path.as_deref().map(files::open).and_then(Result::ok);
+            let content = |file: Option<Loaded>| {
+                file.map_or(Content::New(old.kind, String::new()), Content::File)
+            };
             let tab = match old.unsaved {
                 Some(text) => {
                     let on_disk = file.as_ref().map(|file| file.stamp);
-                    let tab = self.add_tab(old.path, file);
+                    let tab = self.add_tab(old.path, content(file));
                     tab.replace_all_text(&text);
                     tab.format.set(old.format);
                     // Text that was typed into another version of the file must not go over it
@@ -768,11 +849,11 @@ impl App {
                     self.notice.set(Some(texts::RECOVERED));
                     tab
                 }
-                None if old.path.is_some() && file.is_none() => {
+                None if old.path.is_some() && (file.is_none() || !reopen) => {
                     ids.push(None);
                     continue;
                 }
-                None => self.add_tab(old.path, file),
+                None => self.add_tab(old.path, content(file)),
             };
             tab.start.set(old.cursor.min(tab.text().len()));
             if let Some(tests) = &old.tests {
@@ -826,7 +907,12 @@ impl App {
             }
         };
         match command {
-            Command::NewFile => self.new_file(),
+            Command::NewFile => self.new_file(FileKind::Cpp),
+            Command::NewHeader => self.new_file(FileKind::Header),
+            Command::NewPython => self.new_file(FileKind::Python),
+            Command::NewEmpty => self.new_with(FileKind::Cpp, String::new()),
+            Command::NewTemplate => self.overlay.set(Some(Overlay::NewFile)),
+            Command::Abbreviation => tab.iter().for_each(|tab| typist::abbreviate(self, tab)),
             Command::OpenFile => {
                 let dialog = FileDialog::new().title(self.t(texts::OPEN_FILE)).multi_selection();
                 self.dialog_folder(dialog).open(move |chosen| {
@@ -874,6 +960,7 @@ impl App {
             Command::CommentLines => tab.iter().for_each(|tab| change_lines(tab, edit::comment)),
             Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
             Command::Duplicate => tab.iter().for_each(duplicate),
+            Command::Complete => tab.iter().for_each(|tab| tab.asked.update(|n| *n += 1)),
             Command::Run => self.launch(What::Run),
             Command::RunLast => self.launch(What::RunLast),
             Command::Build => self.launch(What::Build),

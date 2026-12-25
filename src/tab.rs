@@ -16,6 +16,7 @@ use floem::views::editor::text_document::TextDocument;
 use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
 use rustblock_core::files::{Format, Loaded, Stamp};
+use rustblock_core::snippets::FileKind;
 
 use crate::samples::Tests;
 
@@ -38,6 +39,8 @@ pub struct TabData {
     pub path: RwSignal<Option<PathBuf>>,
     /// The number in its name while it has no path.
     pub number: usize,
+    /// What it is for, while it has no path.
+    pub kind: FileKind,
     pub doc: Rc<TextDocument>,
     pub dirty: RwSignal<bool>,
     /// Goes up with every edit.
@@ -50,6 +53,8 @@ pub struct TabData {
     /// Where the lines with a breakpoint start.
     pub breakpoints: RwSignal<Vec<usize>>,
     pub tests: Tests,
+    /// Goes up when the student wants to see the names that fit.
+    pub asked: RwSignal<u64>,
     /// Set once its view is made.
     pub editor: RwSignal<Option<Editor>>,
     /// Where the cursor starts, or was in the last session.
@@ -58,6 +63,13 @@ pub struct TabData {
 }
 
 pub type Tab = Rc<TabData>;
+
+/// What a tab opens with.
+pub enum Content {
+    File(Loaded),
+    /// Of a new file, for what it is and what it starts with.
+    New(FileKind, String),
+}
 
 pub fn caret(offset: usize) -> Cursor {
     selected(offset..offset)
@@ -69,28 +81,33 @@ pub fn selected(range: Range<usize>) -> Cursor {
 }
 
 impl TabData {
-    /// A tab with the text of a file, or with an empty one. `changed` is called after each edit.
+    /// `changed` is called after each edit.
     pub fn new(
         id: TabId,
         number: usize,
         path: Option<PathBuf>,
-        file: Option<Loaded>,
+        content: Content,
         changed: impl Fn() + 'static,
     ) -> Tab {
         let scope = Scope::new();
-        let (text, format, stamp) = match file {
-            Some(file) => (Rope::from(file.text), file.format, Some(file.stamp)),
+        let (text, format, stamp, kind) = match content {
+            Content::File(file) => (file.text, file.format, Some(file.stamp), FileKind::default()),
             // New files end their lines as the computer does.
-            None => (Rope::from(""), Format { crlf: cfg!(windows), bom: false }, None),
+            Content::New(kind, text) => {
+                (text, Format { crlf: cfg!(windows), bom: false }, None, kind)
+            }
         };
+        let text = Rope::from(text);
         let tests = Tests::new(scope, path.as_deref());
         let tab = scope.enter(|| {
             Rc::new(Self {
                 id,
                 tests,
                 breakpoints: RwSignal::new(Vec::new()),
+                asked: RwSignal::new(0),
                 path: RwSignal::new(path),
                 number,
+                kind,
                 doc: Rc::new(TextDocument::new(scope, text.clone())),
                 dirty: RwSignal::new(false),
                 edits: RwSignal::new(0),
@@ -138,8 +155,7 @@ impl TabData {
     }
 
     pub fn language(&self) -> Language {
-        // A file without a name is most likely the next C++ solution.
-        self.path.get_untracked().map_or(Language::Cpp, |path| Language::of(&path))
+        self.path.get_untracked().map_or(self.kind.language(), |path| Language::of(&path))
     }
 
     fn update_dirty(&self) {

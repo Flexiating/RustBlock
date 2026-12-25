@@ -28,6 +28,8 @@ tempfile = "3"
 # Letters that UniKey sends on Windows were lost, see vendor/README.md.
 [patch."https://github.com/lapce/floem"]
 floem_ui_events_winit = { path = "vendor/floem_ui_events_winit" }
+# Drawing with the processor does less for each picture, see vendor/README.md.
+floem_tiny_skia_renderer = { path = "vendor/floem_tiny_skia_renderer" }
 
 [profile.release]
 lto = "thin"

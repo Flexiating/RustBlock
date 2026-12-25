@@ -114,7 +114,12 @@ fn a_link_in_the_list_opens_and_leaves() {
     let link = page.app.graph.graph.with_untracked(rustblock_core::graph::link::of);
     page.app.graph.type_text("4 5\n5 6".into());
     page.step();
-    page.write(&link);
+    // Pasted, so all of it at once.
+    let paste = |page: &mut Page, text: &str| {
+        page.window.type_text(text);
+        page.step();
+    };
+    paste(&mut page, &link);
     assert_eq!(text(&page), "1 2");
     assert_eq!(nodes(&page), 2);
     // Its own text shows that again too.
@@ -123,14 +128,15 @@ fn a_link_in_the_list_opens_and_leaves() {
     assert!(!text(&page).contains("http"));
 
     // Its message says that Undo brings back what was there.
-    page.write(&format!("\n{link}"));
+    page.write("\n");
+    paste(&mut page, &link);
     assert_eq!(text(&page), "1 2");
     undo(&mut page);
     assert_eq!(nodes(&page), 3);
 
     // A bad one goes away too, and leaves the graph alone.
     let before = text(&page);
-    page.write("https://example.com/graph#g=no");
+    paste(&mut page, "https://example.com/graph#g=no");
     assert_eq!(text(&page), before);
     assert!(page.app.graph.said.get_untracked().unwrap().bad);
     page.write("\n7 8");

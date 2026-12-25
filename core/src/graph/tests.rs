@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::algorithms::{Algorithm, EdgeState, Fault, NodeState, Run, run};
-use super::layout::{force_step, settle, tree};
+use super::layout::{force_part, force_step, settle, tree};
 use super::list::{Issue, Problem, WeightIssue};
 use super::random::{Kind, Options, random};
 use super::shapes::{bounds, edge_shapes, svg, weight_spots};
@@ -357,6 +357,23 @@ fn a_link_brings_the_same_graph_back() {
     assert_eq!(link::code_in(&format!("  {link}\n")), Some(link::encode(&graph).as_str()));
     assert_eq!(link::code_in("1 2\n2 3"), None);
     assert_eq!(link::code_in("see #g=abc and more"), None);
+}
+
+#[test]
+fn two_halves_of_a_layout_step_go_about_as_far_as_one() {
+    let start = make("1 2\n2 3\n3 1\n4 1", false, false);
+    let (mut whole, mut halves) = (start.clone(), start);
+    settle(&mut whole, 20);
+    halves.clone_from(&whole);
+    let before = whole.clone();
+    let longest = force_step(&mut whole, 1.0, None);
+    for _ in 0..2 {
+        force_part(&mut halves, 1.0, None, 0.5);
+    }
+    for ((a, b), old) in whole.nodes.iter().zip(&halves.nodes).zip(&before.nodes) {
+        assert!((a.x - b.x).hypot(a.y - b.y) < longest * 0.2);
+        assert!((b.x - old.x).hypot(b.y - old.y) <= longest * 1.01);
+    }
 }
 
 #[test]

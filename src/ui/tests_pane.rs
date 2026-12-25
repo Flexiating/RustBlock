@@ -297,7 +297,7 @@ fn test_body(app: App, tab: Tab, test: Test) -> impl IntoView {
     let edit = move |text: RwSignal<String>, first: bool| {
         let (own, other) =
             if first { (input_view, answer_view) } else { (answer_view, input_view) };
-        let to_other = move || {
+        let to_other = move |_: &_| {
             if let Some(id) = other.get_untracked() {
                 id.request_focus();
             }

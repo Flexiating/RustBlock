@@ -6,9 +6,11 @@ use rustblock_core::settings::{Optimisation, Standard};
 
 use super::drop_down::{Item, Owner, opens};
 use super::icons;
+use super::menu_bar::new_menu;
 use super::widgets::{hint, icon};
 use crate::app::App;
 use crate::commands::{Command, can};
+use crate::texts;
 use crate::theme::Palette;
 
 const BUTTON: f64 = 28.0;
@@ -116,6 +118,11 @@ pub fn toolbar(app: App) -> impl IntoView {
     let count = RwSignal::new(TOOLS.len());
     let tools = TOOLS.iter().enumerate().map(move |(i, tool)| {
         let view = match *tool {
+            Button(svg, Command::NewFile, tint) => {
+                let view = square(app, svg, move |c| colour(c, tint), || true);
+                let view = opens(app, view, Owner::New, MORE, move || new_menu(app));
+                hint(app, view, move || app.t(texts::NEW_FILE)).into_any()
+            }
             Button(svg, command, colour) => button(app, svg, command, colour).into_any(),
             Line => Empty::new()
                 .style(move |s| {
@@ -135,7 +142,12 @@ pub fn toolbar(app: App) -> impl IntoView {
     });
     let more = square(app, icons::MORE, |c| c.foreground, || true);
     let more = opens(app, more, Owner::More, MORE, move || {
-        rest(count.get_untracked()).map(|command| Item::command(app, command)).collect()
+        rest(count.get_untracked())
+            .map(|command| match command {
+                Command::NewFile => Item::More(app.t(texts::M_NEW).into(), new_menu(app).into()),
+                _ => Item::command(app, command),
+            })
+            .collect()
     })
     .style(move |s| s.apply_if(count.get() == TOOLS.len(), |s| s.hide()));
     let theme = hint(
