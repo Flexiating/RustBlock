@@ -62,6 +62,7 @@ impl Window {
         self.recent.truncate(Self::RECENT);
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

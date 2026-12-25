@@ -55,6 +55,7 @@ pub fn returned(ending: Ending, took: Duration) -> Option<String> {
     let number = code.cast_signed();
     Some(format!("Process returned {number} (0x{code:X})   execution time : {seconds:.3} s"))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
