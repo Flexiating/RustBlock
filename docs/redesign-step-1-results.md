@@ -18,7 +18,12 @@ The first start of each program is left out of the median. No package was added.
 
 Both themes, 1366x768, 1024x600 and 740x500: Start here, building with and without errors, a program that reads what is typed, debugging, the menu of buttons that do not fit.
 
+## Mac
+
+Clippy, all 113 tests and a release build pass at commit `f79c163`. The program starts, uses about 113 MB (resident) and 0% of the processor when idle. The window itself was not looked at.
+
 ## Not checked
 
+- The menu bar on Windows and Mac, and the look of the window there. The Windows program is built on Linux and was not started.
 - A real slow computer.
 - The delay from key to screen.
