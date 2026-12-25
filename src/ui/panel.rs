@@ -168,6 +168,7 @@ fn status_text(app: App) -> String {
                         Crash::StackOverflow => texts::CRASH_STACK,
                         Crash::DivisionByZero => texts::CRASH_DIVISION,
                         Crash::Aborted => texts::CRASH_ABORT,
+                        Crash::Trap => texts::CRASH_TRAP,
                         Crash::MissingLibrary => texts::CRASH_LIBRARY,
                     };
                     fill(app.t(text), &[&seconds])

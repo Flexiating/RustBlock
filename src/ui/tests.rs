@@ -35,8 +35,12 @@ impl Page {
     }
 
     fn at(home: TempDir) -> Self {
+        let store = Store::open(&home.path().join("data")).ok();
+        Self::from(home, store)
+    }
+
+    fn from(home: TempDir, store: Option<Store>) -> Self {
         let folders = Folders { data: home.path().join("data"), cache: home.path().join("cache") };
-        let store = Store::open(&folders.data).ok();
         let app = std::rc::Rc::new(std::cell::Cell::new(None));
         let keep = app.clone();
         let mut window = HeadlessHarness::open(
@@ -168,7 +172,7 @@ fn stops_an_endless_program_and_stays_usable() {
         Page::with("a.cpp", "#include <cstdio>\nint main() { for (;;) puts(\"again\"); }");
     page.key(NamedKey::F9, Modifiers::empty());
     page.wait(|app| app.jobs.output.get_untracked().text().len() > 1000);
-    page.key(NamedKey::F9, Modifiers::SHIFT);
+    page.app.run(Command::Stop);
     page.wait(|app| !app.jobs.is_busy());
     assert!(matches!(page.app.jobs.status.get_untracked(), Status::Ended(Ending::Stopped, _)));
     tab.focus();
@@ -283,11 +287,18 @@ fn unsaved_work_is_back_after_a_restart() {
     let Page { window, home, .. } = page;
     drop(window);
 
-    let page = Page::at(home);
+    // A program that another test starts can hold the lock of the closed window for a moment.
+    let store = (0..200).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        Store::open(&home.path().join("data")).ok().filter(|store| !store.load().tabs.is_empty())
+    });
+    let mut page = Page::from(home, store);
+    // The keyboard is in the code at once.
+    page.write("!");
     let texts: Vec<_> =
         page.app.tabs.with_untracked(|all| all.iter().map(|t| t.text().to_string()).collect());
-    assert_eq!(texts, ["unsaved", "never saved"]);
-    assert_eq!(page.app.active_tab().unwrap().text().to_string(), "never saved");
+    assert_eq!(texts, ["unsaved", "never saved!"]);
+    assert_eq!(page.app.active_tab().unwrap().text().to_string(), "never saved!");
 }
 
 #[test]

@@ -20,7 +20,7 @@ You can also give it files or a folder to open: `cargo run --release -- bai1.cpp
 |---|---|---|
 | Compile and run | F9 | F9 |
 | Compile only | Ctrl+F9 | Cmd+F9 |
-| Stop the program | Shift+F9 | Shift+F9 |
+| Stop the program | Shift+F9 | Cmd+. |
 | Open a file by name, or `:12` for a line | Ctrl+P | Cmd+P |
 | Find | Ctrl+F | Cmd+F |
 | Find and replace | Ctrl+H | Cmd+Option+F |

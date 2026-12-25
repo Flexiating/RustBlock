@@ -1,7 +1,11 @@
 //! Find and replace, above the code.
 
+use std::time::Duration;
+
+use floem::event::{Event, KeyEvent, RouteKind};
 use floem::prelude::*;
 use floem::style::CursorStyle;
+use floem::ui_events::keyboard::KeyboardEvent;
 
 use super::icons;
 use super::widgets::{field, hint, keys_first, small_button, text_button};
@@ -9,13 +13,34 @@ use crate::app::App;
 use crate::commands::Command;
 use crate::texts::{self, fill};
 
+/// Cmd on Mac, Ctrl elsewhere.
+const MAIN: Modifiers =
+    if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL };
+
 pub fn find_bar(app: App) -> impl IntoView {
     let find = app.find;
     let wanted = field(app, TextInput::new(find.wanted)).style(|s| s.width(240.0));
     let wanted_id = wanted.id();
     Effect::new(move |_| {
         if find.focus.get() > 0 {
-            Timer::next_frame(move || wanted_id.request_focus());
+            Timer::next_frame(move || {
+                wanted_id.request_focus();
+                // What is there is replaced by typing, as when Tab leads into a field.
+                let all = KeyboardEvent {
+                    key: Key::Character("a".into()),
+                    code: Code::KeyA,
+                    modifiers: MAIN,
+                    ..KeyboardEvent::default()
+                };
+                // Once the text is laid out, and only if nobody typed yet.
+                let before = find.wanted.get_untracked();
+                Timer::after(Duration::from_millis(40), move || {
+                    if find.wanted.get_untracked() == before {
+                        let press = Event::Key(KeyEvent { event: all, ..KeyEvent::default() });
+                        wanted_id.route_event(press, RouteKind::target(wanted_id.element_id()));
+                    }
+                });
+            });
         }
     });
     // Shows the first match while the text is typed.

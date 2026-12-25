@@ -118,6 +118,7 @@ texts! {
     CRASH_STACK: "Tràn stack, thường do đệ quy quá sâu ({} giây)", "Stack overflow, usually from deep recursion ({} s)";
     CRASH_DIVISION: "Chia cho 0 ({} giây)", "Division by zero ({} s)";
     CRASH_ABORT: "Chương trình tự hủy, thường do exception hoặc assert ({} giây)", "Program aborted, usually an exception or assert ({} s)";
+    CRASH_TRAP: "Chia cho 0, hoặc một hàm thiếu return ({} giây)", "Division by zero, or a function without its return ({} s)";
     CRASH_LIBRARY: "Thiếu thư viện của trình biên dịch ({} giây)", "A library of the compiler is missing ({} s)";
     OUTPUT_CUT: "(chỉ giữ 5000 dòng cuối)", "(only the last 5000 lines are kept)";
     PB_DS: "Trình biên dịch của Apple không có ext/pb_ds", "Apple’s compiler does not have ext/pb_ds";

@@ -59,7 +59,7 @@ fn tab_view(app: App, tab: Tab) -> impl IntoView {
                 .hover(|s| s.background(app.colours().hover))
         })
         .on_click(move |_| app.close(id));
-    Stack::horizontal()
+    let view = Stack::horizontal()
         .children((Label::new(move || app.name(&name_tab)), mark))
         .style(move |s| {
             let c = app.colours();
@@ -84,7 +84,15 @@ fn tab_view(app: App, tab: Tab) -> impl IntoView {
             Some(PointerButton::Primary) => app.activate(id),
             Some(PointerButton::Auxiliary) => app.close(id),
             _ => {}
-        })
+        });
+    // Brought into view when it becomes the open one, which can be before it has a place.
+    let strip = view.id();
+    Effect::new(move |_| {
+        if app.active.get() == Some(id) {
+            Timer::after(std::time::Duration::from_millis(50), move || strip.scroll_to(None));
+        }
+    });
+    view
 }
 
 fn run_button(app: App) -> impl IntoView {

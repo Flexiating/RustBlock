@@ -85,7 +85,13 @@ mod tests {
         first.save(&session).unwrap();
         assert_eq!(second.load(), Session::default());
         drop(first);
-        assert_eq!(Store::open(folder.path()).unwrap().load(), session);
+        // A program that another test starts can hold the lock for a moment.
+        let again = (0..100).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let store = Store::open(folder.path()).unwrap();
+            store.path.ends_with("1.json").then_some(store)
+        });
+        assert_eq!(again.unwrap().load(), session);
     }
 
     #[test]

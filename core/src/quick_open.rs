@@ -34,8 +34,12 @@ pub fn walk(root: &Path) -> Vec<PathBuf> {
 
 /// The files that fit `typed`, the best first.
 pub fn filter<'a>(files: &'a [PathBuf], root: &Path, typed: &str, most: usize) -> Vec<&'a PathBuf> {
-    let typed: Vec<char> =
-        typed.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+    let typed: Vec<char> = typed
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .filter_map(plain)
+        .collect();
     let mut scored: Vec<(i32, usize, &PathBuf)> = files
         .iter()
         .enumerate()
@@ -49,8 +53,27 @@ pub fn filter<'a>(files: &'a [PathBuf], root: &Path, typed: &str, most: usize) -
 }
 
 /// How well the letters of `typed` fit, in order. Whole pieces, word starts and the name count most.
+/// The letter without its accents, so that `bai` finds `bài`. Mac may keep an accent as a character
+/// of its own, which gives nothing.
+fn plain(letter: char) -> Option<char> {
+    const GROUPS: [(char, &str); 7] = [
+        ('a', "àáảãạăằắẳẵặâầấẩẫậ"),
+        ('e', "èéẻẽẹêềếểễệ"),
+        ('i', "ìíỉĩị"),
+        ('o', "òóỏõọôồốổỗộơờớởỡợ"),
+        ('u', "ùúủũụưừứửữự"),
+        ('y', "ỳýỷỹỵ"),
+        ('d', "đ"),
+    ];
+    if matches!(letter, '\u{300}'..='\u{36f}') {
+        return None;
+    }
+    let group = GROUPS.iter().find(|(_, accented)| accented.contains(letter));
+    Some(group.map_or(letter, |(base, _)| *base))
+}
+
 fn score(path: &str, typed: &[char]) -> Option<i32> {
-    let letters: Vec<char> = path.chars().collect();
+    let letters: Vec<char> = path.chars().filter_map(plain).collect();
     let name = letters.iter().rposition(|c| matches!(c, '/' | '\\')).map_or(0, |at| at + 1);
     // In the name alone if it fits there, else in the whole path.
     let from = |start: usize, bonus: i32| {
@@ -92,6 +115,7 @@ mod tests {
         };
         assert_eq!(names("dfs"), ["r/dfs.cpp", "r/dsu_fast.cpp", "r/dfs/x.cpp"]);
         assert_eq!(names("BÀI T"), ["r/bài tập.cpp"]);
+        assert_eq!(names("bai tap"), ["r/bài tập.cpp"]);
         assert_eq!(names("zz"), [""; 0]);
         assert_eq!(names("").len(), 4);
     }

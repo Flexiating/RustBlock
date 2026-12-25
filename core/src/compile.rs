@@ -60,6 +60,9 @@ pub fn arguments(
             all.push("-I".into());
             all.push(headers.into());
             all.push(format!("-Wl,-stack_size,{:#x}", settings.stack_bytes()).into());
+            // Apple's processors go on after a division by zero, where the judge's stops.
+            all.push("-fsanitize=integer-divide-by-zero".into());
+            all.push("-fsanitize-trap=integer-divide-by-zero".into());
         }
         System::Mac => all.push(format!("-Wl,-stack_size,{:#x}", settings.stack_bytes()).into()),
         // Only for working on RustBlock itself: Linux sets the stack when a program starts.
@@ -340,7 +343,7 @@ mod tests {
         };
         assert_eq!(
             shown(&defaults, &clang, System::Mac),
-            "clang++ -std=c++17 -O2 -Wall -I inc -Wl,-stack_size,0x8000000 \"bài 1.cpp\" -o p"
+            "clang++ -std=c++17 -O2 -Wall -I inc -Wl,-stack_size,0x8000000 -fsanitize=integer-divide-by-zero -fsanitize-trap=integer-divide-by-zero \"bài 1.cpp\" -o p"
         );
         let all = CompilerSettings {
             standard: Standard::Cpp20,

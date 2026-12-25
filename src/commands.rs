@@ -85,7 +85,14 @@ const TABLE: &[Entry] = &[
     entry(Command::Comment, texts::COMMENT, true, false, Letter('/')),
     entry(Command::Run, texts::RUN, false, false, Named(NamedKey::F9)),
     entry(Command::Build, texts::BUILD, true, false, Named(NamedKey::F9)),
-    entry(Command::Stop, texts::STOP, false, true, Named(NamedKey::F9)),
+    // Shift+F9 also switches on Apple's drawing statistics. Cmd+. stops things on Mac.
+    entry(
+        Command::Stop,
+        texts::STOP,
+        MAC,
+        !MAC,
+        if MAC { Letter('.') } else { Named(NamedKey::F9) },
+    ),
     entry(Command::Sidebar, texts::SIDEBAR, true, false, Letter('b')),
     entry(Command::Panel, texts::PANEL, true, false, Letter('j')),
     entry(Command::Settings, texts::SETTINGS, true, false, Letter(',')),
@@ -128,6 +135,7 @@ impl Entry {
         let code = match self.press {
             Letter('/') => Code::Slash,
             Letter(',') => Code::Comma,
+            Letter('.') => Code::Period,
             Letter('=') => Code::Equal,
             Letter('-') => Code::Minus,
             Letter(letter) => {

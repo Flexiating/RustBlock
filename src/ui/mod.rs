@@ -12,6 +12,8 @@ mod tab_bar;
 mod tests;
 mod widgets;
 
+use std::time::Duration;
+
 use floem::event::EventPropagation;
 use floem::prelude::*;
 use floem::window::Theme;
@@ -63,6 +65,9 @@ mod icons {
 /// Everything in the window.
 pub fn window_view(app: App, window: Window) -> impl IntoView {
     app.start();
+    // For a file from the last session.
+    app.focus_editor();
+    Timer::after(Duration::from_secs(10), move || app.notice.set(None));
     Effect::new(move |_| {
         let light = app.settings.with(|s| s.light);
         window.set_theme(Some(if light { Theme::Light } else { Theme::Dark }));

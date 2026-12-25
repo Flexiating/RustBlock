@@ -33,6 +33,8 @@ pub enum Crash {
     DivisionByZero,
     /// An exception that nobody caught, a failed `assert`, or damaged memory.
     Aborted,
+    /// Stopped by a check of Clang: a division by zero, or a function that ends without `return`.
+    Trap,
     MissingLibrary,
 }
 
@@ -199,6 +201,8 @@ fn ending(status: &ExitStatus) -> Ending {
             Crash::Memory
         } else if signal.contains("floating") || signal.contains("arithmetic") {
             Crash::DivisionByZero
+        } else if signal.contains("trap") || signal.contains("illegal") {
+            Crash::Trap
         } else {
             Crash::Aborted
         };
@@ -311,8 +315,12 @@ mod tests {
         let child: i32 = child.and_then(|c| c.parse().ok()).expect("the child's number");
         running.stop();
         assert_eq!(end(&events), Ending::Stopped);
-        let state = std::fs::read_to_string(format!("/proc/{child}/stat")).unwrap_or_default();
-        assert!(state.is_empty() || state.contains(") Z "), "{state}");
+        let state = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &child.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
+        assert!(state.is_empty() || state.starts_with('Z'), "{state}");
         running.stop();
     }
 
@@ -326,9 +334,12 @@ mod tests {
     #[test]
     fn crashes_are_named() {
         let folder = tempfile::tempdir().unwrap();
-        for (signal, crash) in
-            [("SEGV", Crash::Memory), ("FPE", Crash::DivisionByZero), ("ABRT", Crash::Aborted)]
-        {
+        for (signal, crash) in [
+            ("SEGV", Crash::Memory),
+            ("FPE", Crash::DivisionByZero),
+            ("ABRT", Crash::Aborted),
+            ("TRAP", Crash::Trap),
+        ] {
             let (_running, events) = shell(folder.path(), &format!("kill -{signal} $$"));
             assert!(
                 matches!(end(&events), Ending::Crashed(found, _) if found == crash),

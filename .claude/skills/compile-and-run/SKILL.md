@@ -34,6 +34,7 @@ A program that passes the judge must not crash here because of deep recursion.
 Test each on its own system with a recursion one million calls deep.
 
 ## Compilers
+- Apple's processors return 0 for a division by zero, where the judge's stops the program. With Clang on Mac the command therefore has `-fsanitize=integer-divide-by-zero` and its trap option. Apple's Clang traps in the same way where a function ends without `return`, so the message names both.
 - **Windows:** the GCC and GDB that come with the installer. The student configures nothing.
 - **Mac:** Apple's command line tools. Without them, offer `xcode-select --install`.
 - Apple's compiler has no `bits/stdc++.h`; RustBlock ships its own. `ext/pb_ds` does not work there: say so in the error, instead of leaving only the compiler's message.
@@ -50,6 +51,7 @@ Test each on its own system with a recursion one million calls deep.
 - Show the exit code, and explain the common crashes (stack overflow, division by zero, memory access).
 
 ## Sample tests
+- On Mac the first run of a new program took about 0.3 s instead of 0.01 s, probably because the system checks the file. Do not count that towards the time limit.
 - Stored in `.rustblock/` beside the code.
 - Each run uses a new temporary folder, removed afterwards, also after a crash or Stop. The student's own files are never touched.
 - **Keyboard and screen:** input goes to stdin, stdout is compared.

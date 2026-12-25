@@ -6,7 +6,7 @@ use std::rc::Rc;
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::Point;
 use floem::prelude::*;
-use floem::style::{CursorStyle, Style};
+use floem::style::{CursorStyle, SelectionColor, Style};
 
 use super::icons;
 use crate::app::App;
@@ -141,6 +141,7 @@ pub fn field(app: App, input: TextInput) -> TextInput {
             .font_size(13.0)
             .color(c.foreground)
             .cursor_color(c.primary)
+            .set(SelectionColor, c.selection)
             .background(c.background)
             .border(1.0)
             .border_radius(6.0)
