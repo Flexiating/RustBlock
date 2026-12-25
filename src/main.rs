@@ -61,6 +61,7 @@ fn main() {
             },
             WindowConfig::default()
                 .size(Size::new(1200.0, 760.0))
+                .min_size(Size::new(720.0, 480.0))
                 .title("RustBlock")
                 .window_icon(window_icon()),
         )

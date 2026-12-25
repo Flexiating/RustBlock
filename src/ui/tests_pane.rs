@@ -6,10 +6,13 @@ use floem::ViewId;
 use floem::prelude::*;
 use floem::style::{CursorStyle, Style};
 use rustblock_core::Language;
+use rustblock_core::remember::Window;
 use rustblock_core::samples::{Difference, Outcome, Verdict};
 
 use super::icons;
-use super::widgets::{Edge, Name, choices, divider, field, icon, small_button};
+use super::widgets::{
+    Edge, Name, button_look, choices, divider, field, icon, pane_head, small_button,
+};
 use crate::app::App;
 use crate::commands::Command;
 use crate::editor::{CODE_FONT, small_editor};
@@ -31,7 +34,7 @@ pub fn tests_pane(app: App) -> impl IntoView {
             tab.map(|tab| tests_of(app, tab).into_any()).into_iter().collect::<Vec<_>>()
         })
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
-    let edge = divider(app, Edge::Left, app.tests_width, 264.0..=640.0);
+    let edge = divider(app, Edge::Left, app.tests_width, Window::TESTS_WIDTH);
     Stack::horizontal().children((edge, content)).style(move |s| {
         let c = app.colours();
         let runs = app.follow_active_tab().is_some_and(|tab| language(&tab) != Language::Other);
@@ -54,30 +57,23 @@ fn language(tab: &Tab) -> Language {
 fn tests_of(app: App, tab: Tab) -> impl IntoView {
     let all = tab.tests.list;
     let add = tab.clone();
-    let run = small_button(app, icons::PLAY, texts::TEST_ALL, move || app.run(Command::Test));
-    let run = Stack::new()
-        .children(run)
-        .style(move |s| s.apply_if(all.with(Vec::is_empty) || app.jobs.is_busy(), |s| s.hide()));
-    let header = Stack::horizontal()
+    // Orange is on what comes next: adding the first test, then running them.
+    let head_button = move |text: Text, main: bool, action: Rc<dyn Fn()>| {
+        Button::new()
+            .children(Label::new(move || app.t(text)))
+            .on_click(move |_| action())
+            .style(move |s| button_look(s, app.colours(), all.with(Vec::is_empty) != main))
+    };
+    let header = pane_head(app, texts::TESTS, move || {
+        app.tests.set(false);
+        app.focus_editor();
+    });
+    let buttons = Stack::horizontal()
         .children((
-            Label::new(move || app.t(texts::TESTS))
-                .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).text_ellipsis()),
-            run,
-            small_button(app, icons::PLUS, texts::ADD_TEST, move || app.add_test(&add)),
-            small_button(app, icons::CLOSE, texts::CLOSE, move || {
-                app.tests.set(false);
-                app.focus_editor();
-            }),
+            head_button(texts::TEST_ALL, true, Rc::new(move || app.run(Command::Test))),
+            head_button(texts::ADD_TEST, false, Rc::new(move || app.add_test(&add))),
         ))
-        .style(move |s| {
-            s.width_full()
-                .height(40.0)
-                .flex_shrink(0.0)
-                .items_center()
-                .gap(4.0)
-                .padding_left(12.0)
-                .padding_right(8.0)
-        });
+        .style(|s| s.width_full().flex_shrink(0.0).gap(8.0).padding(12.0));
     let nothing = Label::new(move || app.t(texts::NO_TESTS)).style(move |s| {
         s.width_full()
             .padding(12.0)
@@ -97,7 +93,7 @@ fn tests_of(app: App, tab: Tab) -> impl IntoView {
         Stack::vertical().children((nothing, rows)).style(|s| s.width_full().padding_bottom(16.0)),
     )
     .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0));
-    Stack::vertical().children((header, way(app, tab), list)).style(|s| s.size_full())
+    Stack::vertical().children((header, buttons, way(app, tab), list)).style(|s| s.size_full())
 }
 
 /// Whether the program reads the keyboard or files, and how those are called.

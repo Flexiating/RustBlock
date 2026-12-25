@@ -7,11 +7,13 @@ mod panel;
 mod quick_open;
 mod settings_page;
 mod sidebar;
+mod start_page;
 mod status_bar;
 mod tab_bar;
 #[cfg(test)]
 mod tests;
 mod tests_pane;
+mod toolbar;
 mod widgets;
 
 use std::time::Duration;
@@ -22,10 +24,8 @@ use floem::prelude::*;
 use floem::window::Theme;
 
 use crate::app::{App, Overlay};
-use crate::commands::{self, Command};
+use crate::commands;
 use crate::editor::code_editor;
-use crate::texts;
-use widgets::{icon, icon_button, keycap};
 
 const LOGO: &str = include_str!("../../assets/logo.svg");
 const LOGO_SMALL: &str = include_str!("../../assets/logo-small.svg");
@@ -39,16 +39,14 @@ macro_rules! icons {
 /// Lucide icons, see `assets/icons/LICENSE.txt`.
 mod icons {
     icons! {
-        FILES: "files";
         SEARCH: "search";
         SETTINGS: "settings";
         PLAY: "play";
-        SQUARE: "square";
         CLOSE: "x";
         FOLDER: "folder";
         FOLDER_OPEN: "folder-open";
         FILE_CODE: "file-code";
-        FILE: "file";
+        FILE_TEXT: "file-text";
         FILE_PLUS: "file-plus";
         CHEVRON_RIGHT: "chevron-right";
         CHEVRON_DOWN: "chevron-down";
@@ -65,10 +63,20 @@ mod icons {
         TESTS: "list-checks";
         TRASH: "trash-2";
         BUG: "bug";
-        CONTINUE: "step-forward";
         STEP_OVER: "redo-dot";
         STEP_INTO: "arrow-down-to-dot";
         STEP_OUT: "arrow-up-from-dot";
+        SAVE: "save";
+        SAVE_ALL: "save-all";
+        UNDO: "undo-2";
+        REDO: "redo-2";
+        CUT: "scissors";
+        PASTE: "clipboard";
+        REPLACE: "replace";
+        REFRESH: "refresh-cw";
+        ABORT: "circle-x";
+        BUG_PLAY: "bug-play";
+        MORE: "chevrons-right";
     }
 }
 
@@ -99,11 +107,11 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         .children((tab_bar::tab_bar(app), find_bar::find_bar(app), editors(app), panel::panel(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     let main = Stack::horizontal()
-        .children((rail(app), sidebar::sidebar(app), middle, tests_pane::tests_pane(app)))
+        .children((sidebar::sidebar(app), middle, tests_pane::tests_pane(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full());
 
     Stack::vertical()
-        .children((main, status_bar::status_bar(app), overlay(app)))
+        .children((toolbar::toolbar(app), main, status_bar::status_bar(app), overlay(app)))
         .style(move |s| {
             let c = app.colours();
             s.size_full()
@@ -150,79 +158,13 @@ fn fit_screen(window: Window) {
     window.set_outer_bounds(Rect::from_origin_size(corner, size));
 }
 
-/// The narrow bar on the far left.
-fn rail(app: App) -> impl IntoView {
-    let logo = Svg::new(LOGO_SMALL)
-        .style(move |s| s.size(24.0, 24.0).color(app.colours().logo).margin_vert(8.0));
-    Stack::vertical()
-        .children((
-            logo,
-            icon_button(app, icons::FILES, Command::Sidebar, move || app.sidebar.get()),
-            icon_button(app, icons::SEARCH, Command::Find, move || app.find.open.get()),
-            Empty::new().style(|s| s.flex_grow(1.0)),
-            icon_button(app, icons::SETTINGS, Command::Compiler, || false),
-        ))
-        .style(move |s| {
-            let c = app.colours();
-            s.width(44.0)
-                .flex_shrink(0.0)
-                .height_full()
-                .items_center()
-                .gap(4.0)
-                .padding_bottom(8.0)
-                .background(c.sidebar)
-                .border_right(1.0)
-                .border_color(c.border)
-        })
-}
-
 fn editors(app: App) -> impl IntoView {
     let open = Stack::new()
         .keyed_children(move || app.tabs.get(), |tab| tab.id, move |tab| code_editor(app, tab))
         .style(move |s| s.size_full().apply_if(app.active.get().is_none(), |s| s.hide()));
     Stack::new()
-        .children((open, welcome(app)))
+        .children((open, start_page::start_page(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full())
-}
-
-/// What there is to do when no file is open.
-fn welcome(app: App) -> impl IntoView {
-    let action = move |command: Command, svg: &'static str| {
-        Stack::horizontal()
-            .children((
-                icon(svg, 16.0).style(move |s| s.color(app.colours().muted)),
-                Label::new(move || app.t(command.text())).style(|s| s.flex_grow(1.0)),
-                keycap(app, command),
-            ))
-            .style(move |s| {
-                let c = app.colours();
-                s.width(288.0)
-                    .height(36.0)
-                    .items_center()
-                    .gap(12.0)
-                    .padding_horiz(12.0)
-                    .border_radius(8.0)
-                    .cursor(floem::style::CursorStyle::Pointer)
-                    .hover(|s| s.background(c.hover))
-            })
-            .on_click(move |_| app.run(command))
-    };
-    Stack::vertical()
-        .children((
-            Svg::new(LOGO).style(move |s| s.size(176.0, 128.0).color(app.colours().logo)),
-            Label::new("RustBlock").style(|s| s.font_size(24.0).margin_top(16.0)),
-            Label::new(move || app.t(texts::TAGLINE))
-                .style(move |s| s.color(app.colours().muted).margin_top(4.0).margin_bottom(24.0)),
-            action(Command::NewFile, icons::FILE_PLUS),
-            action(Command::OpenFile, icons::FILE_CODE),
-            action(Command::OpenFolder, icons::FOLDER_OPEN),
-        ))
-        .style(move |s| {
-            s.size_full()
-                .items_center()
-                .justify_center()
-                .apply_if(app.active.get().is_some(), |s| s.hide())
-        })
 }
 
 fn overlay(app: App) -> impl IntoView {

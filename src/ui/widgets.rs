@@ -10,27 +10,11 @@ use floem::style::{CursorStyle, SelectionColor, Style};
 
 use super::icons;
 use crate::app::App;
-use crate::commands::Command;
-use crate::texts::Text;
+use crate::texts::{self, Text};
 use crate::theme::Palette;
 
 pub fn icon(svg: &'static str, size: f64) -> Svg {
     Svg::new(svg).style(move |s| s.size(size, size).flex_shrink(0.0))
-}
-
-/// The key of a command, drawn like one.
-pub fn keycap(app: App, command: Command) -> impl IntoView {
-    Label::new(command.keys()).style(move |s| {
-        let c = app.colours();
-        s.font_size(11.0)
-            .color(c.muted)
-            .padding_horiz(6.0)
-            .height(20.0)
-            .items_center()
-            .border(1.0)
-            .border_radius(4.0)
-            .border_color(c.border)
-    })
 }
 
 /// The box that explains an icon.
@@ -54,42 +38,64 @@ pub fn hint<T: std::fmt::Display + 'static>(
     })
 }
 
-/// A square button with only an icon. Its name and key show in a hint.
-pub fn icon_button(
-    app: App,
-    svg: &'static str,
-    command: Command,
-    on: impl Fn() -> bool + 'static,
-) -> impl IntoView {
-    let on = Rc::new(on);
-    let icon_on = on.clone();
-    let button = Stack::new()
-        .children(icon(svg, 18.0).style(move |s| {
-            let c = app.colours();
-            s.color(if icon_on() { c.foreground } else { c.muted })
-        }))
+/// The line with the name of a pane, and the cross that hides it.
+pub fn pane_head(app: App, text: Text, close: impl Fn() + 'static) -> impl IntoView {
+    Stack::horizontal()
+        .children((
+            Label::new(move || app.t(text)).style(|s| s.flex_grow(1.0)),
+            small_button(app, icons::CLOSE, texts::CLOSE, close),
+        ))
         .style(move |s| {
-            square(s, app.colours(), 32.0).apply_if(on(), |s| s.background(app.colours().chosen))
+            let c = app.colours();
+            s.width_full()
+                .height(26.0)
+                .flex_shrink(0.0)
+                .items_center()
+                .padding_left(8.0)
+                .padding_right(2.0)
+                .background(c.bar)
+                .border_bottom(1.0)
+                .border_color(c.border)
         })
-        .on_click(move |_| app.run(command));
-    hint(app, button, move || format!("{}  {}", app.t(command.text()), command.keys()))
 }
 
-/// A smaller icon button for a command that is not always possible.
-pub fn command_button(
+/// The bar with the tabs of a pane.
+pub fn pane_tabs(app: App, tabs: Stack) -> impl IntoView {
+    tabs.style(move |s| {
+        let c = app.colours();
+        s.width_full()
+            .height(28.0)
+            .flex_shrink(0.0)
+            .items_center()
+            .background(c.bar)
+            .border_bottom(1.0)
+            .border_color(c.border)
+    })
+}
+
+pub fn pane_tab(
     app: App,
-    svg: &'static str,
-    command: Command,
-    can: impl Fn() -> bool + Copy + 'static,
+    text: impl Fn() -> String + 'static,
+    now: impl Fn() -> bool + 'static,
+    choose: impl Fn() + 'static,
 ) -> impl IntoView {
-    let button = Stack::new()
-        .children(icon(svg, 16.0).style(move |s| {
-            let c = app.colours();
-            s.color(if can() { c.foreground } else { c.muted.multiply_alpha(0.5) })
-        }))
-        .style(move |s| square(s, app.colours(), 24.0).border_radius(6.0))
-        .on_click(move |_| app.run(command));
-    hint(app, button, move || format!("{}  {}", app.t(command.text()), command.keys()))
+    Label::new(text)
+        .style(move |s| tab_look(s, app.colours(), now()).padding_horiz(12.0))
+        .on_click(move |_| choose())
+}
+
+/// The look of every tab. Orange marks the one that is in front.
+pub fn tab_look(s: Style, c: &'static Palette, now: bool) -> Style {
+    s.height_full()
+        .flex_shrink(0.0)
+        .items_center()
+        .border_right(1.0)
+        .border_top(2.0)
+        .border_color(c.border)
+        .border_top_color(if now { c.primary } else { c.bar })
+        .cursor(CursorStyle::Pointer)
+        .color(if now { c.foreground } else { c.muted })
+        .background(if now { c.background } else { c.bar })
 }
 
 fn square(s: Style, c: &'static Palette, size: f64) -> Style {

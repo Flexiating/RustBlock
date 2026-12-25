@@ -1,4 +1,5 @@
-//! Every colour, from the site's `src/index.css`. If the two differ, the site is right.
+//! Every colour, from the site's `src/index.css`. If the two differ, the site is right. Only the
+//! colours of the toolbar are our own.
 
 use floem::prelude::Color;
 use rustblock_core::highlight::Kind;
@@ -9,6 +10,8 @@ pub struct Palette {
     pub surface: Color,
     pub surface_2: Color,
     pub sidebar: Color,
+    /// Behind the toolbar, the heads of panes and the status bar.
+    pub bar: Color,
     pub border: Color,
     pub muted: Color,
     pub primary: Color,
@@ -18,6 +21,11 @@ pub struct Palette {
     pub danger: Color,
     pub blue: Color,
     pub logo: Color,
+    /// The buttons of the toolbar, which people find by their colour.
+    pub tool_yellow: Color,
+    pub tool_green: Color,
+    pub tool_blue: Color,
+    pub tool_red: Color,
     /// Behind selected text.
     pub selection: Color,
     /// Behind text that was searched for, and the match that is current.
@@ -47,6 +55,7 @@ pub static DARK: Palette = Palette {
     surface: rgb(0x19191b),
     surface_2: rgb(0x232325),
     sidebar: rgb(0x0f0f10),
+    bar: rgb(0x19191b),
     border: rgb(0x29292c),
     muted: rgb(0x9b9ba1),
     primary: rgb(0xff751f),
@@ -56,6 +65,10 @@ pub static DARK: Palette = Palette {
     danger: rgb(0xe5484d),
     blue: rgb(0x6ea8fe),
     logo: rgb(0xff751f),
+    tool_yellow: rgb(0xf0bc3c),
+    tool_green: rgb(0x4fce6b),
+    tool_blue: rgb(0x6fa8f5),
+    tool_red: rgb(0xff6b6b),
     selection: rgb(0x3a3a3e),
     found: faint(0xe3b341, 0x40),
     found_now: faint(0xff751f, 0x80),
@@ -71,6 +84,7 @@ pub static LIGHT: Palette = Palette {
     surface: rgb(0xffffff),
     surface_2: rgb(0xf4f4f5),
     sidebar: rgb(0xf5f5f6),
+    bar: rgb(0xf4f4f5),
     border: rgb(0xe6e6e8),
     muted: rgb(0x66666c),
     primary: rgb(0xb84a0a),
@@ -80,6 +94,10 @@ pub static LIGHT: Palette = Palette {
     danger: rgb(0xdc2626),
     blue: rgb(0x2563eb),
     logo: rgb(0xe8690f),
+    tool_yellow: rgb(0xd99a00),
+    tool_green: rgb(0x1f9d3a),
+    tool_blue: rgb(0x2f74d0),
+    tool_red: rgb(0xd02b2b),
     selection: rgb(0xd9d9dd),
     found: faint(0xe3b341, 0x59),
     found_now: faint(0xff751f, 0x80),

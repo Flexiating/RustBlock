@@ -151,7 +151,7 @@ texts! {
     ABOUT_BODY: "Phiên bản {}\nTrình soạn thảo C++ và Python của Minhfxb CP, bố cục quen thuộc với người dùng Code::Blocks. RustBlock không thuộc dự án Code::Blocks.\nMã nguồn mở theo giấy phép GPL 3.", "Version {}\nThe C++ and Python editor of Minhfxb CP, laid out for people who know Code::Blocks. RustBlock is not part of the Code::Blocks project.\nOpen source under the GPL 3 licence.";
 
     // Files
-    FILES: "Tệp", "Files";
+    FILES: "Files", "Files";
     NO_FOLDER: "Mở một thư mục để thấy các tệp trong đó", "Open a folder to see its files";
     UNTITLED: "Chưa đặt tên {}", "Untitled {}";
     SAVE: "Lưu", "Save";
@@ -170,8 +170,11 @@ texts! {
     TOO_LARGE: "Tệp lớn hơn 5 MB", "The file is larger than 5 MB";
     RECOVERED: "Đã khôi phục các thay đổi chưa lưu", "Unsaved changes were restored";
 
-    // Welcome
-    TAGLINE: "Viết và chạy C++, Python", "Write and run C++ and Python";
+    // Start page
+    START_HERE: "Start here", "Start here";
+    START_NEW: "Create a new file", "Create a new file";
+    START_OPEN: "Open an existing file", "Open an existing file";
+    TAGLINE: "Trình soạn thảo C++ của Minhfxb CP", "The C++ editor of Minhfxb CP";
 
     // Quick open
     QUICK_OPEN_HINT: "Tên tệp, hoặc : và số dòng", "File name, or : and a line number";
@@ -291,7 +294,8 @@ texts! {
     SET_FONT_SIZE: "Cỡ chữ của code", "Code text size";
 
     // Status bar
-    POSITION: "Dòng {}, cột {}", "Ln {}, Col {}";
+    POSITION: "Line {}, Col {}", "Line {}, Col {}";
+    WELCOME: "Welcome to RustBlock", "Welcome to RustBlock";
 }
 
 #[cfg(test)]

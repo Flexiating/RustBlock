@@ -528,6 +528,8 @@ impl App {
                     if self.debug.typed.get_untracked() {
                         self.focus_output();
                     }
+                } else if let Status::Ended(ending, took) = jobs.status.get_untracked() {
+                    self.show_ended(&running, ending, took);
                 }
             }
             JobMessage::Debug(event) => self.debug_event(event),
@@ -539,12 +541,14 @@ impl App {
             JobMessage::Started(running) => {
                 self.show_panel(Panel::Program);
                 // A short program may have ended before this message.
-                if !matches!(jobs.status.get_untracked(), Status::Ended(..)) {
+                if let Status::Ended(ending, took) = jobs.status.get_untracked() {
+                    self.show_ended(&running, ending, took);
+                } else {
                     jobs.job.set(Job::Running(running.clone()));
                     jobs.status.set(Status::Running);
                     self.focus_output();
+                    self.show_terminal(&running);
                 }
-                self.show_terminal(&running);
             }
             JobMessage::Event(Event::Output) => self.new_output(),
             JobMessage::Event(Event::Ended(ending, took)) => self.job_ended(ending, took),
@@ -562,28 +566,34 @@ impl App {
     /// The program is gone.
     pub fn job_ended(self, ending: Ending, took: Duration) {
         let jobs = self.jobs;
-        if let Some(running) = jobs.running() {
-            self.show_terminal(&running);
-        }
+        let running = jobs.running();
         jobs.job.set(Job::None);
         jobs.status.set(Status::Ended(ending, took));
-        let source = jobs.source.get_untracked();
-        if ending != Ending::Stopped
-            && let Some(source) = source.filter(|path| Language::of(path) == Language::Python)
-        {
-            let output = jobs.output.get_untracked().text().to_string();
-            let error = diagnostics::python(&output, &source);
-            self.set_problems(error.into_iter().collect(), true);
-        }
-        if let Some(last) = build_log::returned(ending, took) {
-            let output = jobs.output.get_untracked().text().to_string();
-            let output = output.trim_end();
-            let space = if output.is_empty() { "" } else { "\n\n" };
-            jobs.show_output(&format!("{output}{space}{last}"));
+        // Else it ended so soon that the message with its output is still to come.
+        if let Some(running) = running {
+            self.show_ended(&running, ending, took);
         }
         // It may have written files.
         self.refresh_rows();
         self.leave_output();
+    }
+
+    /// Everything that a program printed, and how it ended.
+    fn show_ended(self, running: &Running, ending: Ending, took: Duration) {
+        self.show_terminal(running);
+        let output = self.jobs.output.get_untracked().text().to_string();
+        let source = self.jobs.source.get_untracked();
+        if ending != Ending::Stopped
+            && let Some(source) = source.filter(|path| Language::of(path) == Language::Python)
+        {
+            let error = diagnostics::python(&output, &source);
+            self.set_problems(error.into_iter().collect(), true);
+        }
+        if let Some(last) = build_log::returned(ending, took) {
+            let output = output.trim_end();
+            let space = if output.is_empty() { "" } else { "\n\n" };
+            self.jobs.show_output(&format!("{output}{space}{last}"));
+        }
     }
 
     /// The numbers of tests are only unique in one file.

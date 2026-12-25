@@ -6,26 +6,12 @@ use rustblock_core::debug::Frame;
 use rustblock_core::debug::values::Variable;
 
 use super::icons;
-use super::widgets::{command_button, icon};
+use super::widgets::icon;
 use crate::app::App;
-use crate::commands::Command;
 use crate::editor::CODE_FONT;
 use crate::texts::{self, Text};
 
 const ROW: f64 = 24.0;
-
-/// Goes on from where the program waits.
-pub fn steps(app: App) -> impl IntoView {
-    let can = move || app.debug.pause.with(Option::is_some);
-    Stack::horizontal()
-        .children((
-            command_button(app, icons::CONTINUE, Command::Debug, can),
-            command_button(app, icons::STEP_OVER, Command::StepOver, can),
-            command_button(app, icons::STEP_INTO, Command::StepInto, can),
-            command_button(app, icons::STEP_OUT, Command::StepOut, can),
-        ))
-        .style(move |s| s.flex_shrink(0.0).gap(4.0).apply_if(!app.is_debugging(), |s| s.hide()))
-}
 
 pub fn debug_panel(app: App) -> impl IntoView {
     let nothing = Label::new(move || {

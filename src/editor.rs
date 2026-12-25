@@ -450,7 +450,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             .height_full()
             .color(c.foreground)
             .background(c.background)
-            .class(GutterClass, |s| s.background(c.background))
+            .class(GutterClass, |s| s.background(c.bar))
     });
     Stack::horizontal()
         .children((strip, editor))
@@ -498,7 +498,7 @@ fn breakpoints(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         s.width(WIDTH)
             .flex_shrink(0.0)
             .height_full()
-            .background(app.colours().background)
+            .background(app.colours().bar)
             .apply_if(cpp, |s| s.cursor(floem::style::CursorStyle::Pointer))
     })
     .on_event_cont(listener::PointerMove, move |_, moved| {

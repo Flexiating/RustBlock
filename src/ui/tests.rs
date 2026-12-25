@@ -340,7 +340,7 @@ fn without_a_place_for_recovery_it_asks_before_closing() {
 #[test]
 fn the_file_list_follows_the_pointer() {
     let mut page = Page::new();
-    let edge = 44.0 + page.app.sidebar_width.get_untracked() - 2.0;
+    let edge = page.app.sidebar_width.get_untracked() - 2.0;
     page.window.pointer_down(edge, 400.0);
     for x in [10.0, 30.0, 60.0] {
         page.window.pointer_move(edge + x, 400.0);
@@ -812,4 +812,72 @@ fn two_windows_share_the_recent_files() {
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["c.cpp", "b.cpp", "a.cpp"]);
+}
+
+#[test]
+fn the_toolbar_stays_in_the_window() {
+    let (mut page, _) = Page::with("a.cpp", "");
+    for width in [1366.0, 1200.0, 720.0] {
+        page.window.set_size(width, 700.0);
+        page.step();
+        let light = page.app.settings.with_untracked(|s| s.light);
+        page.window.click(width - 20.0, 19.0);
+        page.step();
+        assert_ne!(page.app.settings.with_untracked(|s| s.light), light, "{width}");
+    }
+    // The first button.
+    page.window.click(20.0, 19.0);
+    page.step();
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
+}
+
+#[test]
+fn the_open_files_are_in_the_management() {
+    let (mut page, one) = Page::with("a.cpp", "");
+    let two = page.open("b.cpp", "");
+    let (tabs, first) = (38.0 + 26.0 + 14.0, 38.0 + 26.0 + 28.0 + 14.0);
+    page.window.click(90.0, tabs);
+    page.step();
+    page.window.click(60.0, first);
+    page.step();
+    assert_eq!(page.app.active.get_untracked(), Some(one.id));
+    page.window.click(60.0, first + 24.0);
+    page.step();
+    assert_eq!(page.app.active.get_untracked(), Some(two.id));
+}
+
+#[test]
+fn a_recent_file_that_is_gone_leaves_the_list() {
+    let mut page = Page::new();
+    let (a, b) = (page.file("a.cpp", ""), page.file("b.cpp", ""));
+    for path in [&a, &b] {
+        let tab = page.app.open(path).unwrap();
+        page.app.close(tab.id);
+        page.step();
+    }
+    std::fs::remove_file(&b).unwrap();
+    page.app.open_recent(&b);
+    page.step();
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+    assert_eq!(page.app.recent.get_untracked(), std::slice::from_ref(&a));
+    page.key(NamedKey::Escape, Modifiers::empty());
+    page.app.open_recent(&a);
+    page.step();
+    assert_eq!(page.app.active_tab().unwrap().path.get_untracked(), Some(a));
+}
+
+#[test]
+fn about_says_whose_it_is() {
+    use rustblock_core::settings::UiLanguage;
+    let mut page = Page::new();
+    for language in [UiLanguage::Vietnamese, UiLanguage::English] {
+        page.app.change_settings(|s| s.language = language);
+        page.app.run(Command::About);
+        page.step();
+        let Some(Overlay::Dialog(about)) = page.overlay() else { panic!("no dialog") };
+        assert!(about.body.contains("Minhfxb CP") && about.body.contains("Code::Blocks"));
+        assert!(about.body.contains(env!("CARGO_PKG_VERSION")));
+        page.app.close_overlay();
+        page.step();
+    }
 }
