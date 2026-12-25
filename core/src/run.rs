@@ -52,17 +52,20 @@ pub enum Event {
     Ended(Ending, Duration),
 }
 
-struct Life {
-    pid: Option<u32>,
-    stopped: bool,
+#[derive(Default)]
+pub(crate) struct Life {
+    pub pid: Option<u32>,
+    /// A debugged program, which is not part of its debugger's group.
+    pub debugged: Option<u32>,
+    pub stopped: bool,
 }
 
 /// A program that was started. Dropping it does not stop the program; [`Running::stop`] does.
 #[derive(Clone)]
 pub struct Running {
     pub terminal: Arc<Mutex<Terminal>>,
-    input: Sender<Vec<u8>>,
-    life: Arc<Mutex<Life>>,
+    pub(crate) input: Sender<Vec<u8>>,
+    pub(crate) life: Arc<Mutex<Life>>,
 }
 
 impl Running {
@@ -88,6 +91,9 @@ impl Running {
         if let Some(pid) = life.pid {
             life.stopped = true;
             process::kill_tree(pid);
+            if let Some(pid) = life.debugged.take() {
+                process::kill_tree(pid);
+            }
         }
     }
 
@@ -128,7 +134,7 @@ pub fn start(task: &Task, notify: impl Fn(Event) + Send + Sync + 'static) -> io:
     drop(pty.slave);
 
     let terminal = Arc::new(Mutex::new(Terminal::default()));
-    let life = Arc::new(Mutex::new(Life { pid: child.process_id(), stopped: false }));
+    let life = Arc::new(Mutex::new(Life { pid: child.process_id(), ..Life::default() }));
     let notify = Arc::new(notify);
     let (input, typed) = channel::<Vec<u8>>();
 
@@ -242,21 +248,35 @@ fn ending(status: &ExitStatus) -> Ending {
         return Ending::Crashed(crash, code);
     }
     if cfg!(windows)
-        && let Some(crash) = windows_crash(code)
+        && let Some(crash) = Crash::of_windows_code(code)
     {
         return Ending::Crashed(crash, code);
     }
     Ending::Finished(code)
 }
 
-fn windows_crash(code: u32) -> Option<Crash> {
-    match code {
-        0xc000_0005 => Some(Crash::Memory),
-        0xc000_00fd => Some(Crash::StackOverflow),
-        0xc000_0094 | 0xc000_008e => Some(Crash::DivisionByZero),
-        0xc000_0409 | 0xc000_0374 => Some(Crash::Aborted),
-        0xc000_0135 | 0xc000_0139 => Some(Crash::MissingLibrary),
-        _ => None,
+impl Crash {
+    /// For the codes that Windows gives a program it ends.
+    pub fn of_windows_code(code: u32) -> Option<Self> {
+        match code {
+            0xc000_0005 => Some(Self::Memory),
+            0xc000_00fd => Some(Self::StackOverflow),
+            0xc000_0094 | 0xc000_008e => Some(Self::DivisionByZero),
+            0xc000_0409 | 0xc000_0374 => Some(Self::Aborted),
+            0xc000_0135 | 0xc000_0139 => Some(Self::MissingLibrary),
+            _ => None,
+        }
+    }
+
+    /// For the number of a signal.
+    #[cfg(unix)]
+    pub fn of_signal(signal: i32) -> Self {
+        match signal {
+            libc::SIGSEGV | libc::SIGBUS => Self::Memory,
+            libc::SIGFPE => Self::DivisionByZero,
+            libc::SIGTRAP | libc::SIGILL => Self::Trap,
+            _ => Self::Aborted,
+        }
     }
 }
 
@@ -390,6 +410,6 @@ mod tests {
                 "{signal}"
             );
         }
-        assert_eq!(windows_crash(0xc000_00fd), Some(Crash::StackOverflow));
+        assert_eq!(Crash::of_windows_code(0xc000_00fd), Some(Crash::StackOverflow));
     }
 }

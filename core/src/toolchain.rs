@@ -79,6 +79,25 @@ pub fn compilers() -> impl Iterator<Item = Compiler> {
         .filter_map(|p| probe(&p))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DebugTool {
+    Gdb(PathBuf),
+    /// LLDB's program for editors, `lldb-dap`.
+    Lldb(PathBuf),
+}
+
+/// The debugger that fits `compiler`.
+pub fn debugger(compiler: &Compiler) -> Option<DebugTool> {
+    if cfg!(target_os = "macos") {
+        let found = command("xcrun").args(["--find", "lldb-dap"]).output().ok()?;
+        let path = PathBuf::from(String::from_utf8_lossy(&found.stdout).trim());
+        return path.is_file().then_some(DebugTool::Lldb(path));
+    }
+    let name = if cfg!(windows) { "gdb.exe" } else { "gdb" };
+    let beside = compiler.path.parent().map(|folder| folder.join(name));
+    beside.into_iter().chain(on_path(name)).find(|path| path.is_file()).map(DebugTool::Gdb)
+}
+
 /// Whether Apple's command line tools are installed.
 pub fn apple_tools() -> bool {
     command("xcode-select").arg("-p").output().is_ok_and(|out| out.status.success())

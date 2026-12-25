@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -34,6 +34,13 @@ impl System {
         Self::Linux
     };
 }
+
+/// What a debugged program needs before `main`, see the file itself.
+const DEBUG_START: &str = include_str!("../assets/debug-start.cpp");
+
+/// The name that a debugged program's code has for the debugger. The real one can have letters that
+/// an older GDB does not find.
+pub const DEBUG_NAME: &str = "rustblock-code.cpp";
 
 /// The arguments that build `source` into `output`. The settings page shows these same ones.
 pub fn arguments(
@@ -126,6 +133,22 @@ impl Stopper {
         }
     }
 
+    /// Starts a program that [`Self::stop`] then ends, unless it is too late for that.
+    pub fn start(&self, start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
+        let mut state = self.0.lock().unwrap();
+        if state.stopped {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let child = start()?;
+        state.pid = Some(child.id());
+        Ok(child)
+    }
+
+    /// The program is gone: its number may now be given to another one.
+    pub fn ended(&self) {
+        self.0.lock().unwrap().pid = None;
+    }
+
     pub fn is_stopped(&self) -> bool {
         self.0.lock().unwrap().stopped
     }
@@ -150,22 +173,57 @@ pub fn build(
     cache: &Path,
     stopper: &Stopper,
 ) -> io::Result<Built> {
+    build_as(settings, compiler, source, cache, stopper, false)
+}
+
+/// Like [`build`], without optimisation and with what a debugger needs. Its code is called
+/// [`DEBUG_NAME`].
+pub fn build_for_debugger(
+    settings: &CompilerSettings,
+    compiler: &Compiler,
+    source: &Path,
+    cache: &Path,
+    stopper: &Stopper,
+) -> io::Result<Built> {
+    build_as(settings, compiler, source, cache, stopper, true)
+}
+
+fn build_as(
+    settings: &CompilerSettings,
+    compiler: &Compiler,
+    source: &Path,
+    cache: &Path,
+    stopper: &Stopper,
+    debug: bool,
+) -> io::Result<Built> {
     let code = std::fs::read(source)?;
-    let folder =
+    let mut folder =
         cache.join("build").join(format!("{:016x}", fnv(&[source.as_os_str().as_encoded_bytes()])));
+    if debug {
+        folder.as_mut_os_string().push("-debug");
+    }
     std::fs::create_dir_all(&folder)?;
     let headers = headers(cache)?;
     let program = folder.join(if cfg!(windows) { "program.exe" } else { "program" });
     let (key_file, log_file) = (folder.join("key"), folder.join("log"));
     let name = Path::new(source.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    let arguments = arguments(
-        settings,
-        compiler,
-        System::CURRENT,
-        &plain_path(&headers),
-        name,
-        &plain_path(&folder).join(program.file_name().unwrap_or_default()),
-    );
+    let plain_folder = plain_path(&folder);
+    let output = plain_folder.join(program.file_name().unwrap_or_default());
+    let headers = plain_path(&headers);
+    let system = System::CURRENT;
+    let copy = plain_folder.join(DEBUG_NAME);
+    let arguments = if debug {
+        std::fs::write(&copy, &code)?;
+        let start = plain_folder.join("start.cpp");
+        std::fs::write(&start, DEBUG_START)?;
+        let mut all = arguments(settings, compiler, system, &headers, &copy, &output);
+        // The last one counts. The copy's includes are beside the student's file.
+        all.extend(["-O0", "-g", "-iquote", "."].map(OsString::from));
+        all.push(start.into());
+        all
+    } else {
+        arguments(settings, compiler, system, &headers, name, &output)
+    };
 
     let key = {
         let mut parts: Vec<&[u8]> = vec![&code, compiler.version.as_bytes()];
@@ -209,29 +267,23 @@ pub fn build(
         command.env("PATH", process::path_with(bin));
     }
 
-    let mut child = {
-        let mut state = stopper.0.lock().unwrap();
-        if state.stopped {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let child = command.spawn()?;
-        state.pid = Some(child.id());
-        child
-    };
+    let mut child = stopper.start(|| command.spawn())?;
     let mut output = Vec::new();
     if let Some(mut stderr) = child.stderr.take() {
         stderr.by_ref().take(MAX_LOG as u64).read_to_end(&mut output)?;
         // Keep reading, or the compiler would wait for ever to print the rest.
         io::copy(&mut stderr, &mut io::sink())?;
     }
-    // From here on the number of the process may be given to another one.
-    stopper.0.lock().unwrap().pid = None;
+    stopper.ended();
     let status = child.wait()?;
     if stopper.is_stopped() {
         return Err(io::ErrorKind::Interrupted.into());
     }
 
-    let log = String::from_utf8_lossy(&output).into_owned();
+    let mut log = String::from_utf8_lossy(&output).into_owned();
+    if debug {
+        log = log.replace(&*copy.to_string_lossy(), &name.to_string_lossy());
+    }
     let done = status.success() && program.is_file();
     if done {
         std::fs::write(&log_file, &log)?;
@@ -413,6 +465,26 @@ mod tests {
         bench.settings.wall = false;
         let other = bench.build("bài 1.cpp", code);
         assert!(!other.reused && other.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn a_debug_build_names_the_real_file_in_errors() {
+        let bench = Bench::new();
+        let build = |code: &str| {
+            let source = bench.folder.path().join("bài 1.cpp");
+            std::fs::write(bench.folder.path().join("mine.h"), "int two() { return 2; }\n")
+                .unwrap();
+            std::fs::write(&source, code).unwrap();
+            let (settings, compiler) = (&bench.settings, &bench.compiler);
+            let cache = bench.folder.path().join("cache");
+            build_for_debugger(settings, compiler, &source, &cache, &Stopper::default()).unwrap()
+        };
+        let good = build("#include \"mine.h\"\nint main() { return two(); }");
+        assert!(good.program.is_some(), "{}", good.log);
+        let bad = build("int main() {\n  return x;\n}");
+        assert!(bad.program.is_none());
+        assert!(bad.diagnostics[0].is_in(Path::new("bài 1.cpp")), "{}", bad.log);
+        assert_eq!(bad.diagnostics[0].line, 2);
     }
 
     #[test]
