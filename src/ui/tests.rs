@@ -128,7 +128,7 @@ impl Page {
         self.step();
     }
 
-    fn output(&self) -> String {
+    pub(super) fn output(&self) -> String {
         self.app.jobs.output.get_untracked().text().to_string()
     }
 
