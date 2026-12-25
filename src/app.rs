@@ -238,6 +238,7 @@ impl App {
             compile::forget_old_builds(&cache);
             samples::forget_old_folders(&cache);
         });
+        self.autosave();
         self.find.start(self);
         // A new folder, or one that was opened in the list.
         Effect::new(move |_| {
@@ -257,6 +258,39 @@ impl App {
                 Timer::after(WINDOW_DELAY, move || self.keep_window());
             }
         });
+    }
+
+    /// Saves the files that have a name, now and then. It asks nothing: what cannot be saved waits
+    /// for the student.
+    fn autosave(self) {
+        let timer = RwSignal::new(None::<Timer>);
+        Effect::new(move |_| {
+            let minutes = self.settings.with(|s| s.environment.autosave_minutes);
+            if let Some(timer) = timer.get_untracked() {
+                timer.cancel();
+            }
+            timer.set((minutes > 0).then(|| self.autosave_after(minutes, timer)));
+        });
+    }
+
+    fn autosave_after(self, minutes: u32, timer: RwSignal<Option<Timer>>) -> Timer {
+        Timer::after(Duration::from_secs(60 * u64::from(minutes)), move || {
+            self.save_quietly();
+            timer.set(Some(self.autosave_after(minutes, timer)));
+        })
+    }
+
+    pub fn save_quietly(self) {
+        for tab in self.tabs.get_untracked() {
+            let Some(path) = tab.path.get_untracked().filter(|_| tab.dirty.get_untracked()) else {
+                continue;
+            };
+            let (text, format) = (tab.text(), tab.format.get_untracked());
+            if let Ok(stamp) = files::save(&path, &text.to_string(), format, tab.stamp.get()) {
+                tab.was_saved(text, Some(stamp));
+            }
+        }
+        self.keep_unsaved();
     }
 
     /// Keeps the panes for the next start.
@@ -481,6 +515,8 @@ impl App {
         let at = snippets::first_place(&text);
         let tab = self.add_tab(None, Content::New(kind, text));
         tab.start.set(at);
+        let crlf = self.settings.with_untracked(|s| s.editing.line_ends.is_crlf());
+        tab.format.update(|format| format.crlf = crlf);
         self.activate(tab.id);
     }
 
@@ -593,7 +629,22 @@ impl App {
         }
     }
 
+    /// What the editor's settings change in a file when it is saved.
+    fn tidy(self, tab: &Tab) {
+        let text = tab.text().to_string();
+        let edits = self.settings.with_untracked(|s| s.editing.before_saving(&text, tab.offset()));
+        let caret = tab.editor.get_untracked().and_then(|ed| typist::one_caret(&ed));
+        tab.replace(edits);
+        let now = tab.text().len();
+        // The new last line comes after the cursor, not before it.
+        if caret == Some(text.len()) && !text.ends_with('\n') && tab.offset() == now && now > 0 {
+            let at = now - usize::from(tab.text().byte_at(now - 1) == b'\n');
+            tab.select(at..at);
+        }
+    }
+
     fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
+        self.tidy(tab);
         let text = tab.text();
         let known = tab.stamp.get().filter(|_| check);
         match files::save(&path, &text.to_string(), tab.format.get_untracked(), known) {
@@ -649,6 +700,9 @@ impl App {
 
     /// Another program may have changed the files while the window was away.
     pub fn look_at_disk(self) {
+        if !self.settings.with_untracked(|s| s.environment.watch_files) {
+            return;
+        }
         for tab in self.tabs.get_untracked() {
             let Some(path) = tab.path.get_untracked() else { continue };
             let now = files::Stamp::of(&path).ok();
@@ -776,6 +830,7 @@ impl App {
 
     fn restore(self, session: Session) {
         self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        let reopen = self.settings.with_untracked(|s| s.environment.reopen);
         let mut ids = Vec::new();
         for old in session.tabs {
             let file = old.path.as_deref().map(files::open).and_then(Result::ok);
@@ -794,7 +849,7 @@ impl App {
                     self.notice.set(Some(texts::RECOVERED));
                     tab
                 }
-                None if old.path.is_some() && file.is_none() => {
+                None if old.path.is_some() && (file.is_none() || !reopen) => {
                     ids.push(None);
                     continue;
                 }

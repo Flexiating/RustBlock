@@ -11,7 +11,11 @@ use floem::view::IntoChildren;
 use rustblock_core::Language;
 use rustblock_core::compile::{self, System};
 use rustblock_core::complete::Completion;
-use rustblock_core::settings::{CompilerSettings, Optimisation, Settings, Standard, UiLanguage};
+use rustblock_core::editing::{Editing, LineEnds, Spaces};
+use rustblock_core::settings::{
+    CompilerSettings, Environment, FLAGS, FlagKind, Optimisation, Settings, Standard, UiLanguage,
+    has_flag,
+};
 use rustblock_core::toolchain::{Compiler, Family};
 
 use super::drop_down::{Item, Owner, opens};
@@ -23,7 +27,7 @@ use super::widgets::{
 };
 use super::{LOGO_SMALL, icons};
 use crate::app::{App, Section};
-use crate::editor::CODE_FONT;
+use crate::editor::{CODE_FONT, font_names};
 use crate::jobs::compiler_name;
 use crate::texts::{self, Text, fill};
 
@@ -41,6 +45,7 @@ enum Tab {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     General,
+    Margins,
     Completion,
     Code,
     Abbreviations,
@@ -202,12 +207,66 @@ fn environment(app: App) -> impl IntoView {
         move || app.draft.with(|s| s.language),
         move |v| app.draft.update(|s| s.language = v),
     );
-    page((row(app, texts::SET_LANGUAGE, language), row(app, texts::SET_THEME, light)))
+    let look = Stack::vertical()
+        .children((row(app, texts::SET_LANGUAGE, language), row(app, texts::SET_THEME, light)));
+    let start = Stack::vertical().children((help(
+        app,
+        (texts::V_REOPEN, texts::H_REOPEN),
+        |s| s.environment.reopen,
+        |s, on| s.environment.reopen = on,
+    ),));
+    let autosave = Stack::horizontal()
+        .children((
+            Label::new(move || app.t(texts::V_AUTOSAVE)).style(|s| s.width(NAME)),
+            stepper(
+                app,
+                move |s| match s.environment.autosave_minutes {
+                    0 => app.t(texts::OFF).into(),
+                    minutes => minutes.to_string(),
+                },
+                |s, by| {
+                    let (least, most) = Environment::AUTOSAVE.into_inner();
+                    let minutes = &mut s.environment.autosave_minutes;
+                    *minutes = minutes.saturating_add_signed(by as i32).clamp(least, most);
+                },
+            ),
+        ))
+        .style(|s| s.items_center().height(28.0));
+    let files = Stack::vertical().children((
+        help(
+            app,
+            (texts::V_WATCH, texts::H_WATCH),
+            |s| s.environment.watch_files,
+            |s, on| s.environment.watch_files = on,
+        ),
+        autosave,
+    ));
+    let logs = Stack::vertical().children((
+        help(
+            app,
+            (texts::V_LOGS, texts::H_LOGS),
+            |s| s.environment.show_logs,
+            |s, on| s.environment.show_logs = on,
+        ),
+        help(
+            app,
+            (texts::V_FOCUS, texts::H_FOCUS),
+            |s| s.environment.focus_error,
+            |s, on| s.environment.focus_error = on,
+        ),
+    ));
+    page((
+        group(app, texts::G_LOOK, look),
+        group(app, texts::G_START, start),
+        group(app, texts::G_FILES, files),
+        group(app, texts::G_LOGS, logs),
+    ))
 }
 
 fn editor(app: App, now: RwSignal<Part>) -> impl IntoView {
     let titles = [
         (Part::General, texts::GENERAL_SETTINGS),
+        (Part::Margins, texts::MARGINS),
         (Part::Completion, texts::CODE_COMPLETION),
         (Part::Code, texts::DEFAULT_CODE),
         (Part::Abbreviations, texts::ABBREVIATIONS),
@@ -220,6 +279,7 @@ fn editor(app: App, now: RwSignal<Part>) -> impl IntoView {
         .children(move || {
             vec![match now.get() {
                 Part::General => general(app).into_any(),
+                Part::Margins => margins(app).into_any(),
                 Part::Completion => completion(app).into_any(),
                 Part::Code => snippets_page::snippets_page(app, What::Templates).into_any(),
                 Part::Abbreviations => {
@@ -234,27 +294,112 @@ fn editor(app: App, now: RwSignal<Part>) -> impl IntoView {
 }
 
 fn general(app: App) -> impl IntoView {
-    let change = move |by: isize| {
-        app.draft.update(|s| {
+    let size = stepper(
+        app,
+        |s| s.font_size.to_string(),
+        |s, by| {
             let (least, most) = Settings::FONT_SIZE.into_inner();
             s.font_size = s.font_size.saturating_add_signed(by).clamp(least, most);
-        });
-    };
-    let size = Stack::horizontal()
-        .children((
-            small_button(app, icons::MINUS, texts::ZOOM_OUT, move || change(-1)),
-            Label::new(move || app.draft.with(|s| s.font_size))
-                .style(|s| s.width(24.0).justify_center()),
-            small_button(app, icons::PLUS, texts::ZOOM_IN, move || change(1)),
-        ))
-        .style(|s| s.items_center().gap(4.0));
+        },
+    );
+    let name = RwSignal::new(app.draft.with_untracked(|s| s.editing.font.clone()));
+    Effect::new(move |_| {
+        let new = name.get();
+        if app.draft.with_untracked(|s| s.editing.font != new) {
+            app.draft.update(|s| s.editing.font = new);
+        }
+    });
+    let name = field(app, TextInput::new(name).placeholder(app.t(texts::SET_FONT_EXAMPLE)))
+        .style(|s| s.width_full());
     let example = Label::new("for (int i = 1; i <= n; i++) cin >> a[i];").style(move |s| {
         code_box(s, app)
+            .font_family(app.draft.with(|s| font_names(&s.editing.font)))
             .font_size(app.draft.with(|s| s.font_size) as f32)
-            .height(64.0)
+            .height(56.0)
             .items_center()
             .text_clip()
     });
+    let font = Stack::vertical()
+        .children((row(app, texts::SET_FONT, name), row(app, texts::SET_FONT_SIZE, size), example))
+        .style(|s| s.padding_vert(4.0).gap(4.0));
+    let tab_size = stepper(
+        app,
+        |s| s.editing.tab_size.to_string(),
+        |s, by| {
+            let (least, most) = Editing::TAB_SIZE.into_inner();
+            let size = &mut s.editing.tab_size;
+            *size = size.saturating_add_signed(by).clamp(least, most);
+        },
+    );
+    let tabs = Stack::vertical().children((
+        line(app, texts::E_TAB_SIZE, tab_size),
+        help(
+            app,
+            (texts::E_USE_TAB, texts::H_USE_TAB),
+            |s| s.editing.use_tabs,
+            |s, on| s.editing.use_tabs = on,
+        ),
+        help(
+            app,
+            (texts::E_DETECT, texts::H_DETECT),
+            |s| s.editing.detect_indent,
+            |s, on| s.editing.detect_indent = on,
+        ),
+    ));
+    let mode = choices(
+        app,
+        [
+            (LineEnds::System, texts::EOL_SYSTEM),
+            (LineEnds::CrLf, texts::EOL_CRLF),
+            (LineEnds::Lf, texts::EOL_LF),
+        ]
+        .map(|(value, text)| (value, Rc::new(move || app.t(text)) as Name))
+        .into(),
+        move || app.draft.with(|s| s.editing.line_ends),
+        move |value| app.draft.update(|s| s.editing.line_ends = value),
+    );
+    let ends = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_STRIP, texts::H_STRIP),
+            |s| s.editing.strip_trailing,
+            |s, on| s.editing.strip_trailing = on,
+        ),
+        help(
+            app,
+            (texts::E_FINAL, texts::H_FINAL),
+            |s| s.editing.final_newline,
+            |s, on| s.editing.final_newline = on,
+        ),
+        line(app, texts::E_EOL_MODE, mode),
+    ));
+    let spaces = choices(
+        app,
+        [
+            (Spaces::Hidden, texts::SPACES_NO),
+            (Spaces::Ends, texts::SPACES_ENDS),
+            (Spaces::Always, texts::SPACES_ALWAYS),
+        ]
+        .map(|(value, text)| (value, Rc::new(move || app.t(text)) as Name))
+        .into(),
+        move || app.draft.with(|s| s.editing.spaces),
+        move |value| app.draft.update(|s| s.editing.spaces = value),
+    );
+    let other = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_WRAP, texts::H_WRAP),
+            |s| s.editing.word_wrap,
+            |s, on| s.editing.word_wrap = on,
+        ),
+        help(
+            app,
+            (texts::E_HOME, texts::H_HOME),
+            |s| s.editing.simple_home,
+            |s, on| s.editing.simple_home = on,
+        ),
+        line(app, texts::E_SPACES, spaces),
+    ));
     let indent = Stack::vertical().children((
         help(
             app,
@@ -286,27 +431,32 @@ fn general(app: App) -> impl IntoView {
             |s| s.typing.selection_completion,
             |s, on| s.typing.selection_completion = on,
         ),
+        help(
+            app,
+            (texts::E_GUIDES, texts::H_GUIDES),
+            |s| s.editing.guides,
+            |s, on| s.editing.guides = on,
+        ),
     ));
-    page((row(app, texts::SET_FONT_SIZE, size), example, group(app, texts::INDENT_OPTIONS, indent)))
+    page((
+        group(app, texts::G_FONT, font),
+        group(app, texts::G_TAB, tabs),
+        group(app, texts::INDENT_OPTIONS, indent),
+        group(app, texts::G_EOL, ends),
+        group(app, texts::G_OTHER, other),
+    ))
 }
 
 fn completion(app: App) -> impl IntoView {
-    let letters = move |by: isize| {
-        app.draft.update(|s| {
+    let letters = stepper(
+        app,
+        |s| s.completion.letters.to_string(),
+        |s, by| {
             let (least, most) = Completion::LETTERS.into_inner();
             let letters = &mut s.completion.letters;
             *letters = letters.saturating_add_signed(by).clamp(least, most);
-        });
-    };
-    let letters = Stack::horizontal()
-        .children((
-            Label::new(move || app.t(texts::E_LETTERS)).style(|s| s.width(290.0)),
-            small_button(app, icons::MINUS, texts::LESS, move || letters(-1)),
-            Label::new(move || app.draft.with(|s| s.completion.letters))
-                .style(|s| s.width(24.0).justify_center()),
-            small_button(app, icons::PLUS, texts::MORE, move || letters(1)),
-        ))
-        .style(|s| s.items_center().gap(4.0).height(28.0));
+        },
+    );
     page((Stack::vertical().children((
         help(
             app,
@@ -320,8 +470,89 @@ fn completion(app: App) -> impl IntoView {
             |s| s.completion.case_sensitive,
             |s, on| s.completion.case_sensitive = on,
         ),
-        letters,
+        line(app, texts::E_LETTERS, letters),
     )),))
+}
+
+fn margins(app: App) -> impl IntoView {
+    let left = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_NUMBERS, texts::H_NUMBERS),
+            |s| s.editing.line_numbers,
+            |s, on| s.editing.line_numbers = on,
+        ),
+        help(
+            app,
+            (texts::E_CLICK, texts::H_CLICK),
+            |s| s.editing.click_breakpoints,
+            |s, on| s.editing.click_breakpoints = on,
+        ),
+    ));
+    let column = checked(
+        app,
+        |s| s.editing.right_margin_column.to_string(),
+        |text| {
+            let column = text.trim().parse().ok()?;
+            Editing::COLUMN.contains(&column).then_some(column)
+        },
+        |s, column| s.editing.right_margin_column = column,
+        Editing::COLUMN.into_inner(),
+    );
+    let right = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_MARGIN, texts::H_MARGIN),
+            |s| s.editing.right_margin,
+            |s, on| s.editing.right_margin = on,
+        ),
+        row(app, texts::E_COLUMN, column),
+    ));
+    let caret = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_CARET_LINE, texts::H_CARET_LINE),
+            |s| s.editing.caret_line,
+            |s, on| s.editing.caret_line = on,
+        ),
+        help(
+            app,
+            (texts::E_BLINK, texts::H_BLINK),
+            |s| s.editing.caret_blinks,
+            |s, on| s.editing.caret_blinks = on,
+        ),
+    ));
+    page((
+        group(app, texts::G_LEFT, left),
+        group(app, texts::G_RIGHT, right),
+        group(app, texts::G_CARET, caret),
+    ))
+}
+
+/// The width of the names of the options.
+const NAME: f64 = 214.0;
+
+/// A choice that is no tick, in line with those that are.
+fn line(app: App, name: Text, value: impl IntoView + 'static) -> impl IntoView {
+    Stack::horizontal()
+        .children((Label::new(move || app.t(name)).style(|s| s.width(NAME)), value))
+        .style(|s| s.items_center().gap(8.0).min_height(32.0))
+}
+
+/// A number with a button on each side.
+fn stepper(
+    app: App,
+    show: impl Fn(&Settings) -> String + 'static,
+    change: impl Fn(&mut Settings, isize) + Copy + 'static,
+) -> impl IntoView {
+    let step = move |by| app.draft.update(|s| change(s, by));
+    Stack::horizontal()
+        .children((
+            small_button(app, icons::MINUS, texts::LESS, move || step(-1)),
+            Label::new(move || app.draft.with(&show)).style(|s| s.min_width(24.0).justify_center()),
+            small_button(app, icons::PLUS, texts::MORE, move || step(1)),
+        ))
+        .style(|s| s.items_center().gap(4.0))
 }
 
 /// One of the things that the editor does by itself: its name in Code::Blocks, and what it means.
@@ -333,7 +564,10 @@ fn help(
 ) -> impl IntoView {
     let meaning = Label::new(move || app.t(meaning)).style(move |s| s.color(app.colours().muted));
     let text = Stack::horizontal()
-        .children((Label::new(move || app.t(name)).style(|s| s.width(190.0)), meaning))
+        .children((
+            Label::new(move || app.t(name)).style(|s| s.width(190.0).flex_shrink(0.0)),
+            meaning,
+        ))
         .style(|s| s.items_center().gap(8.0));
     let on = move || app.draft.with(on);
     tick_row(app, text, on, move |on| app.draft.update(|s| change(s, on)))
@@ -540,6 +774,7 @@ fn flags(app: App) -> impl IntoView {
             Optimisation::O2 => texts::F_O2,
             Optimisation::O3 => texts::F_O3,
             Optimisation::Ofast => texts::F_OFAST,
+            Optimisation::Os => texts::F_OS,
         };
         let name = move || app.t(text).into();
         tick(app, name, v.flag(), move |s| s.optimisation == v, move |s, _| s.optimisation = v)
@@ -561,16 +796,67 @@ fn flags(app: App) -> impl IntoView {
             |s, on| s.wshadow = on,
         ),
     ));
+    let more = move |kind: FlagKind| {
+        let of_kind =
+            FLAGS.iter().filter(move |(flag, of)| *of == kind && has_flag(System::CURRENT, flag));
+        let ticks = of_kind.map(|(flag, _)| {
+            let flag = *flag;
+            let name = move || app.t(flag_text(flag)).into();
+            tick(app, name, flag, move |s| s.has(flag), move |s, on| s.set(flag, on)).into_any()
+        });
+        Stack::vertical().children(ticks.collect::<Vec<_>>())
+    };
     let all = Stack::vertical().children((
         group(app, texts::F_GENERAL, Stack::vertical().children(Standard::ALL.map(standard))),
-        group(app, texts::F_WARNINGS, warnings),
+        group(
+            app,
+            texts::F_WARNINGS,
+            Stack::vertical().children((warnings, more(FlagKind::Warning))),
+        ),
         group(
             app,
             texts::F_OPTIMISATION,
-            Stack::vertical().children(Optimisation::ALL.map(optimisation)),
+            Stack::vertical().children((
+                Stack::vertical().children(Optimisation::ALL.map(optimisation)),
+                more(FlagKind::Optimisation),
+            )),
         ),
+        group(app, texts::F_GENERATION, more(FlagKind::Generation)),
     ));
     Scroll::new(all.style(|s| s.width_full().padding_horiz(8.0))).style(|s| s.size_full())
+}
+
+/// As Code::Blocks calls it.
+fn flag_text(flag: &str) -> Text {
+    match flag {
+        "-Wfatal-errors" => texts::F_WFATAL_ERRORS,
+        "-w" => texts::F_W,
+        "-pedantic" => texts::F_PEDANTIC,
+        "-pedantic-errors" => texts::F_PEDANTIC_ERRORS,
+        "-Wmain" => texts::F_WMAIN,
+        "-Wzero-as-null-pointer-constant" => texts::F_WZERO_AS_NULL_POINTER_CONSTANT,
+        "-Weffc++" => texts::F_WEFFCPP,
+        "-Wswitch-default" => texts::F_WSWITCH_DEFAULT,
+        "-Wswitch-enum" => texts::F_WSWITCH_ENUM,
+        "-Wmissing-declarations" => texts::F_WMISSING_DECLARATIONS,
+        "-Wunreachable-code" => texts::F_WUNREACHABLE_CODE,
+        "-Winline" => texts::F_WINLINE,
+        "-Wfloat-equal" => texts::F_WFLOAT_EQUAL,
+        "-Wundef" => texts::F_WUNDEF,
+        "-Wcast-align" => texts::F_WCAST_ALIGN,
+        "-Wredundant-decls" => texts::F_WREDUNDANT_DECLS,
+        "-Winit-self" => texts::F_WINIT_SELF,
+        "-Wnon-virtual-dtor" => texts::F_WNON_VIRTUAL_DTOR,
+        "-flto" => texts::F_FLTO,
+        "-fexpensive-optimizations" => texts::F_FEXPENSIVE_OPTIMIZATIONS,
+        "-fomit-frame-pointer" => texts::F_FOMIT_FRAME_POINTER,
+        "-g" => texts::F_G,
+        "-s" => texts::F_S,
+        "-static" => texts::F_STATIC,
+        "-static-libgcc" => texts::F_STATIC_LIBGCC,
+        "-static-libstdc++" => texts::F_STATIC_LIBSTDCPP,
+        _ => unreachable!("a flag without a text"),
+    }
 }
 
 /// Options under a name that folds them.
@@ -893,4 +1179,16 @@ fn command(app: App) -> impl IntoView {
     Stack::horizontal()
         .children((title, text))
         .style(move |s| code_box(s, app).flex_shrink(0.0).gap(8.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_flag_has_a_text() {
+        for (flag, _) in FLAGS {
+            assert_ne!(flag_text(flag), texts::F_WALL);
+        }
+    }
 }

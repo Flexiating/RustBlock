@@ -152,7 +152,7 @@ fn types_with_indentation_and_saves() {
     assert!(tab.dirty.get_untracked());
     page.command("s");
     let path = tab.path.get_untracked().unwrap();
-    assert_eq!(read(&path), "int main() {\n    return 0;\n}");
+    assert_eq!(read(&path), "int main() {\n    return 0;\n}\n");
     assert!(!tab.dirty.get_untracked());
 
     page.command("z");
@@ -354,7 +354,7 @@ fn asks_before_it_closes_unsaved_work() {
     // Enter takes the first choice: save.
     page.key(NamedKey::Enter, Modifiers::empty());
     assert_eq!(page.app.tabs.with_untracked(Vec::len), 0);
-    assert_eq!(read(&tab.path.get_untracked().unwrap()), "x");
+    assert_eq!(read(&tab.path.get_untracked().unwrap()), "x\n");
 }
 
 #[test]
@@ -846,7 +846,7 @@ fn saves_every_file() {
     page.write("2");
     page.window.key_press(Key::Character("S".into()), Code::Unidentified, MAIN | Modifiers::SHIFT);
     page.step();
-    for (tab, text) in [(one, "1"), (two, "2")] {
+    for (tab, text) in [(one, "1\n"), (two, "2\n")] {
         assert!(!tab.dirty.get_untracked());
         assert_eq!(read(&tab.path.get_untracked().unwrap()), text);
     }
@@ -1332,4 +1332,76 @@ fn templates_are_kept_in_the_settings() {
     page.app.run(Command::NewFile);
     page.step();
     assert_eq!(page.app.active_tab().unwrap().text().to_string(), "int x;");
+}
+
+#[test]
+fn saving_tidies_the_file_and_leaves_the_cursor() {
+    let (mut page, tab) = Page::with("a.cpp", "int a;  \nint b;");
+    tab.select(15..15);
+    page.command("s");
+    let path = tab.path.get_untracked().unwrap();
+    assert_eq!(read(&path), "int a;\nint b;\n");
+    page.write("x");
+    assert_eq!(tab.text().to_string(), "int a;\nint b;x\n");
+    // Switched off, nothing is touched.
+    page.app.change_settings(|s| {
+        s.editing.strip_trailing = false;
+        s.editing.final_newline = false;
+    });
+    tab.replace_all_text("a  \nb");
+    page.command("s");
+    assert_eq!(read(&path), "a  \nb");
+}
+
+#[test]
+fn autosave_never_goes_over_another_change() {
+    let (mut page, tab) = Page::with("a.cpp", "a");
+    page.app.run(Command::NewFile);
+    page.step();
+    page.write("no name");
+    page.app.activate(tab.id);
+    page.step();
+    page.write("x");
+    page.app.save_quietly();
+    let path = tab.path.get_untracked().unwrap();
+    assert_eq!(read(&path), "xa");
+    assert!(!tab.dirty.get_untracked());
+    page.write("y");
+    std::fs::write(&path, "from another program").unwrap();
+    page.app.save_quietly();
+    assert_eq!(read(&path), "from another program");
+    assert!(tab.dirty.get_untracked());
+    assert!(page.overlay().is_none());
+}
+
+#[test]
+fn indents_as_the_settings_say() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    page.app.change_settings(|s| s.editing.tab_size = 2);
+    page.step();
+    page.write("{x");
+    assert_eq!(tab.text().to_string(), "{\n  x\n}");
+    tab.replace_all_text("");
+    page.app.change_settings(|s| s.editing.use_tabs = true);
+    page.step();
+    page.key(NamedKey::Tab, Modifiers::empty());
+    page.write("x");
+    assert_eq!(tab.text().to_string(), "\tx");
+}
+
+#[test]
+fn a_click_beside_a_wrapped_line_finds_it() {
+    let long = "x ".repeat(400);
+    let (mut page, tab) = Page::with("a.cpp", &format!("{long}\nint b;\n"));
+    page.app.change_settings(|s| s.editing.word_wrap = true);
+    page.step();
+    let ed = tab.editor.get_untracked().unwrap();
+    let row = ed.vline_of_line(1).get();
+    assert!(row > 2, "{row}");
+    let place = ed.editor_view_id.get_untracked().unwrap().visual_rect();
+    let height = f64::from(ed.line_height(0));
+    page.window.click(place.x0 - 20.0, place.y0 + (row as f64 + 0.5) * height);
+    page.step();
+    let text = tab.text();
+    assert_eq!(Effect::untrack(|| tab.breakpoint_lines(&text)), [1]);
 }

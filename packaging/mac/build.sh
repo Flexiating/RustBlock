@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 export MACOSX_DEPLOYMENT_TARGET=11.0
+# Else the program holds the name of the account that it was built with.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 targets=(aarch64-apple-darwin x86_64-apple-darwin)
 out=target/package
 stage=$out/mac
@@ -17,6 +19,12 @@ for target in "${targets[@]}"; do
 done
 lipo -create -output "$app/Contents/MacOS/RustBlock" \
     target/aarch64-apple-darwin/release/rustblock target/x86_64-apple-darwin/release/rustblock
+# Cargo strips it too, but only when Rust's own tool works on this Mac.
+strip -x "$app/Contents/MacOS/RustBlock"
+if grep -aq "$HOME" "$app/Contents/MacOS/RustBlock"; then
+    echo "The program holds the path $HOME" >&2
+    exit 1
+fi
 sed -e "s/VERSION/$version/" -e "s/MINIMUM/$MACOSX_DEPLOYMENT_TARGET/" \
     packaging/mac/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"

@@ -165,7 +165,7 @@ pub fn output(app: App) -> impl IntoView {
             .scroll_beyond_last_line(false)
     });
     let ed = editor.editor().clone();
-    calm_cursor(&ed);
+    calm_cursor(&ed, || true);
     app.jobs.output_editor.set(Some(ed.clone()));
     let style_ed = ed.clone();
     Effect::new(move |_| {

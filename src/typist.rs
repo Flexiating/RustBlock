@@ -13,6 +13,7 @@ use floem::views::editor::core::editor::EditType;
 use floem::views::editor::core::selection::Selection;
 use floem::views::editor::core::xi_rope::Rope;
 use rustblock_core::complete::{self, Item, Sort};
+use rustblock_core::editing::Indent;
 use rustblock_core::highlight::Kind;
 use rustblock_core::snippets;
 use rustblock_core::typing::{self, Change, Place, Typing};
@@ -70,8 +71,9 @@ impl Typist {
         let at = chosen.start;
         let inside = self.inside(&rope, at);
         let text = rope.slice_to_cow(0..rope.len());
-        let place = Place { text: &text, at, language, inside };
-        let typing = self.app.settings.with_untracked(|s| s.typing);
+        let (typing, indent) =
+            self.app.settings.with_untracked(|s| (s.typing, s.editing.indent(text.lines())));
+        let place = Place { text: &text, at, language, inside, indent };
         let Some(change) = decide(place, chosen, &typing) else { return false };
         if !change.range.is_empty() || !change.text.is_empty() {
             replace(ed, change.range, &change.text);
@@ -88,7 +90,7 @@ impl Typist {
                 if chosen.is_empty() {
                     typing::typed(place, letter, typing)
                 } else {
-                    typing::around(place.text, chosen, letter, place.language, typing)
+                    typing::around(place, chosen, letter, typing)
                 }
             })
     }
@@ -362,6 +364,7 @@ pub struct Blanks {
     tab: Tab,
     range: Range<usize>,
     indent: String,
+    step: Indent,
     text: String,
     pub word: String,
     /// What to ask for.
@@ -378,8 +381,17 @@ pub fn abbreviate(app: App, tab: &Tab) {
         let (range, found) = snippets::at(&s.abbreviations, &text, at, tab.language())?;
         let line = &text[rope.offset_of_line(rope.line_of_offset(at))..range.start];
         let indent = line[..line.len() - line.trim_start().len()].to_string();
+        let step = s.editing.indent(text.lines());
         let (text, word) = (found.text.clone(), found.name.clone());
-        Some(Blanks { tab: tab.clone(), range, indent, names: snippets::blanks(&text), text, word })
+        Some(Blanks {
+            tab: tab.clone(),
+            range,
+            indent,
+            step,
+            names: snippets::blanks(&text),
+            text,
+            word,
+        })
     });
     match asked {
         Some(asked) if asked.names.is_empty() => insert(&asked, &[]),
@@ -391,13 +403,13 @@ pub fn abbreviate(app: App, tab: &Tab) {
 /// `values` are for the names that the abbreviation asked for.
 pub fn insert(asked: &Blanks, values: &[(String, String)]) {
     let Some(ed) = asked.tab.editor.get_untracked() else { return };
-    let (new, at) = snippets::expand(&asked.text, &asked.indent, values);
+    let (new, at) = snippets::expand(&asked.text, &asked.indent, asked.step, values);
     replace(&ed, asked.range.clone(), &new);
     ed.cursor.set(caret(asked.range.start + at));
 }
 
 /// Where the cursor is, when there is one and nothing is chosen.
-fn one_caret(ed: &Editor) -> Option<usize> {
+pub fn one_caret(ed: &Editor) -> Option<usize> {
     ed.cursor.with_untracked(|cursor: &Cursor| {
         let mut regions = cursor.regions_iter();
         let (start, end, _) = regions.next()?;

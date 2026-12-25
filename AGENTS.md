@@ -34,7 +34,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 core/           everything without a window, and most of the tests: highlight, typing (what the
                 editor adds by itself), complete (names that fit), compile, toolchain,
                 run (pseudo-terminal), terminal, diagnostics, files, session, settings, search,
-                snippets (default code, templates, abbreviations),
+                editing (how a file is shown and tidied), snippets (default code, templates, abbreviations),
                 samples (sample tests), build_log (the wording of Code::Blocks), remember (panes and
                 recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of
                 the site: site.json holds what the site's own code gives, and the tests compare)

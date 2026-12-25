@@ -6,7 +6,7 @@
 | Result in `target/package/` | `RustBlock-<version>-windows.exe` | `RustBlock-<version>.dmg` |
 | Holds | The program, GCC, GDB, licences | One program for Apple and Intel Macs, licences |
 
-What each needs is at the top of its script. The version comes from `Cargo.toml`. Neither result is signed, so both systems warn at the first start.
+What each needs is at the top of its script. The version comes from `Cargo.toml`. Neither result is signed, so both systems warn at the first start. Both scripts take the folders of the computer out of the program (`--remap-path-prefix`), so that no account name is shared.
 
 ## The C++ compiler for Windows
 

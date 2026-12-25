@@ -6,6 +6,7 @@ pub mod complete;
 pub mod debug;
 pub mod diagnostics;
 pub mod edit;
+pub mod editing;
 pub mod files;
 pub mod graph;
 pub mod highlight;

@@ -124,18 +124,28 @@ Different from the site on purpose: the header line is on at first, the wheel zo
 
 ### Settings
 
-The dialog has the sections of Code::Blocks: Environment (language, theme), Editor (size of the text, help while typing, suggestions, default code and templates, abbreviations), Compiler, Debugger, and the sample tests. Nothing counts until OK. The compiler's page has the tabs and the wording of Code::Blocks. Its choices apply to every C++ file, and a button restores the defaults.
+The dialog has the sections of Code::Blocks: Environment (language, theme, start-up, autosave, logs), Editor (general settings, margins and caret, suggestions, default code and templates, abbreviations), Compiler, Debugger, and the sample tests. Nothing counts until OK. The compiler's page has the tabs and the wording of Code::Blocks. Its choices apply to every C++ file, and a button restores the defaults.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
 | C++ version | C++11, 14, 17, 20, 23 | C++17 |
-| Optimisation | `-O0`, `-O1`, `-O2`, `-O3`, `-Ofast` | `-O2` |
+| Optimisation | `-O0`, `-O1`, `-O2`, `-O3`, `-Ofast`, `-Os` | `-O2` |
 | Warnings | Tick boxes for `-Wall`, `-Wextra`, `-Wshadow` | `-Wall` on |
+| Other flags | 26 flags that Code::Blocks lists for GCC: 18 warnings, `-flto`, `-g`, static linking and more. Those that Apple’s linker cannot do are hidden on Mac, and a debug build leaves out `-s` and `-flto` | Off |
 | Stack memory | Any size in MB | 128 MB, about the same as the site’s judge |
 | Time limit for tests | Any number of seconds | 1 second |
 | #defines | Names with or without a value, for example `LOCAL` | Empty |
 | Other options, linker options | Free text boxes | Empty |
 | Auto indent, Smart indent, Brace completion, Backspace unindents | On or off | On, as in Code::Blocks |
+| Font | The name of any font on the computer | IBM Plex Mono |
+| TAB size, Use TAB character, Detect indent style | 1 to 8, on or off | 4, off, on |
+| Strip trailing blanks, End files with blank line | On or off, done when saving. The line with the cursor keeps its spaces | On, as in Code::Blocks |
+| End-of-line mode | As the computer, CR LF, LF, for new files | As the computer |
+| Word wrap, Simple Home key, Show indentation guides, Right margin hint | On or off | Off, as in Code::Blocks |
+| Show spaces in editor | No, around the code, always | No |
+| Line numbers, breakpoints by clicking, line under the caret, blinking caret | On or off | On |
+| Reopen files, Check for modified files, Show logs when building, Focus first error | On or off. Unsaved work always comes back | On |
+| Autosave | Off, or every 1 to 60 minutes, for files with a name. It never goes over a change from another program | Off |
 | Selection brace completion | On or off | Off, as in Code::Blocks |
 | Code completion, Case sensitive | On or off | On, off |
 | Autolaunch after typing # letters | 1 to 9 | 2 |
@@ -143,6 +153,8 @@ The dialog has the sections of Code::Blocks: Environment (language, theme), Edit
 | Templates, abbreviations | Any number, each with a name, a language and its code | See above |
 | Debugger | The one that belongs to the compiler, or another GDB or LLDB | Automatic |
 | Compiler | The included one, or another on the computer | Included on Windows, Apple’s on Mac |
+
+Left out of Code::Blocks' settings: folding, colour themes, multiple selections, encodings other than UTF-8, and all that belongs to projects.
 
 The compiler's page shows the full compile command as it changes, so students can see what each choice does.
 

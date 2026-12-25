@@ -7,7 +7,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::Language;
-use crate::edit::INDENT;
+use crate::editing::Indent;
 use crate::highlight::Kind;
 
 /// The names and the defaults of Code::Blocks.
@@ -60,6 +60,7 @@ pub struct Place<'a> {
     pub language: Language,
     /// What a letter typed at `at` would be: part of a comment, a string, or neither.
     pub inside: Option<Kind>,
+    pub indent: Indent,
 }
 
 /// The characters for which [`typed`] and [`around`] may do something.
@@ -80,10 +81,6 @@ fn partner(open: char) -> Option<char> {
 
 fn space(line: &str) -> &str {
     &line[..line.len() - line.trim_start().len()]
-}
-
-fn unit(indent: &str) -> &'static str {
-    if indent.contains('\t') { "\t" } else { INDENT }
 }
 
 /// `line` up to its `//` or `#` comment, without the space around it.
@@ -267,7 +264,7 @@ impl<'a> Place<'a> {
         let ends = self.language == Language::Cpp && after.trim().is_empty() && self.opens_type();
         let end = if ends { "};" } else { "}" };
         if alone && after.trim().is_empty() && self.language == Language::Cpp {
-            let inner = if typing.auto_indent { unit(indent) } else { "" };
+            let inner = if typing.auto_indent { self.indent.after(indent) } else { "".into() };
             let top = format!("{indent}{{\n{indent}{inner}");
             let caret = start + top.len();
             let text = format!("{top}\n{indent}{end}");
@@ -301,7 +298,7 @@ impl<'a> Place<'a> {
         let start = self.line_start();
         let indent = match open {
             Some(open) => space(self.line_at(open)),
-            None => &before[..before.len() - crate::edit::closing_dedent(before)],
+            None => &before[..before.len() - crate::edit::closing_dedent(before, self.indent.size)],
         };
         (indent != before)
             .then(|| Change::new(start..self.at, format!("{indent}}}"), start + indent.len() + 1))
@@ -369,12 +366,12 @@ pub fn typed(place: Place, typed: char, typing: &Typing) -> Option<Change> {
 
 /// What typing `typed` does while `selected` is chosen: it goes around it.
 pub fn around(
-    text: &str,
+    place: Place,
     selected: Range<usize>,
     typed: char,
-    language: Language,
     typing: &Typing,
 ) -> Option<Change> {
+    let (text, language) = (place.text, place.language);
     if !typing.selection_completion || selected.is_empty() {
         return None;
     }
@@ -401,7 +398,7 @@ pub fn around(
             let mut block = format!("{indent}{{\n");
             for line in lines.split('\n') {
                 if !line.trim().is_empty() {
-                    block += unit(indent);
+                    block += &place.indent.after(indent);
                     block += line;
                 }
                 block.push('\n');
@@ -452,7 +449,8 @@ pub fn new_line(place: Place, typing: &Typing) -> Change {
         if ends && let Some(label) = label(code) {
             let indent = label_indent(place, label).unwrap_or(base);
             let start = place.line_start();
-            let text = format!("{indent}{}\n{indent}{}", before.trim_start(), unit(indent));
+            let text =
+                format!("{indent}{}\n{indent}{}", before.trim_start(), place.indent.after(indent));
             let caret = start + text.len();
             return Change::new(start..at, text, caret);
         }
@@ -461,7 +459,7 @@ pub fn new_line(place: Place, typing: &Typing) -> Change {
     if opens && after.trim_start().starts_with(['}', ')', ']']) {
         // The closing one goes on a line of its own.
         let space = after.len() - after.trim_start().len();
-        let top = format!("\n{base}{}", unit(base));
+        let top = format!("\n{base}{}", place.indent.after(base));
         let caret = at + top.len();
         return Change::new(at..at + space, format!("{top}\n{base}"), caret);
     }
@@ -471,7 +469,7 @@ pub fn new_line(place: Place, typing: &Typing) -> Change {
             _ => ends && is_header(code),
         };
     if deeper {
-        return plain(&format!("{base}{}", unit(base)));
+        return plain(&format!("{base}{}", place.indent.after(base)));
     }
     if place.language == Language::Cpp && ends && code.ends_with([';', '}']) {
         // After the one statement of an `if` or a loop, back to where that stands.
@@ -552,7 +550,7 @@ pub fn backspace(place: Place, typing: &Typing) -> Option<Change> {
         return gone(at - 1..at + 1);
     }
     if typing.backspace_unindents && last == ' ' {
-        let spaces = crate::edit::closing_dedent(before);
+        let spaces = crate::edit::closing_dedent(before, place.indent.size);
         return (spaces > 1).then(|| gone(at - spaces..at)).flatten();
     }
     None
@@ -562,6 +560,8 @@ pub fn backspace(place: Place, typing: &Typing) -> Option<Change> {
 mod tests {
     use super::*;
     use crate::highlight::States;
+
+    const FOUR: Indent = Indent { size: 4, tabs: false };
 
     const ALL: Typing = Typing {
         auto_indent: true,
@@ -580,7 +580,7 @@ mod tests {
         let lines: Vec<&str> = text.split('\n').collect();
         let inside =
             States::default().kind_at(language, line, column, |i| lines[i].to_string().into());
-        let result = run(Place { text: &text, at, language, inside });
+        let result = run(Place { text: &text, at, language, inside, indent: FOUR });
         (text, result)
     }
 
@@ -733,8 +733,10 @@ mod tests {
 
     #[test]
     fn what_is_chosen_gets_brackets() {
-        let wrap = |text: &str, range, c, typing: &Typing| {
-            let change = around(text, range, c, Language::Cpp, typing)?;
+        let wrap = |text: &str, range: Range<usize>, c, typing: &Typing| {
+            let language = Language::Cpp;
+            let place = Place { text, at: range.start, language, inside: None, indent: FOUR };
+            let change = around(place, range, c, typing)?;
             let mut text = text.to_string();
             text.replace_range(change.range, &change.text);
             Some((text, change.selection))

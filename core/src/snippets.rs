@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Language;
 use crate::edit::INDENT;
+use crate::editing::Indent;
 
 /// What a new file is for, as long as it has no name that says so.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -236,15 +237,18 @@ pub fn blanks(text: &str) -> Vec<String> {
 }
 
 /// The code of an abbreviation for a line that starts with `indent`, and where the cursor goes: to
-/// the first `|`, or to the end. `values` are what was put in for the [`blanks`].
-pub fn expand(text: &str, indent: &str, values: &[(String, String)]) -> (String, usize) {
+/// the first `|`, or to the end. The steps of the text are four spaces wide, and become `step`. `values` are what was put in for the [`blanks`].
+pub fn expand(
+    text: &str,
+    indent: &str,
+    step: Indent,
+    values: &[(String, String)],
+) -> (String, usize) {
     // The bar is looked for first, so that one in a value stays.
     let (before, after) = text.split_once('|').unwrap_or((text, ""));
     let fill = |part: &str| {
         let mut part = part.to_string();
-        if indent.contains('\t') {
-            part = part.replace(INDENT, "\t");
-        }
+        part = part.replace(INDENT, &step.after(indent));
         part = part.replace('\n', &format!("\n{indent}"));
         values.iter().fold(part, |part, (name, value)| part.replace(&format!("$({name})"), value))
     };
@@ -256,6 +260,8 @@ pub fn expand(text: &str, indent: &str, values: &[(String, String)]) -> (String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FOUR: Indent = Indent { size: 4, tabs: false };
 
     #[test]
     fn a_new_file_starts_where_the_code_goes() {
@@ -287,11 +293,14 @@ mod tests {
 
     #[test]
     fn expands_with_the_indentation_and_the_values() {
-        assert_eq!(expand("for (|; ; )\n    ;", "  ", &[]), ("for (; ; )\n      ;".into(), 5));
-        assert_eq!(expand("do\n    x", "\t", &[]), ("do\n\t\tx".into(), 6));
+        assert_eq!(
+            expand("for (|; ; )\n    ;", "  ", FOUR, &[]),
+            ("for (; ; )\n      ;".into(), 5)
+        );
+        assert_eq!(expand("do\n    x", "\t", FOUR, &[]), ("do\n\t\tx".into(), 6));
         let class = abbreviations().into_iter().find(|one| one.name == "class").unwrap().text;
         assert_eq!(blanks(&class), ["Class name"]);
-        let (text, at) = expand(&class, "", &[("Class name".into(), "A|B".into())]);
+        let (text, at) = expand(&class, "", FOUR, &[("Class name".into(), "A|B".into())]);
         assert!(text.starts_with("class A|B\n{\npublic:\n    A|B();\n    ~A|B();\nprotected:"));
         assert_eq!(at, "class A|B".len());
         assert!(blanks("$() $(x").is_empty());

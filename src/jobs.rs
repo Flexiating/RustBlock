@@ -282,12 +282,12 @@ impl App {
         jobs.job.set(Job::Building(stopper.clone()));
         jobs.status.set(Status::Building);
         match what {
-            What::Build | What::Rebuild => self.show_panel(Panel::BuildLog),
+            What::Build | What::Rebuild => self.show_build(Panel::BuildLog),
             What::Run | What::Debug { .. } if language == Language::Cpp => {
                 Timer::after(BUILD_SHOWS, move || {
                     let builds = matches!(jobs.status.get_untracked(), Status::Building);
                     if builds && jobs.id.get_untracked() == id {
-                        self.show_panel(Panel::BuildLog);
+                        self.show_build(Panel::BuildLog);
                     }
                 });
             }
@@ -482,13 +482,14 @@ impl App {
                 jobs.build_log.set(build_log::lines(&built, &name, compiler_name(compiler)));
                 // An error that could not be read is only in the log.
                 if failed && built.diagnostics.iter().any(|d| d.severity == Severity::Error) {
-                    self.show_panel(Panel::Messages);
+                    self.show_build(Panel::Messages);
                 } else if failed || !will_run {
-                    self.show_panel(Panel::BuildLog);
+                    self.show_build(Panel::BuildLog);
                 }
                 self.set_problems(built.diagnostics, compiler == Family::Gcc);
                 if failed {
                     self.forget_waiting_tests();
+                    self.go_to_first_error();
                 }
                 if !will_run {
                     ended(if failed { Status::BuildFailed } else { Status::None });
@@ -790,6 +791,27 @@ impl App {
             });
         }
         self.jobs.problems.set(problems);
+    }
+
+    /// The logs come up by themselves, unless the student wants to open them.
+    fn show_build(self, panel: Panel) {
+        if self.settings.with_untracked(|s| s.environment.show_logs) {
+            self.show_panel(panel);
+        } else {
+            self.panel.set(panel);
+        }
+    }
+
+    fn go_to_first_error(self) {
+        if self.settings.with_untracked(|s| s.environment.focus_error) {
+            let is_error = |problem: &Problem| {
+                problem.diagnostic.severity == Severity::Error && problem.diagnostic.line > 0
+            };
+            let first = self.jobs.problems.with_untracked(|all| all.iter().position(is_error));
+            if let Some(first) = first {
+                self.go_to_problem(first);
+            }
+        }
     }
 
     /// Shows the place of a problem, also after the lines above it changed.
