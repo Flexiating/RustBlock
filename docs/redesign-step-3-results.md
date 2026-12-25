@@ -44,8 +44,16 @@ Changed after that and only tried on Linux: fewer pictures where drawing is slow
 
 A loop is always drawn above its node, as on the site, so it can cross an edge that leaves upwards.
 
+## Checked on a Mac
+
+An Apple M5 with a Retina screen, the app of `36bec7d` from its bundle: opening from the menu bar, drawing, dragging, zooming, adding, connecting and erasing, BFS step by step and playing, loops and double edges, undo, a drawing as a new sample test, the light theme, and the last drawing after a restart. With the graph open and nothing moving it used 0.07 s of processor time in 10 s, and about 122 MB of memory.
+
+Three tests failed there because they expected the menu bar inside the window, or a key that Macs do not have. They are mended.
+
+Seen once and not again: right after changing to the light theme while the window was hidden, three buttons beside the drawing were black. The cause is not known.
+
 ## Not checked
 
-- A Mac, a Windows computer with an Intel or AMD processor, and a real slow computer.
+- An Intel Mac, a Windows computer with an Intel or AMD processor, and a real slow computer.
 - Saving an SVG through the dialog.
 - Typing Vietnamese with UniKey into the names of nodes.

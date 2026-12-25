@@ -42,6 +42,7 @@ You can also give it files or a folder to open: `cargo run --release -- bai1.cpp
 | Comment, uncomment | Ctrl+Shift+C, Ctrl+Shift+X | Cmd+Shift+C, Cmd+Shift+X |
 | Duplicate the line | Ctrl+D | Cmd+D |
 | Save, save all | Ctrl+S, Ctrl+Shift+S | Cmd+S, Cmd+Shift+S |
+| Graph editor | Tools menu | Tools menu |
 | Show the logs, the management | F2, Shift+F2 | F2, Shift+F2 |
 | Settings | Ctrl+, | Cmd+, |
 

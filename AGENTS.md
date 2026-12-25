@@ -2,7 +2,7 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in the layout of Code::Blocks, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Packaging version 0.2.0 comes next.
+**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Together they are version 0.2.0.
 
 Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 

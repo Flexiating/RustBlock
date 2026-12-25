@@ -7,7 +7,7 @@ use rustblock_core::samples::Sample;
 
 use super::drop_down::{Item, Owner};
 use super::graph_side::issue_lines;
-use super::tests::Page;
+use super::tests::{Page, TOP};
 
 const NONE: Modifiers = Modifiers::empty();
 /// Inside the list, in a window that is 1200 wide.
@@ -65,10 +65,12 @@ fn the_list_follows_the_drawing_and_what_is_typed_next_goes_into_it() {
     page.step();
     let drawn = text(&page);
     assert_eq!(nodes(&page), 3);
-    page.key(
-        NamedKey::End,
-        if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL },
-    );
+    // To the end of the list.
+    if cfg!(target_os = "macos") {
+        page.key(NamedKey::ArrowDown, Modifiers::META);
+    } else {
+        page.key(NamedKey::End, Modifiers::CONTROL);
+    }
     page.write("\n8 9");
     assert_eq!(text(&page), format!("{drawn}\n8 9"));
 }
@@ -152,7 +154,7 @@ fn a_test_gives_its_graph() {
     page.app.show_graph();
     page.step();
     // Without tests the menu says so, and does nothing.
-    let button = find(&mut page, Owner::GraphTests);
+    let button = find(&mut page, Owner::GraphTests, 372);
     click(&mut page, button.0, button.1);
     page.key(NamedKey::ArrowDown, NONE);
     page.key(NamedKey::Enter, NONE);
@@ -196,10 +198,11 @@ fn owner(page: &Page) -> Option<Owner> {
     Effect::untrack(|| page.app.menus.owner())
 }
 
-/// Where the button is that opens this menu.
-fn find(page: &mut Page, wanted: Owner) -> (f64, f64) {
-    for y in (400..740).step_by(8) {
-        let at = (950.0, f64::from(y));
+/// Where the button is that opens this menu, looking from this height downwards. What is above
+/// the button must not be clicked, because it changes the page.
+fn find(page: &mut Page, wanted: Owner, from: i32) -> (f64, f64) {
+    for y in (from..712).step_by(8) {
+        let at = (950.0, TOP + f64::from(y));
         page.window.click(at.0, at.1);
         page.step();
         let found = owner(page) == Some(wanted);
@@ -275,11 +278,11 @@ fn no_number_typed_in_the_form_breaks_it() {
 #[test]
 fn a_menu_closes_when_the_window_changes() {
     let mut page = graph("1 2");
-    page.window.set_size(1200.0, 640.0);
-    page.step();
-    let button = find(&mut page, Owner::GraphShare);
-    click(&mut page, button.0, button.1);
     page.window.set_size(1200.0, 700.0);
+    page.step();
+    let button = find(&mut page, Owner::GraphShare, 592);
+    click(&mut page, button.0, button.1);
+    page.window.set_size(1200.0, 640.0);
     page.step();
     assert_eq!(owner(&page), None);
 }
@@ -295,7 +298,7 @@ fn weights_of_nodes_can_be_typed_and_go_away_with_the_tick() {
     page.app.graph.show_weights(true);
     page.step();
     // Under the third tick box.
-    click(&mut page, 1000.0, 464.0);
+    click(&mut page, 1000.0, TOP + 436.0);
     page.write("5 6");
     assert_eq!(weights(&page), ["5", "6"]);
     page.app.graph.show_weights(false);
