@@ -343,3 +343,38 @@ fn the_file_list_follows_the_pointer() {
     page.step();
     assert_eq!(page.app.sidebar_width.get_untracked(), 288.0);
 }
+
+#[test]
+fn one_can_read_while_a_program_prints() {
+    let (mut page, _) = Page::with(
+        "a.cpp",
+        "#include <cstdio>\nint main() { for (long i = 0;; i++) printf(\"%ld\\n\", i); }",
+    );
+    let top = |page: &Page| {
+        page.app.jobs.output_editor.get_untracked().unwrap().viewport.get_untracked().y0
+    };
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| app.jobs.output_cut.get_untracked());
+    page.step();
+    let end = top(&page);
+    assert!(end > 1000.0);
+
+    page.window.scroll_up(600.0, 650.0, 400.0);
+    page.step();
+    let (reading, text) = (top(&page), page.output());
+    assert!(reading < end - 300.0, "{reading} {end}");
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        page.step();
+    }
+    assert_eq!(top(&page), reading);
+    assert!(page.output() == text);
+
+    page.window.scroll_down(600.0, 650.0, 900.0);
+    page.step();
+    page.wait(|app| app.jobs.follow.get_untracked());
+    let before = page.output();
+    page.wait(move |app| app.jobs.output.get_untracked().text().to_string() != before);
+    page.app.run(Command::Stop);
+    page.wait(|app| !app.jobs.is_busy());
+}

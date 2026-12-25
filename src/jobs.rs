@@ -62,7 +62,8 @@ pub struct Jobs {
     pub output: RwSignal<Rc<TextDocument>>,
     pub output_editor: RwSignal<Option<Editor>>,
     pub output_cut: RwSignal<bool>,
-    /// The view stays at the end, until the person scrolls up to read.
+    /// The view stays at the end, until the person scrolls up to read. Then nothing new is shown, or
+    /// the text would move under their eyes once old lines are dropped.
     pub follow: RwSignal<bool>,
     source: RwSignal<Option<PathBuf>>,
     /// Messages of earlier jobs are ignored.
@@ -127,17 +128,6 @@ impl Jobs {
             let x = editor.viewport.get_untracked().x0;
             editor.scroll_to.set(Some(floem::kurbo::Vec2::new(x, 1e9)));
         }
-    }
-
-    /// Whether the end is in view decides if the view goes on following it.
-    pub fn scrolled(self) {
-        Timer::after(Duration::from_millis(30), move || {
-            if let Some(editor) = self.output_editor.get_untracked() {
-                let line = f64::from(editor.line_height(0));
-                let end = (editor.last_vline().get() + 1) as f64 * line;
-                self.follow.set(editor.viewport.get_untracked().y1 + 2.0 * line >= end);
-            }
-        });
     }
 }
 
@@ -312,7 +302,9 @@ impl App {
                 self.show_terminal(&running);
             }
             JobMessage::Event(Event::Output) => {
-                if let Some(running) = jobs.running() {
+                if let Some(running) = jobs.running()
+                    && jobs.follow.get_untracked()
+                {
                     self.show_terminal(&running);
                 }
             }
@@ -333,6 +325,27 @@ impl App {
                 // It may have written files.
                 self.refresh_rows();
                 self.focus_editor();
+            }
+        }
+    }
+
+    /// The person scrolled or clicked: having the end in view means following it.
+    pub fn output_moved(self) {
+        Timer::after(Duration::from_millis(30), move || {
+            let Some(editor) = self.jobs.output_editor.get_untracked() else { return };
+            let line = f64::from(editor.line_height(0));
+            let end = (editor.last_vline().get() + 1) as f64 * line;
+            if editor.viewport.get_untracked().y1 + 2.0 * line >= end {
+                self.follow_output();
+            }
+        });
+    }
+
+    pub fn follow_output(self) {
+        if !self.jobs.follow.get_untracked() {
+            self.jobs.follow.set(true);
+            if let Some(running) = self.jobs.running() {
+                self.show_terminal(&running);
             }
         }
     }

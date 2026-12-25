@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::prelude::*;
 use floem::text::FamilyOwned;
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
@@ -21,6 +22,8 @@ use floem::views::editor::{Editor, EditorStyle};
 use crate::app::App;
 use crate::commands;
 use crate::editor::{CODE_FONT, calm_cursor, clipboard_text, is_paste, look};
+
+const FIRST: EventCallbackConfig = EventCallbackConfig { phases: Phases::CAPTURE };
 
 /// Sends what is typed to the program instead of putting it into the text.
 struct OutputDocument {
@@ -64,6 +67,7 @@ impl Document for OutputDocument {
     fn receive_char(&self, _: &Editor, typed: &str) {
         if let Some(running) = self.app.jobs.running() {
             running.type_text(typed);
+            self.app.follow_output();
         }
     }
 
@@ -107,6 +111,7 @@ pub fn output(app: App) -> impl IntoView {
                 }
                 _ => return keys.handle_keypress(ed, press),
             }
+            app.follow_output();
             return CommandExecuted::Yes;
         }
         keys.handle_keypress(ed, press)
@@ -131,8 +136,24 @@ pub fn output(app: App) -> impl IntoView {
         ));
     });
     editor
-        .on_event_cont(listener::PointerWheel, move |_, _| app.jobs.scrolled())
-        .on_event_cont(listener::PointerUp, move |_, _| app.jobs.scrolled())
+        // Before the parts inside, which keep these to themselves when they scroll.
+        .on_event_with_config(listener::PointerWheel, FIRST, move |_, wheel| {
+            // At once, or new output takes the view back to the end.
+            if wheel.scroll_delta(None, None).y < 0.0 {
+                app.jobs.follow.set(false);
+            } else {
+                app.output_moved();
+            }
+            EventPropagation::Continue
+        })
+        .on_event_with_config(listener::PointerDown, FIRST, move |_, _| {
+            app.jobs.follow.set(false);
+            EventPropagation::Continue
+        })
+        .on_event_with_config(listener::PointerUp, FIRST, move |_, _| {
+            app.output_moved();
+            EventPropagation::Continue
+        })
         .on_cleanup(move || app.jobs.output_editor.set(None))
         .style(move |s| {
             let c = app.colours();
