@@ -303,3 +303,84 @@ fn graph_player_hint_follows_the_tool() {
     tool(&mut page, 4);
     assert_ne!(hint(&page), before);
 }
+
+#[test]
+fn graph_player_plays_pauses_and_goes_back() {
+    let mut page = page();
+    let graph = page.app.graph;
+    graph.set_algorithm(Some(Algorithm::Bfs));
+    settle(&mut page);
+    // The play button is somewhere in the first row, before the one that adds a step.
+    let play = (180..400).step_by(6).map(f64::from).find(|x| {
+        player(&mut page, *x);
+        page.app.menus.close();
+        graph.playing.get_untracked()
+    });
+    let play = play.expect("a button that plays");
+    let wait = |page: &mut Page| {
+        for _ in 0..20 {
+            page.window.advance_clock(std::time::Duration::from_millis(50));
+        }
+        settle(page);
+    };
+    wait(&mut page);
+    assert_eq!(graph.step.get_untracked(), 1);
+    player(&mut page, play + 6.0);
+    assert!(!graph.playing.get_untracked());
+    wait(&mut page);
+    assert_eq!(graph.step.get_untracked(), 1);
+    player(&mut page, play - 28.0);
+    assert_eq!(graph.step.get_untracked(), 0);
+
+    // The speed is at the right end.
+    let width = drawing(&page).width();
+    player(&mut page, width - 24.0 - 30.0);
+    assert_eq!(owner(&page), Some(Owner::GraphSpeed));
+    page.key(NamedKey::ArrowUp, NONE);
+    page.key(NamedKey::Enter, NONE);
+    assert!(graph.speed.get_untracked() > 1.0);
+}
+
+#[test]
+fn graph_player_zoom_buttons_change_the_view() {
+    let mut page = page();
+    let graph = page.app.graph;
+    let drawing = drawing(&page);
+    let width = || graph.view.get_untracked().map(|view| view.width);
+    let y = drawing.y0 - 20.0;
+    let fit = drawing.x1 - 22.0;
+    click(&mut page, fit - NEXT, y);
+    let near = width().expect("a view of its own");
+    click(&mut page, fit - 2.0 * NEXT, y);
+    assert!(width().unwrap() > near);
+    click(&mut page, fit, y);
+    assert_eq!(width(), None);
+}
+
+#[test]
+fn graph_player_bar_turns_and_deletes_an_edge() {
+    let mut page = page();
+    let graph = page.app.graph;
+    graph.set_directed(true);
+    let ends = || graph.graph.with_untracked(|graph| (graph.edges[0].u, graph.edges[0].v));
+    let count = || graph.graph.with_untracked(|graph| graph.edges.len());
+    let before = ends();
+    graph.select(Some(Selected::Edge(0)));
+    settle(&mut page);
+    let drawing = drawing(&page);
+    let mut at = (180..420).step_by(6).map(|x| drawing.x0 + f64::from(x));
+    let y = drawing.y1 - 30.0;
+    at.find(|x| {
+        click(&mut page, *x, y);
+        ends() != before
+    })
+    .expect("a button that turns the edge");
+    assert_eq!((ends(), count()), ((before.1, before.0), 8));
+    // The next button. Clicks on the first one again only turn the edge back.
+    at.find(|x| {
+        click(&mut page, *x, y);
+        count() == 7
+    })
+    .expect("a button that deletes");
+    assert_eq!(graph.selected.get_untracked(), None);
+}

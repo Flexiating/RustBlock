@@ -202,7 +202,9 @@ fn button(app: App, svg: &'static str, command: Command, tint: Colour) -> impl I
         let both = Stack::horizontal().children((part(svg, tint), part(icons::PLAY, Green)));
         frame(app, both, can)
     } else {
-        square(app, svg, move |c| colour(c, tint), can)
+        // Orange, like the mark over its tab.
+        let graph = move || command == Command::GraphEditor && app.graph_in_front();
+        square(app, svg, move |c| if graph() { c.primary } else { colour(c, tint) }, can)
     };
     let on = move || match command {
         Command::Run => can() && !app.jobs.is_busy(),

@@ -117,6 +117,7 @@ mod icons {
         STEP_BACK: "skip-back";
         STEP_ON: "skip-forward";
         PAUSE: "pause";
+        REVERSE: "arrow-left-right";
     }
 }
 

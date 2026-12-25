@@ -37,6 +37,9 @@ Signals and effects belong to the UI thread and are not `Send` in 0.3. Do slow w
 - An editor whose text the app changes measures and draws itself again only when the lines in view change. After such a change call `doc_signal().update(|_| ())`, which also takes the view to the cursor: `show_output` in `src/jobs.rs`.
 - `TextDocument` keeps every edit for undo. Text that a program writes needs a document without a history: `OutputText` in `src/output.rs`.
 - A wheel's scroll glides, so the place right after the event is not where it ends.
+- Dropping a `Timer` does not stop it. Cancel it, as `start_again` in `src/graph.rs` does.
+- `add_on_update` of a document does not always say which editor changed it: pasting does not. Read the text from the document.
+- vger, which draws with the graphics card, has no dashed lines, rounds the width of lines to whole pixels, and draws cubic curves wrong. `path` in `src/ui/graph_canvas.rs` makes quadratic ones.
 - UniKey sends letters without a key on Windows. `vendor/` has a changed copy of a small Floem crate that keeps them; do not drop it in an update without testing.
 
 ## Look

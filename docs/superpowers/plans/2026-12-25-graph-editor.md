@@ -32,8 +32,8 @@ The tab is in front when it is open and no file is active, so commands for a fil
 
 ## Tasks
 
-- [ ] **1. Core**, compared with the site.
-- [ ] **2. The tab:** state, canvas, five tools, edge list, weights, colours, layouts, undo, the kept drawing. Menu, toolbar, Start page, status bar.
-- [ ] **3. The player** for six algorithms.
-- [ ] **4. Around it:** sample tests both ways, links, random graphs, PNG and SVG.
-- [ ] **5. Finish.** Guides, pictures against the preview, measurements, the Windows build, a review of the whole difference.
+- [x] **1. Core**, compared with the site.
+- [x] **2. The tab:** state, canvas, five tools, edge list, weights, colours, layouts, undo, the kept drawing. Menu, toolbar, Start page, status bar.
+- [x] **3. The player** for six algorithms.
+- [x] **4. Around it:** sample tests both ways, links, random graphs, PNG and SVG.
+- [x] **5. Finish.** Guides, pictures against the preview, measurements, the Windows build, a review of the whole difference.

@@ -2,7 +2,7 @@
 
 > Approved by the owner on 25 December 2026. This file is the one to change; ask the owner before changing what it promises.
 >
-> Later that day the owner approved a new interface, laid out like Code::Blocks: [the design (Vietnamese)](superpowers/specs/2026-12-25-codeblocks-ui-design.md). It is built in four steps. This file describes what is built; the first step, the new window, is.
+> Later that day the owner approved a new interface, laid out like Code::Blocks: [the design (Vietnamese)](superpowers/specs/2026-12-25-codeblocks-ui-design.md). It is built in four steps. This file describes what is built: the first three steps are.
 
 ## What RustBlock is
 
@@ -95,8 +95,24 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 | Duplicate line | Ctrl+D |
 | Save / save all | Ctrl+S / Ctrl+Shift+S |
 | Show the logs / the management | F2 / Shift+F2 |
+| Graph editor: move, add node, connect, colour, erase | V, N, E, C, X on the drawing |
+| Graph editor: steps, play | Left / Right, Space |
 
 On Mac, Cmd replaces Ctrl, and Cmd+. also aborts.
+
+### Graph editor
+
+The graph editor of Minhfxb CP as a tab beside the files, from Tools, the toolbar or the Start here page. It is written in Rust, works without a network, and is only made when the tab is first opened.
+
+- **Drawing.** Move, add a node, connect two, colour, erase. The wheel zooms, dragging the background moves the view, and a bar over the drawing changes what is selected. Undo reaches back 100 changes.
+- **Edge list.** It and the drawing follow each other. Lines with a mistake are named, and the others count. The first line is `n m` unless that is switched off, as in most problems.
+- **Layouts.** Automatic, tree, or as it is. The automatic one stops by itself, so that it costs nothing afterwards.
+- **Algorithms.** BFS, DFS, Dijkstra, Kruskal, topological sort, bridges and cut vertices, step by step, with the words of the site.
+- **Sample tests.** A drawing can come from the input of a test of an open file, and become a new test of the file that was in front before.
+- **Sharing.** Links are the same as on the site, both ways. RustBlock only copies and reads them. Pictures are PNG or SVG.
+- **Limits** are the site's: 200 nodes, 1,000 edges, names of 12 letters. The last drawing is there again at the next start.
+
+Different from the site on purpose: the header line is on at first, the wheel zooms without Ctrl, and what is typed as a name or a weight counts at once.
 
 ### Settings
 

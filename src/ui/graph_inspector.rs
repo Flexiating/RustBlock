@@ -190,7 +190,7 @@ fn of_edge(app: App, typing: RwSignal<bool>, error: RwSignal<Option<Text>>) -> V
             .with(|graph| edge(graph, selected).map(|edge| edge.weight.clone().unwrap_or_default()))
     });
     let directed = Memo::new(move |_| graph.graph.with(|graph| graph.directed));
-    let reverse = small_button(app, icons::REFRESH, texts::G_REVERSE, move || {
+    let reverse = small_button(app, icons::REVERSE, texts::G_REVERSE, move || {
         if let Some(Selected::Edge(at)) = selected(app) {
             graph.reverse(at);
         }

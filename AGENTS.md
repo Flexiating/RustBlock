@@ -2,7 +2,7 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in the layout of Code::Blocks, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built. The graph editor comes next.
+**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Packaging version 0.2.0 comes next.
 
 Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 
@@ -13,6 +13,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 | Windows, panels, colours, fonts, texts, anything that uses Floem | [.claude/skills/floem-ui/SKILL.md](.claude/skills/floem-ui/SKILL.md) |
 | Designing or restyling a screen | [.claude/skills/unslop/SKILL.md](.claude/skills/unslop/SKILL.md), together with `floem-ui`, which wins where they differ |
 | A bug, crash, freeze or failing test in RustBlock | [.claude/skills/debugging/SKILL.md](.claude/skills/debugging/SKILL.md), with `engineering:debug` when it is installed |
+| The graph editor | [docs/design.md](docs/design.md), "Graph editor", and `src/lib/graph/` and `src/components/graph/` of the site, which it has to match |
 | Compiling, running, stopping, sample tests, `.INP`/`.OUT`, compiler settings, debugging | [.claude/skills/compile-and-run/SKILL.md](.claude/skills/compile-and-run/SKILL.md) |
 | The installers, the app icon, the included C++ compiler, a new version | [docs/packaging.md](docs/packaging.md) |
 | A new dependency, or a change to startup, typing, drawing or background work | [.claude/skills/performance-check/SKILL.md](.claude/skills/performance-check/SKILL.md) |
@@ -33,15 +34,17 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 core/           everything without a window, and most of the tests: highlight, compile, toolchain,
                 run (pseudo-terminal), terminal, diagnostics, files, session, settings, search,
                 samples (sample tests), build_log (the wording of Code::Blocks), remember (panes and
-                recent files), debug/ (GDB, LLDB, and the values of variables)
+                recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of
+                the site: site.json holds what the site's own code gives, and the tests compare)
 core/assets/    our own bits/stdc++.h, for Apple's compiler, and what debug builds start with
 src/app.rs      the state of the window and what commands do
 src/jobs.rs     compiling, running, testing and debugging, one job at a time
 src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
+src/graph.rs    the state of the graph editor: history, layout, player, links, pictures
 src/editor.rs   the code editor; output.rs is the log that the program prints to
 src/commands.rs every command, its key and the menus; src/texts.rs every text; src/theme.rs every colour
 src/title_bar.rs the colour of the title bar on Windows
-src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page, start_page), and tests.rs, which uses the whole window without a screen
+src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program
