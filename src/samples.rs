@@ -174,7 +174,11 @@ impl App {
     }
 
     pub fn add_test(self, tab: &Tab) {
-        let test = tab.tests.test(&Sample::default());
+        self.add_sample(tab, &Sample::default());
+    }
+
+    pub fn add_sample(self, tab: &Tab, sample: &Sample) {
+        let test = tab.tests.test(sample);
         tab.tests.list.update(|all| all.push(test));
         tab.tests.open.set(Some(test.id));
         self.tests.set(true);

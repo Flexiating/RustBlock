@@ -86,8 +86,19 @@ pub enum DebugTool {
     Lldb(PathBuf),
 }
 
-/// The debugger that fits `compiler`.
-pub fn debugger(compiler: &Compiler) -> Option<DebugTool> {
+impl DebugTool {
+    /// The debugger in the file `path`, by its name.
+    fn at(path: &Path) -> Self {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        if name.contains("lldb") { Self::Lldb(path.into()) } else { Self::Gdb(path.into()) }
+    }
+}
+
+/// The debugger that was `chosen`, if it is there, else the one that fits `compiler`.
+pub fn debugger(compiler: &Compiler, chosen: Option<&Path>) -> Option<DebugTool> {
+    if let Some(path) = chosen {
+        return path.is_file().then(|| DebugTool::at(path));
+    }
     if cfg!(target_os = "macos") {
         let found = command("xcrun").args(["--find", "lldb-dap"]).output().ok()?;
         let path = PathBuf::from(String::from_utf8_lossy(&found.stdout).trim());

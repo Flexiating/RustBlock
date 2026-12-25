@@ -57,7 +57,7 @@ fn checked(answer: &Value) -> Answer<Value> {
 }
 
 impl Backend for Lldb {
-    fn start(&mut self, link: &mut Link, task: &Task) -> Answer<()> {
+    fn start(&mut self, link: &mut Link, task: &Task, lines: &BTreeSet<usize>) -> Answer<()> {
         let start = json!({
             "adapterID": "lldb", "clientID": "rustblock", "pathFormat": "path",
             "linesStartAt1": true, "columnsStartAt1": true, "supportsRunInTerminalRequest": false,
@@ -79,7 +79,7 @@ impl Backend for Lldb {
         if let Some(error) = failed {
             return Err(error);
         }
-        self.set_breakpoints(link, &task.breakpoints)?;
+        self.set_breakpoints(link, lines)?;
         // An exception that is caught is no reason to stop.
         self.ask(link, "setExceptionBreakpoints", &json!({ "filters": [] }))?;
         if task.stop_at_main {
@@ -92,7 +92,7 @@ impl Backend for Lldb {
 
     fn go(&mut self, link: &mut Link, go: Go) -> Answer<()> {
         let command = match go {
-            Go::Continue => "continue",
+            Go::Continue | Go::To(_) => "continue",
             Go::Next => "next",
             Go::Into => "stepIn",
             Go::Out => "stepOut",
@@ -133,8 +133,24 @@ impl Backend for Lldb {
             .collect())
     }
 
-    fn locals(&mut self, link: &mut Link, frame: usize) -> Answer<Vec<Variable>> {
-        self.scope(link, frame, "Locals")
+    fn locals(&mut self, link: &mut Link, frame: usize) -> Answer<(Vec<Variable>, Vec<Variable>)> {
+        let all = self.scope(link, frame, "Locals")?;
+        let names = self.argument_names(link, frame);
+        Ok(all.into_iter().partition(|variable| names.contains(&variable.name)))
+    }
+
+    fn watch(&mut self, link: &mut Link, frame: usize, what: &str) -> Answer<Variable> {
+        let Some(&id) = self.frames.get(frame) else { return Ok(Variable::leaf(what, "<?>")) };
+        let which = json!({ "expression": what, "frameId": id, "context": "watch" });
+        let number = self.send(link, "evaluate", &which)?;
+        let answer = link.wait(|message| is_answer(message, number).then(|| message.clone()))?;
+        let mut found = match checked(&answer) {
+            Ok(found) => found,
+            Err(error) => return Ok(Variable::leaf(what, &format!("<{}>", reason(&error)))),
+        };
+        found["value"] = found["result"].take();
+        (self.questions, self.asked) = (0, 0);
+        self.variable(link, what, &found, 0)
     }
 
     fn globals(&mut self, link: &mut Link, frame: usize) -> Answer<Vec<Variable>> {
@@ -206,31 +222,7 @@ impl Lldb {
             if depth == 0 {
                 self.asked = 0;
             }
-            let kind = tidy_kind(found["type"].as_str().unwrap_or(""));
-            let value = found["value"].as_str().unwrap_or("");
-            let inside = found["variablesReference"].as_u64().filter(|inside| *inside > 0);
-            // A string has parts that nobody wants to see, and so has what a pointer leads to.
-            let whole = value.contains('"')
-                || kind.ends_with('*')
-                || (kind.starts_with("string") && !kind.ends_with(']'));
-            let mut variable = match inside {
-                Some(inside) if !whole && depth < MAX_DEPTH && self.may_ask() => {
-                    let mut parts = self.parts(link, inside, depth + 1)?;
-                    if kind.contains("map<") && !kind.starts_with("pair<") {
-                        parts = parts.into_iter().map(keyed).collect();
-                    }
-                    let size = size_of(value).filter(|size| *size > parts.len());
-                    if size.is_some() || parts.len() == MAX_PARTS {
-                        parts.push(Variable { value: "…".into(), ..Variable::default() });
-                    }
-                    Variable::whole(name, parts)
-                }
-                Some(_) if !whole => Variable::leaf(name, "{…}"),
-                _ => Variable::leaf(name, text_only(value)),
-            };
-            if depth == 0 {
-                variable.kind = kind;
-            }
+            let variable = self.variable(link, name, found, depth)?;
             match all.iter_mut().find(|other| depth == 0 && other.name == name) {
                 Some(other) => *other = variable,
                 None => all.push(variable),
@@ -238,6 +230,69 @@ impl Lldb {
         }
         Ok(all)
     }
+
+    /// The variable that LLDB describes in `found`, with its parts.
+    fn variable(
+        &mut self,
+        link: &mut Link,
+        name: &str,
+        found: &Value,
+        depth: usize,
+    ) -> Answer<Variable> {
+        let kind = tidy_kind(found["type"].as_str().unwrap_or(""));
+        let value = found["value"].as_str().unwrap_or("");
+        let inside = found["variablesReference"].as_u64().filter(|inside| *inside > 0);
+        // A string has parts that nobody wants to see, and so has what a pointer leads to.
+        let whole = value.contains('"')
+            || kind.ends_with('*')
+            || (kind.starts_with("string") && !kind.ends_with(']'));
+        let mut variable = match inside {
+            Some(inside) if !whole && depth < MAX_DEPTH && self.may_ask() => {
+                let mut parts = self.parts(link, inside, depth + 1)?;
+                if kind.contains("map<") && !kind.starts_with("pair<") {
+                    parts = parts.into_iter().map(keyed).collect();
+                }
+                let size = size_of(value).filter(|size| *size > parts.len());
+                if size.is_some() || parts.len() == MAX_PARTS {
+                    parts.push(Variable { value: "…".into(), ..Variable::default() });
+                }
+                Variable::whole(name, parts)
+            }
+            Some(_) if !whole => Variable::leaf(name, "{…}"),
+            _ => Variable::leaf(name, text_only(value)),
+        };
+        if depth == 0 {
+            variable.kind = kind;
+        }
+        Ok(variable)
+    }
+
+    /// LLDB lists the arguments of a function among its variables, and only its own command tells
+    /// them apart.
+    fn argument_names(&mut self, link: &mut Link, frame: usize) -> Vec<String> {
+        let Some(&id) = self.frames.get(frame) else { return Vec::new() };
+        let command = "`frame variable --no-locals --depth 0";
+        let which = json!({ "expression": command, "frameId": id, "context": "repl" });
+        let answer = self.ask(link, "evaluate", &which).unwrap_or_default();
+        names(answer["result"].as_str().unwrap_or(""))
+    }
+}
+
+/// The names in lines such as `(int) x = 5`. What belongs to one of them is indented.
+fn names(text: &str) -> Vec<String> {
+    let lines = text.lines().filter(|line| line.starts_with('('));
+    let name = |line: &str| line.split_once(" = ")?.0.rsplit([' ', ')']).next().map(Into::into);
+    lines.filter_map(name).collect()
+}
+
+/// What is wrong with an expression, without where in it.
+fn reason(error: &str) -> &str {
+    let line = error.lines().find(|line| line.contains("error:")).or(error.lines().next());
+    let line = line.unwrap_or("error");
+    let line = line.rsplit_once("error:").map_or(line, |(_, text)| text).trim();
+    // `<user expression 0>:1:1: ` in front.
+    let place = line.starts_with("<user expression").then(|| line.splitn(4, ':').nth(3)).flatten();
+    place.unwrap_or(line).trim()
 }
 
 /// A `char *` is shown with where it points to, and a text that ends before its array with `...`.
@@ -289,5 +344,20 @@ pub fn read(from: &mut impl BufRead) -> Option<Value> {
                 .ok()
                 .or(Some(Value::Null));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_names_and_reasons() {
+        let text = "(int) x = 5\n(const std::vector<int> &) v = size=1: {\n  [0] = (a = 1)\n}\n(int *) p = 0x0\n";
+        assert_eq!(names(text), ["x", "v", "p"]);
+        assert_eq!(names(""), Vec::<String>::new());
+        let error = "error: <user expression 0>:1:1: use of undeclared identifier 'q'\nq\n^\n";
+        assert_eq!(reason(error), "use of undeclared identifier 'q'");
+        assert_eq!(reason("no process"), "no process");
     }
 }

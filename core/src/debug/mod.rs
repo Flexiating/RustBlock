@@ -52,6 +52,10 @@ pub struct Task {
     pub breakpoints: BTreeSet<usize>,
     /// Stop at the first line of `main` too.
     pub stop_at_main: bool,
+    /// Stop at this line, once.
+    pub run_to: Option<usize>,
+    /// What to work out at each pause.
+    pub watches: Vec<String>,
     /// The code, to leave out variables that are declared further down.
     pub code: String,
     pub cache: PathBuf,
@@ -66,6 +70,8 @@ pub enum Go {
     Into,
     /// Out of this function.
     Out,
+    /// Until this line, or something else that stops.
+    To(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +80,7 @@ pub enum Command {
     Breakpoints(BTreeSet<usize>),
     /// Show the variables of another function in the list of calls.
     Frame(usize),
+    Watches(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,8 +97,12 @@ pub struct Pause {
     pub frames: Vec<Frame>,
     /// The one whose variables are shown.
     pub frame: usize,
+    /// What the function was given.
+    pub arguments: Vec<Variable>,
     pub locals: Vec<Variable>,
     pub globals: Vec<Variable>,
+    /// In the order of the list, with what was asked for as the name.
+    pub watches: Vec<Variable>,
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +110,8 @@ pub enum Event {
     Output,
     Resumed,
     Paused(Arc<Pause>),
+    /// The answers to other watches, at the same pause.
+    Watched(Vec<Variable>),
     Ended(Ending, Duration),
     /// The debugger itself did not work.
     Failed(String),
@@ -142,15 +155,18 @@ type Answer<T> = Result<T, String>;
 
 /// What GDB and LLDB do in their own ways. Each call waits for the debugger's answer.
 trait Backend {
-    /// Loads the program and starts it.
-    fn start(&mut self, link: &mut Link, task: &Task) -> Answer<()>;
+    /// Loads the program and starts it. `lines` have breakpoints.
+    fn start(&mut self, link: &mut Link, task: &Task, lines: &BTreeSet<usize>) -> Answer<()>;
     fn go(&mut self, link: &mut Link, go: Go) -> Answer<()>;
     fn set_breakpoints(&mut self, link: &mut Link, lines: &BTreeSet<usize>) -> Answer<()>;
     /// Whether breakpoints can change while the program runs.
     fn listens_while_running(&self) -> bool;
     fn places(&mut self, link: &mut Link) -> Answer<Vec<Place>>;
-    fn locals(&mut self, link: &mut Link, frame: usize) -> Answer<Vec<Variable>>;
+    /// The arguments of a function, and its other variables.
+    fn locals(&mut self, link: &mut Link, frame: usize) -> Answer<(Vec<Variable>, Vec<Variable>)>;
     fn globals(&mut self, link: &mut Link, frame: usize) -> Answer<Vec<Variable>>;
+    /// Works out what a person typed. Something wrong with it is its value.
+    fn watch(&mut self, link: &mut Link, frame: usize, what: &str) -> Answer<Variable>;
     /// Understands a message that nobody waited for.
     fn happened(&mut self, link: &mut Link, message: &Value) -> Option<Happened>;
 }
@@ -335,7 +351,16 @@ pub fn start(
         };
         let backend: Box<dyn Backend> =
             if is_gdb { Box::new(gdb::Gdb::default()) } else { Box::new(lldb::Lldb::default()) };
-        let mut debugging = Session { backend, link, task: &task, crash: None };
+        let mut debugging = Session {
+            backend,
+            link,
+            task: &task,
+            crash: None,
+            lines: task.breakpoints.clone(),
+            target: task.run_to,
+            watches: task.watches.clone(),
+            frame: 0,
+        };
         let result = debugging.work(&*notify);
         drop(debugging);
 
@@ -432,9 +457,32 @@ struct Session<'a> {
     task: &'a Task,
     /// Why the program can't go on.
     crash: Option<Crash>,
+    /// The breakpoints of the student.
+    lines: BTreeSet<usize>,
+    /// Where the program runs to, until it stops anywhere.
+    target: Option<usize>,
+    watches: Vec<String>,
+    /// The one whose variables are shown.
+    frame: usize,
 }
 
 impl Session<'_> {
+    /// Where the program has to stop now.
+    fn stops(&self) -> BTreeSet<usize> {
+        self.lines.iter().copied().chain(self.target).collect()
+    }
+
+    fn set_stops(&mut self) {
+        let stops = self.stops();
+        // One that has no place in the program is no reason to end.
+        let _ = self.backend.set_breakpoints(&mut self.link, &stops);
+    }
+
+    fn watched(&mut self) -> Answer<Vec<Variable>> {
+        let watches = &self.watches;
+        watches.iter().map(|w| self.backend.watch(&mut self.link, self.frame, w)).collect()
+    }
+
     fn ended(&self, code: u32) -> Ending {
         match self.crash {
             Some(crash) => Ending::Crashed(crash, code),
@@ -444,10 +492,11 @@ impl Session<'_> {
 
     /// Follows the program to its end.
     fn work(&mut self, notify: &dyn Fn(Event)) -> Answer<Ending> {
-        self.backend.start(&mut self.link, self.task)?;
+        let stops = self.stops();
+        self.backend.start(&mut self.link, self.task, &stops)?;
         let mut paused = false;
         let mut last = Go::Continue;
-        let mut waiting: Option<BTreeSet<usize>> = None;
+        let mut waiting = false;
         // Steps through code that is not the student's, for one of theirs.
         let mut detours = 0;
         loop {
@@ -458,16 +507,30 @@ impl Session<'_> {
                 Some(Input::Command(Command::Go(go))) => {
                     if paused {
                         (paused, last, detours) = (false, go, 0);
+                        let go = match go {
+                            Go::To(line) => {
+                                self.target = Some(line);
+                                self.set_stops();
+                                Go::Continue
+                            }
+                            go => go,
+                        };
                         self.backend.go(&mut self.link, go)?;
                         notify(Event::Resumed);
                     }
                 }
                 Some(Input::Command(Command::Breakpoints(lines))) => {
+                    self.lines = lines;
                     if paused || self.backend.listens_while_running() {
-                        // One that has no place in the program is no reason to stop.
-                        let _ = self.backend.set_breakpoints(&mut self.link, &lines);
+                        self.set_stops();
                     } else {
-                        waiting = Some(lines);
+                        waiting = true;
+                    }
+                }
+                Some(Input::Command(Command::Watches(watches))) => {
+                    self.watches = watches;
+                    if paused {
+                        notify(Event::Watched(self.watched()?));
                     }
                 }
                 Some(Input::Command(Command::Frame(frame))) => {
@@ -487,8 +550,8 @@ impl Session<'_> {
                             if let (Some(_), Some(crash)) = (self.crash, crash) {
                                 return Ok(Ending::Crashed(crash, 0));
                             }
-                            if let Some(lines) = waiting.take() {
-                                let _ = self.backend.set_breakpoints(&mut self.link, &lines);
+                            if std::mem::take(&mut waiting) {
+                                self.set_stops();
                             }
                             let places = self.backend.places(&mut self.link)?;
                             let own = places.iter().position(is_own);
@@ -510,6 +573,9 @@ impl Session<'_> {
                             }
                             self.crash = crash;
                             paused = true;
+                            if self.target.take().is_some() {
+                                self.set_stops();
+                            }
                             let pause = self.look(&places, own.unwrap_or(0))?;
                             notify(Event::Paused(Arc::new(pause)));
                         }
@@ -521,7 +587,8 @@ impl Session<'_> {
 
     fn look(&mut self, places: &[Place], frame: usize) -> Answer<Pause> {
         let line = places.get(frame).filter(|place| is_own(place)).map_or(0, |place| place.line);
-        let mut locals = self.backend.locals(&mut self.link, frame)?;
+        self.frame = frame;
+        let (arguments, mut locals) = self.backend.locals(&mut self.link, frame)?;
         locals.retain(|variable| line == 0 || is_declared(&self.task.code, &variable.name, line));
         Ok(Pause {
             crash: self.crash,
@@ -533,8 +600,10 @@ impl Session<'_> {
                 })
                 .collect(),
             frame,
+            arguments,
             locals,
             globals: self.backend.globals(&mut self.link, frame)?,
+            watches: self.watched()?,
         })
     }
 }

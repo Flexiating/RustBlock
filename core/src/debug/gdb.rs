@@ -49,7 +49,7 @@ impl Gdb {
 }
 
 impl Backend for Gdb {
-    fn start(&mut self, link: &mut Link, task: &Task) -> Answer<()> {
+    fn start(&mut self, link: &mut Link, task: &Task, lines: &BTreeSet<usize>) -> Answer<()> {
         let elements = format!("-gdb-set print elements {MAX_PARTS}");
         self.try_all(
             link,
@@ -65,6 +65,8 @@ impl Backend for Gdb {
                 "-gdb-set print address on",
                 "-gdb-set print frame-arguments none",
                 "-gdb-set startup-with-shell off",
+                // A watch can call a function that crashes.
+                "-gdb-set unwindonsignal on",
                 &elements,
             ],
         );
@@ -76,9 +78,13 @@ impl Backend for Gdb {
                 "python import sys; sys.path.insert(0, r'{}'); from libstdcxx.v6.printers import register_libstdcxx_printers; register_libstdcxx_printers(None)",
                 folder.display()
             );
-            self.try_all(link, &[&format!("-interpreter-exec console {}", quote(&python))]);
+            // So that `v[i]` works, although the program has no function for it.
+            let methods = "python from libstdcxx.v6.xmethods import register_libstdcxx_xmethods; register_libstdcxx_xmethods(None)";
+            for python in [&*python, methods] {
+                self.try_all(link, &[&format!("-interpreter-exec console {}", quote(python))]);
+            }
         }
-        let _ = self.set_breakpoints(link, &task.breakpoints);
+        let _ = self.set_breakpoints(link, lines);
         if task.stop_at_main {
             self.ask(link, "-break-insert -t main")?;
         }
@@ -87,7 +93,7 @@ impl Backend for Gdb {
 
     fn go(&mut self, link: &mut Link, go: Go) -> Answer<()> {
         let command = match go {
-            Go::Continue => "-exec-continue",
+            Go::Continue | Go::To(_) => "-exec-continue",
             Go::Next => "-exec-next",
             Go::Into => "-exec-step",
             Go::Out => "-exec-finish",
@@ -133,16 +139,17 @@ impl Backend for Gdb {
             .collect())
     }
 
-    fn locals(&mut self, link: &mut Link, frame: usize) -> Answer<Vec<Variable>> {
+    fn locals(&mut self, link: &mut Link, frame: usize) -> Answer<(Vec<Variable>, Vec<Variable>)> {
         self.ask(link, &format!("-stack-select-frame {frame}"))?;
         let answer = self.ask(link, "-stack-list-variables --simple-values")?;
         let mut all: Vec<Variable> = Vec::new();
+        let mut arguments = Vec::new();
         for variable in answer["variables"].as_array().into_iter().flatten() {
             let name = variable["name"].as_str().unwrap_or("");
             // GCC's own variables behind `for (int x : v)`.
             let hidden = name.is_empty() || name.starts_with("__for_");
             // The inner one of two with the same name comes first, and is the one that counts.
-            if hidden || all.iter().any(|other| other.name == name) {
+            if hidden || all.iter().chain(&arguments).any(|other| other.name == name) {
                 continue;
             }
             let kind = values::tidy_kind(variable["type"].as_str().unwrap_or(""));
@@ -152,9 +159,31 @@ impl Backend for Gdb {
             };
             let mut shown = values::from_gdb(name, &value);
             shown.kind = kind;
-            all.push(shown);
+            if variable["arg"] == "1" { &mut arguments } else { &mut all }.push(shown);
         }
-        Ok(all)
+        Ok((arguments, all))
+    }
+
+    fn watch(&mut self, link: &mut Link, frame: usize, what: &str) -> Answer<Variable> {
+        self.ask(link, &format!("-stack-select-frame {frame}"))?;
+        // A breakpoint in a function that the watch calls would stop there, and mix up the calls.
+        let calls = what.contains('(') && !self.breakpoints.is_empty();
+        let breakpoints = self.breakpoints.join(" ");
+        if calls {
+            self.ask(link, &format!("-break-disable {breakpoints}"))?;
+        }
+        let typed = format!("whatis {what}");
+        let known = self.ask(link, &format!("-interpreter-exec console {}", quote(&typed)));
+        let kind = self.text.lines().find_map(|line| line.strip_prefix("type = "));
+        let kind = values::tidy_kind(kind.unwrap_or(""));
+        let value = match known {
+            Ok(_) => self.start(link, &format!("({what})"), &kind),
+            Err(error) => format!("<{error}>"),
+        };
+        if calls {
+            self.ask(link, &format!("-break-enable {breakpoints}"))?;
+        }
+        Ok(Variable { kind, ..values::from_gdb(what, &value) })
     }
 
     fn globals(&mut self, link: &mut Link, _: usize) -> Answer<Vec<Variable>> {

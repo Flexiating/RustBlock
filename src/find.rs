@@ -1,11 +1,17 @@
-//! Find and replace in the open file.
+//! Find and replace in the open file, and find in all files of the folder.
 
+use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use floem::prelude::*;
-use rustblock_core::search;
+use rustblock_core::quick_open;
+use rustblock_core::search::{self, Hit};
 
-use crate::app::App;
+use crate::app::{App, Message, Overlay, Panel};
+use crate::tab::{Tab, TabData};
 
 #[derive(Clone, Copy)]
 pub struct Find {
@@ -62,9 +68,7 @@ impl Find {
 
     pub fn show(self, app: App, replacing: bool) {
         let Some(tab) = app.active_tab() else { return };
-        let selection = tab.selection();
-        let text = tab.text().slice_to_cow(selection).into_owned();
-        if !text.is_empty() && !text.contains('\n') {
+        if let Some(text) = selected_word(&tab) {
             self.wanted.set(text);
         }
         self.replacing.set(replacing);
@@ -128,5 +132,90 @@ impl Find {
         let new = self.with.get_untracked();
         // One edit, so that one undo takes it back.
         tab.replace(self.matches.get_untracked().into_iter().map(|range| (range, new.clone())));
+    }
+}
+
+/// What is selected, if it is in one line.
+fn selected_word(tab: &Tab) -> Option<String> {
+    let text = tab.text().slice_to_cow(tab.selection()).into_owned();
+    (!text.is_empty() && !text.contains('\n')).then_some(text)
+}
+
+/// Find in files.
+#[derive(Clone, Copy)]
+pub struct Search {
+    pub wanted: RwSignal<String>,
+    pub match_case: RwSignal<bool>,
+    /// What was looked for last.
+    pub done: RwSignal<Option<String>>,
+    /// `None` while looking.
+    pub hits: RwSignal<Option<Vec<Hit>>>,
+    /// The number of the last search. An older one stops when it sees another number.
+    last: RwSignal<Arc<AtomicU64>>,
+}
+
+impl Search {
+    pub fn new() -> Self {
+        Self {
+            wanted: RwSignal::new(String::new()),
+            match_case: RwSignal::new(false),
+            done: RwSignal::new(None),
+            hits: RwSignal::new(None),
+            last: RwSignal::new(Arc::default()),
+        }
+    }
+
+    pub fn show(self, app: App) {
+        if let Some(text) = app.active_tab().as_ref().and_then(selected_word) {
+            self.wanted.set(text);
+        }
+        app.overlay.set(Some(Overlay::FindInFiles));
+    }
+
+    /// Looks in the folder and in the open files, whose text may not be on the disk yet.
+    pub fn start(self, app: App) {
+        let wanted = self.wanted.get_untracked();
+        if wanted.is_empty() {
+            return;
+        }
+        let last = self.last.get_untracked();
+        let number = last.fetch_add(1, Ordering::Relaxed) + 1;
+        self.done.set(Some(wanted.clone()));
+        self.hits.set(None);
+        app.show_panel(Panel::Search);
+        let mut open: Vec<PathBuf> = Vec::new();
+        let mut texts = HashMap::new();
+        for tab in app.tabs.get_untracked() {
+            let Some(path) = tab.path.get_untracked() else { continue };
+            if tab.dirty.get_untracked() {
+                texts.insert(path.clone(), tab.text().to_string());
+            }
+            open.push(path);
+        }
+        let folder = app.folder.get_untracked();
+        let match_case = self.match_case.get_untracked();
+        let sender = app.sender();
+        std::thread::spawn(move || {
+            let mut files = folder.map(|folder| quick_open::walk(&folder)).unwrap_or_default();
+            open.retain(|path| !files.contains(path));
+            files.splice(0..0, open);
+            let goes_on = || last.load(Ordering::Relaxed) == number;
+            let hits = search::in_files(&files, &texts, &wanted, match_case, goes_on);
+            let _ = sender.send(Message::Found(number, hits));
+        });
+    }
+
+    pub fn found(self, number: u64, hits: Vec<Hit>) {
+        if self.last.get_untracked().load(Ordering::Relaxed) == number {
+            self.hits.set(Some(hits));
+        }
+    }
+
+    pub fn open(self, app: App, hit: &Hit) {
+        let Some(tab) = app.open(&hit.path) else { return };
+        // The line may have changed since.
+        let text = tab.text();
+        let line = text.slice_to_cow(TabData::line_range(&text, hit.line)).into_owned();
+        app.go_to(&tab, hit.line, line.floor_char_boundary(hit.column));
     }
 }

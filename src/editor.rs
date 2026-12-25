@@ -2,12 +2,13 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use floem::kurbo::Circle;
+use floem::kurbo::{BezPath, Circle, Point, Rect};
 use floem::prelude::*;
-use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned};
+use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned, TextLayout};
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MoveCommand};
@@ -15,7 +16,6 @@ use floem::views::editor::core::cursor::Cursor;
 use floem::views::editor::core::editor::EditType;
 use floem::views::editor::core::selection::Selection;
 use floem::views::editor::core::xi_rope::Rope;
-use floem::views::editor::gutter::GutterClass;
 use floem::views::editor::id::EditorId;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::layout::{LineExtraStyle, TextLayoutLine};
@@ -283,6 +283,18 @@ fn paste(ed: &Editor) {
     }
 }
 
+/// What the menu and the toolbar do with the code. The keys for these go to whatever has the
+/// keyboard instead.
+pub fn edit_command(tab: &Tab, command: &EditorCommand) {
+    let Some(ed) = tab.editor.get_untracked() else { return };
+    if *command == EditorCommand::Edit(EditCommand::ClipboardPaste) {
+        paste(&ed);
+    } else {
+        ed.doc().run_command(&ed, command, None, Modifiers::empty());
+    }
+    tab.focus();
+}
+
 /// Floem's keys, with what is missing for writing code.
 fn keymap() -> KeypressMap {
     let mut map = KeypressMap::default();
@@ -346,12 +358,7 @@ pub fn look(editor: TextEditor, app: App, wrap: WrapMethod) -> TextEditor {
         s.wrap_method(wrap)
             .cursor_color(c.primary)
             .selection_color(c.selection)
-            .current_line_color(c.surface)
-            .gutter_current_color(c.surface)
-            .gutter_dim_color(c.muted.multiply_alpha(0.7))
-            .gutter_accent_color(c.foreground)
-            .gutter_left_padding(16.0)
-            .gutter_right_padding(16.0)
+            .current_line_color(c.line)
             .preedit_underline_color(c.foreground)
             .cursor_surrounding_lines(1)
             .indent_guide(false)
@@ -386,8 +393,8 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         keys.handle_keypress(ed, press)
     })
     .use_doc(Rc::new(CodeDocument(tab.doc.clone())));
-    // The strip with the breakpoints is on the left.
-    let editor = look(editor, app, WrapMethod::None).editor_style(|s| s.gutter_left_padding(0.0));
+    // `margin` has the line numbers.
+    let editor = look(editor, app, WrapMethod::None).editor_style(|s| s.hide_gutter(true));
 
     let ed = editor.editor().clone();
     ed.cursor.set(caret(tab.start.get()));
@@ -420,7 +427,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
 
     let id = tab.id;
-    let strip = breakpoints(app, tab.clone(), ed_strip);
+    let strip = margin(app, tab.clone(), ed_strip);
     let click_ed = tab.editor.get_untracked();
     // Else the smallest move of the hand after a double click cuts the chosen word.
     let editor = editor.on_event_cont(listener::PointerDown, move |_, press| {
@@ -438,17 +445,19 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             .height_full()
             .color(c.foreground)
             .background(c.background)
-            .class(GutterClass, |s| s.background(c.background))
     });
     Stack::horizontal()
         .children((strip, editor))
         .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))
 }
 
-/// The strip left of the line numbers. A click sets or removes a breakpoint.
-fn breakpoints(app: App, tab: Tab, ed: Editor) -> impl IntoView {
-    const WIDTH: f64 = 20.0;
-    const RADIUS: f64 = 5.0;
+/// Left of the code: the line numbers, and beside them the breakpoints and where a debugged program
+/// waits. A click sets or removes a breakpoint.
+fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
+    const MARKS: f64 = 20.0;
+    /// Between the line at its right and the code.
+    const SPACE: f64 = 8.0;
+    const RADIUS: f64 = 5.5;
     let over = RwSignal::new(None::<usize>);
     // Code lines are never wrapped here, so all have the same height.
     let height = {
@@ -459,31 +468,87 @@ fn breakpoints(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let (height, viewport) = (height.clone(), ed.viewport);
         move |y: f64| ((y + viewport.get_untracked().y0) / height()).max(0.0) as usize
     };
+    // With room for four numbers, so that it seldom moves the code.
+    let count_tab = tab.clone();
+    let numbers = Memo::new(move |_| {
+        count_tab.edits.track();
+        let digits = (count_tab.text().last_line() + 1).to_string().len().max(4);
+        let letter = 0.6 * app.settings.with(|s| s.font_size) as f64;
+        (digits as f64 * letter + 10.0).round()
+    });
     let (paint_tab, style_tab) = (tab.clone(), tab.clone());
-    let viewport = ed.viewport;
+    let (viewport, cursor) = (ed.viewport, ed.cursor);
+    let revision = ed.doc().cache_rev();
+    let drawn = RefCell::new(Numbers::default());
     let move_at = line_at.clone();
     Canvas::new(move |cx, size| {
-        app.settings.with(|s| s.font_size);
+        let c = app.colours();
         paint_tab.edits.track();
+        revision.track();
         let text = paint_tab.text();
         let (top, height) = (viewport.get().y0, height());
+        let numbers = numbers.get();
+        let edge = numbers + MARKS;
+        let band = |line: usize| {
+            Rect::from_origin_size((0.0, line as f64 * height - top), (size.width, height))
+        };
+        let line_of = |offset: usize| text.line_of_offset(offset.min(text.len()));
+
+        // What is behind a line of the code goes on up to the margin.
+        let caret = cursor.with(|cursor| {
+            let mut regions = cursor.regions_iter();
+            let first = regions.next().filter(|(start, end, _)| start == end);
+            first.map(|(_, end, _)| line_of(end))
+        });
+        let paused = paint_tab.marks.borrow().now.map(line_of);
+        if let Some(line) = caret {
+            cx.fill(&band(line), c.line, 0.0);
+        }
+        if let Some(line) = paused {
+            cx.fill(&band(line), c.paused, 0.0);
+        }
+        cx.fill(&Rect::new(0.0, 0.0, edge, size.height), c.bar, 0.0);
+        cx.fill(&Rect::new(edge - 1.0, 0.0, edge, size.height), c.border, 0.0);
+
+        let mut drawn = drawn.borrow_mut();
+        drawn.follow(app.settings.with(|s| s.font_size), c.muted);
+        let last =
+            (((top + size.height) / height).ceil().max(0.0) as usize).min(text.last_line() + 1);
+        for line in (top / height).max(0.0) as usize..last {
+            let number = drawn.number(line + 1);
+            let place = number.size();
+            let y = band(line).y0 + (height - place.height) / 2.0;
+            number.draw(cx, Point::new(numbers - 8.0 - place.width, y));
+        }
+
         let mut dot = |line: usize, colour: Color| {
-            let y = (line as f64 + 0.5) * height - top;
-            if y > -RADIUS && y < size.height + RADIUS {
-                cx.fill(&Circle::new((WIDTH / 2.0 + 2.0, y), RADIUS), colour, 0.0);
+            let middle = Point::new(numbers + MARKS / 2.0 - 1.0, band(line).center().y);
+            if middle.y > -RADIUS && middle.y < size.height + RADIUS {
+                cx.fill(&Circle::new(middle, RADIUS), colour, 0.0);
             }
         };
-        let colour = app.colours().danger;
         let lines = paint_tab.breakpoint_lines(&text);
         if let Some(line) = over.get().filter(|l| *l <= text.last_line() && !lines.contains(l)) {
-            dot(line, colour.multiply_alpha(0.35));
+            dot(line, c.danger.multiply_alpha(0.35));
         }
-        lines.into_iter().for_each(|line| dot(line, colour));
+        let on_dot = paused.is_some_and(|line| lines.contains(&line));
+        lines.into_iter().for_each(|line| dot(line, c.danger));
+        if let Some(line) = paused {
+            // On a breakpoint it is smaller, so that both can be seen.
+            let half = if on_dot { 3.5 } else { 6.0 };
+            let middle = Point::new(numbers + MARKS / 2.0 - 1.0, band(line).center().y);
+            let mut arrow = BezPath::new();
+            arrow.move_to(middle - (half * 0.8, half));
+            arrow.line_to(middle + (half, 0.0));
+            arrow.line_to(middle + (-half * 0.8, half));
+            arrow.close_path();
+            cx.fill(&arrow, c.warning, 0.0);
+        }
     })
     .style(move |s| {
         style_tab.path.track();
         let cpp = style_tab.language() == Language::Cpp;
-        s.width(WIDTH)
+        s.width(numbers.get() + MARKS + SPACE)
             .flex_shrink(0.0)
             .height_full()
             .background(app.colours().background)
@@ -499,6 +564,37 @@ fn breakpoints(app: App, tab: Tab, ed: Editor) -> impl IntoView {
     .on_event_stop(listener::PointerDown, move |_, press| {
         app.toggle_breakpoint(&tab, line_at(press.state.logical_point().y));
     })
+}
+
+/// The line numbers that were drawn before. Making the letters again takes long.
+#[derive(Default)]
+struct Numbers {
+    look: Option<(usize, Color)>,
+    all: HashMap<usize, TextLayout>,
+}
+
+impl Numbers {
+    /// More than this is left over from scrolling.
+    const KEPT: usize = 512;
+
+    fn follow(&mut self, font_size: usize, colour: Color) {
+        let look = Some((font_size, colour));
+        if self.look != look || self.all.len() > Self::KEPT {
+            self.look = look;
+            self.all.clear();
+        }
+    }
+
+    fn number(&mut self, number: usize) -> &TextLayout {
+        let (font_size, colour) = self.look.unwrap_or((14, Color::BLACK));
+        self.all.entry(number).or_insert_with(|| {
+            let family = [FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace];
+            let look = Attrs::new().family(&family).color(colour).font_size(font_size as f32);
+            let mut layout = TextLayout::new();
+            layout.set_text(&number.to_string(), AttrsList::new(look), None);
+            layout
+        })
+    }
 }
 
 /// A field for several lines of text. `changed` gets the new text after each edit.
@@ -534,11 +630,9 @@ pub fn small_editor(
         style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
     });
     if let Some(doc) = ed.doc().text_document() {
-        doc.add_on_update(move |update| {
-            if let Some(ed) = update.editor {
-                changed(ed.text().to_string());
-            }
-        });
+        // An update does not always say from which editor it is: pasting doesn't.
+        let text = doc.clone();
+        doc.add_on_update(move |_| changed(text.text().to_string()));
     }
     editor.style(move |s| {
         let c = app.colours();

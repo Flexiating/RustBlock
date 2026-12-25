@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use floem::prelude::*;
 use floem::views::editor::Editor;
 use floem::views::editor::core::xi_rope::Rope;
+use rustblock_core::build_log::{self, Line};
 use rustblock_core::compile::{self, Built, Stopper};
 use rustblock_core::debug::{self, Debugger};
 use rustblock_core::diagnostics::{self, Diagnostic, Severity, column_to_byte};
@@ -19,11 +20,14 @@ use rustblock_core::settings::Settings;
 use rustblock_core::toolchain::{self, Compiler, DebugTool, Family};
 use rustblock_core::{Language, process};
 
-use crate::app::{App, Dialog, Message, Panel};
+use crate::app::{App, Dialog, Message, Panel, Section};
 use crate::output::OutputText;
 use crate::samples::{State, Test};
 use crate::tab::{Tab, TabData};
 use crate::texts;
+
+/// A build that is done sooner does not bring its log to the front, which would only flicker.
+const BUILD_SHOWS: Duration = Duration::from_millis(150);
 
 #[derive(Clone)]
 pub enum Job {
@@ -38,12 +42,18 @@ pub enum Job {
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Run,
+    /// Runs what was built last, without saving or building.
+    RunLast,
     Build,
+    /// Builds also what has not changed.
+    Rebuild,
     /// Runs one sample test, or all of them.
     Test(Option<u64>),
     /// `at_start` stops at the first line, also if there are breakpoints.
     Debug {
         at_start: bool,
+        /// A line to run to, from 1.
+        to: Option<usize>,
     },
 }
 
@@ -52,7 +62,6 @@ pub enum Status {
     None,
     Building,
     Running,
-    Built,
     BuildFailed,
     Testing,
     /// How many passed, of those with an answer.
@@ -72,7 +81,8 @@ pub struct Problem {
 pub enum JobMessage {
     NoCompiler,
     NoPython,
-    Built { built: Built, gcc: bool, will_run: bool },
+    NotBuilt,
+    Built { built: Built, compiler: Family, will_run: bool },
     Stopped,
     Failed(String),
     Started(Running),
@@ -90,6 +100,7 @@ pub struct Jobs {
     pub job: RwSignal<Job>,
     pub status: RwSignal<Status>,
     pub problems: RwSignal<Vec<Problem>>,
+    pub build_log: RwSignal<Vec<Line>>,
     /// What the program printed.
     pub output: RwSignal<OutputText>,
     pub output_editor: RwSignal<Option<Editor>>,
@@ -113,6 +124,7 @@ impl Jobs {
             job: RwSignal::new(Job::None),
             status: RwSignal::new(Status::None),
             problems: RwSignal::new(Vec::new()),
+            build_log: RwSignal::new(Vec::new()),
             output: RwSignal::new(OutputText::new()),
             output_editor: RwSignal::new(None),
             output_cut: RwSignal::new(false),
@@ -234,7 +246,10 @@ impl App {
             }
         }
         let again = tab.clone();
-        if tab.dirty.get_untracked() || tab.path.with_untracked(Option::is_none) {
+        let named = tab.path.with_untracked(Option::is_some);
+        if what == What::RunLast && named && tab.language() == Language::Cpp {
+            self.start_job(&tab, &what);
+        } else if tab.dirty.get_untracked() || !named {
             self.save(&tab, move || self.start_job(&again, &what));
         } else {
             self.start_job(&tab, &what);
@@ -253,7 +268,11 @@ impl App {
         let id = jobs.id.get_untracked() + 1;
         jobs.id.set(id);
         jobs.source.set(Some(source.clone()));
-        self.set_problems(Vec::new(), true);
+        let builds = *what != What::RunLast;
+        if builds {
+            self.set_problems(Vec::new(), true);
+            jobs.build_log.set(Vec::new());
+        }
         jobs.follow.set(true);
         jobs.show_output("");
         jobs.output_cut.set(false);
@@ -262,11 +281,22 @@ impl App {
         let stopper = Stopper::default();
         jobs.job.set(Job::Building(stopper.clone()));
         jobs.status.set(Status::Building);
-        if matches!(what, What::Run | What::Debug { .. }) {
-            self.panel.set(Some(Panel::Output));
+        match what {
+            What::Build | What::Rebuild => self.show_panel(Panel::BuildLog),
+            What::Run | What::Debug { .. } if language == Language::Cpp => {
+                Timer::after(BUILD_SHOWS, move || {
+                    let builds = matches!(jobs.status.get_untracked(), Status::Building);
+                    if builds && jobs.id.get_untracked() == id {
+                        self.show_panel(Panel::BuildLog);
+                    }
+                });
+            }
+            _ => {}
         }
+        let again = *what == What::Rebuild;
 
-        let settings = self.settings.with_untracked(|s| s.compiler.clone());
+        let (settings, debugger) =
+            self.settings.with_untracked(|s| (s.compiler.clone(), s.debugger.clone()));
         let tools = self.tools.get_untracked();
         let cache = self.folders().cache;
         let sender = self.sender();
@@ -289,6 +319,12 @@ impl App {
                     Some(python) => run::python_task(&python, &source),
                     None => return send(JobMessage::NoPython),
                 }
+            } else if matches!(work, Work::RunLast) {
+                let Some(program) = compile::last_program(&source, &cache) else {
+                    return send(JobMessage::NotBuilt);
+                };
+                let compiler = tools.and_then(|tools| tools.compiler);
+                cpp_task(program, compiler.as_ref(), &source)
             } else {
                 // Not from the settings again: the person may have just installed one.
                 let compiler = tools
@@ -297,6 +333,9 @@ impl App {
                 let Some(compiler) = compiler else {
                     return send(JobMessage::NoCompiler);
                 };
+                if again {
+                    compile::forget(&source, &cache);
+                }
                 let build = if debugs { compile::build_for_debugger } else { compile::build };
                 let built = match build(&settings, &compiler, &source, &cache, &stopper) {
                     Ok(built) => built,
@@ -305,11 +344,11 @@ impl App {
                 };
                 first = !built.reused;
                 let program = built.program.clone().filter(|_| !matches!(work, Work::Build));
-                let gcc = compiler.family == Family::Gcc;
-                send(JobMessage::Built { built, gcc, will_run: program.is_some() });
+                let family = compiler.family;
+                send(JobMessage::Built { built, compiler: family, will_run: program.is_some() });
                 let Some(program) = program else { return };
                 if let Work::Debug(plan) = work {
-                    let Some(tool) = toolchain::debugger(&compiler) else {
+                    let Some(tool) = toolchain::debugger(&compiler, debugger.as_deref()) else {
                         return send(JobMessage::NoDebugger);
                     };
                     return match plan.task(tool, program, &compiler, &source, &cache) {
@@ -317,7 +356,7 @@ impl App {
                         Err(error) => send(JobMessage::Failed(error.to_string())),
                     };
                 }
-                cpp_task(program, &compiler, &source)
+                cpp_task(program, Some(&compiler), &source)
             };
             // Stopped between compiling and starting.
             if stopper.is_stopped() {
@@ -360,7 +399,8 @@ impl App {
         let names = tab.tests.files().filter(FileNames::are_valid);
         match what {
             What::Run => Work::Run,
-            What::Build => Work::Build,
+            What::RunLast => Work::RunLast,
+            What::Build | What::Rebuild => Work::Build,
             What::Test(only) => {
                 let all = tab.tests.list.get_untracked();
                 let chosen = all.into_iter().filter(|test| only.is_none_or(|id| id == test.id));
@@ -373,15 +413,17 @@ impl App {
                 let limit = self.settings.with_untracked(Settings::time_limit);
                 Work::Test { tests, names, limit }
             }
-            What::Debug { at_start } => {
+            What::Debug { at_start, to } => {
                 let breakpoints = crate::debug::lines(tab);
                 let test = tab.tests.opened().filter(|_| self.tests.get_untracked());
                 self.debug.typed.set(test.is_none());
                 Work::Debug(Plan {
                     sample: test.map(Test::sample),
                     names,
-                    stop_at_main: *at_start || breakpoints.is_empty(),
+                    stop_at_main: *at_start || (breakpoints.is_empty() && to.is_none()),
                     breakpoints,
+                    run_to: *to,
+                    watches: self.debug.watches.get_untracked(),
                     code: tab.text().to_string(),
                 })
             }
@@ -422,21 +464,34 @@ impl App {
                     ],
                 });
             }
-            JobMessage::Built { built, gcc, will_run } => {
+            JobMessage::NotBuilt => {
+                ended(Status::None);
+                self.ask(Dialog {
+                    title: self.t(texts::NOT_BUILT_TITLE).into(),
+                    body: self.t(texts::NOT_BUILT_BODY).into(),
+                    choices: vec![
+                        (texts::M_BUILD_RUN, Rc::new(move || self.launch(What::Run))),
+                        (texts::CANCEL, Rc::new(|| {})),
+                    ],
+                });
+            }
+            JobMessage::Built { built, compiler, will_run } => {
                 let failed = built.program.is_none();
-                // Without an error that could be read, show everything the compiler said.
-                if failed && !built.diagnostics.iter().any(|d| d.severity == Severity::Error) {
-                    jobs.show_output(built.log.trim_end());
-                    self.panel.set(Some(Panel::Output));
+                let source = jobs.source.get_untracked().unwrap_or_default();
+                let name = source.file_name().unwrap_or_default().to_string_lossy();
+                jobs.build_log.set(build_log::lines(&built, &name, compiler_name(compiler)));
+                // An error that could not be read is only in the log.
+                if failed && built.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+                    self.show_panel(Panel::Messages);
                 } else if failed || !will_run {
-                    self.panel.set(Some(Panel::Problems));
+                    self.show_panel(Panel::BuildLog);
                 }
-                self.set_problems(built.diagnostics, gcc);
+                self.set_problems(built.diagnostics, compiler == Family::Gcc);
                 if failed {
                     self.forget_waiting_tests();
                 }
                 if !will_run {
-                    ended(if failed { Status::BuildFailed } else { Status::Built });
+                    ended(if failed { Status::BuildFailed } else { Status::None });
                 }
             }
             JobMessage::Stopped => {
@@ -465,18 +520,32 @@ impl App {
             }
             JobMessage::NoDebugger => {
                 ended(Status::None);
-                let apple = cfg!(target_os = "macos");
-                let body = if apple { texts::NO_DEBUGGER_APPLE } else { texts::NO_DEBUGGER_BODY };
-                self.say(self.t(texts::NO_DEBUGGER_TITLE).into(), self.t(body).into());
+                let chosen = self.settings.with_untracked(|s| s.debugger.is_some());
+                let body = if chosen {
+                    texts::NO_DEBUGGER_CHOSEN
+                } else if cfg!(target_os = "macos") {
+                    texts::NO_DEBUGGER_APPLE
+                } else {
+                    texts::NO_DEBUGGER_BODY
+                };
+                let settings: Rc<dyn Fn()> = Rc::new(move || self.open_settings(Section::Debugger));
+                self.ask(Dialog {
+                    title: self.t(texts::NO_DEBUGGER_TITLE).into(),
+                    body: self.t(body).into(),
+                    choices: vec![(texts::SETTINGS, settings), (texts::CANCEL, Rc::new(|| {}))],
+                });
             }
             JobMessage::Debugging(running, debugger) => {
                 // A short program may have ended before this message.
                 if matches!(jobs.job.get_untracked(), Job::Building(_)) {
                     jobs.job.set(Job::Debugging(running, debugger));
                     jobs.status.set(Status::Running);
+                    self.show_panel(Panel::Program);
                     if self.debug.typed.get_untracked() {
                         self.focus_output();
                     }
+                } else if let Status::Ended(ending, took) = jobs.status.get_untracked() {
+                    self.show_ended(&running, ending, took);
                 }
             }
             JobMessage::Debug(event) => self.debug_event(event),
@@ -486,13 +555,16 @@ impl App {
                 self.say(self.t(texts::START_FAILED).into(), error);
             }
             JobMessage::Started(running) => {
+                self.show_panel(Panel::Program);
                 // A short program may have ended before this message.
-                if !matches!(jobs.status.get_untracked(), Status::Ended(..)) {
+                if let Status::Ended(ending, took) = jobs.status.get_untracked() {
+                    self.show_ended(&running, ending, took);
+                } else {
                     jobs.job.set(Job::Running(running.clone()));
                     jobs.status.set(Status::Running);
                     self.focus_output();
+                    self.show_terminal(&running);
                 }
-                self.show_terminal(&running);
             }
             JobMessage::Event(Event::Output) => self.new_output(),
             JobMessage::Event(Event::Ended(ending, took)) => self.job_ended(ending, took),
@@ -510,22 +582,34 @@ impl App {
     /// The program is gone.
     pub fn job_ended(self, ending: Ending, took: Duration) {
         let jobs = self.jobs;
-        if let Some(running) = jobs.running() {
-            self.show_terminal(&running);
-        }
+        let running = jobs.running();
         jobs.job.set(Job::None);
         jobs.status.set(Status::Ended(ending, took));
-        let source = jobs.source.get_untracked();
-        if ending != Ending::Stopped
-            && let Some(source) = source.filter(|path| Language::of(path) == Language::Python)
-        {
-            let output = jobs.output.get_untracked().text().to_string();
-            let error = diagnostics::python(&output, &source);
-            self.set_problems(error.into_iter().collect(), true);
+        // Else it ended so soon that the message with its output is still to come.
+        if let Some(running) = running {
+            self.show_ended(&running, ending, took);
         }
         // It may have written files.
         self.refresh_rows();
         self.leave_output();
+    }
+
+    /// Everything that a program printed, and how it ended.
+    fn show_ended(self, running: &Running, ending: Ending, took: Duration) {
+        self.show_terminal(running);
+        let output = self.jobs.output.get_untracked().text().to_string();
+        let source = self.jobs.source.get_untracked();
+        if ending != Ending::Stopped
+            && let Some(source) = source.filter(|path| Language::of(path) == Language::Python)
+        {
+            let error = diagnostics::python(&output, &source);
+            self.set_problems(error.into_iter().collect(), true);
+        }
+        if let Some(last) = build_log::returned(ending, took) {
+            let output = output.trim_end();
+            let space = if output.is_empty() { "" } else { "\n\n" };
+            self.jobs.show_output(&format!("{output}{space}{last}"));
+        }
     }
 
     /// The numbers of tests are only unique in one file.
@@ -655,7 +739,7 @@ impl App {
             && self.settings.with_untracked(|s| s.compiler.compiler.is_none());
         let settings = (
             texts::SETTINGS,
-            Rc::new(move || self.overlay.set(Some(crate::app::Overlay::Settings))) as Rc<dyn Fn()>,
+            Rc::new(move || self.open_settings(Section::Toolchain)) as Rc<dyn Fn()>,
         );
         let tools: (_, Rc<dyn Fn()>) = (
             texts::INSTALL,
@@ -734,6 +818,14 @@ impl App {
     }
 }
 
+/// As Code::Blocks calls it.
+pub fn compiler_name(family: Family) -> &'static str {
+    match family {
+        Family::Gcc => "GNU GCC Compiler",
+        Family::Clang => "Clang",
+    }
+}
+
 /// The word at a problem, or its line when there is no column.
 fn place(text: &Rope, diagnostic: &Diagnostic, gcc: bool) -> std::ops::Range<usize> {
     let range = TabData::line_range(text, diagnostic.line - 1);
@@ -752,6 +844,7 @@ fn place(text: &Rope, diagnostic: &Diagnostic, gcc: bool) -> std::ops::Range<usi
 /// A [`What`] with what it needs.
 enum Work {
     Run,
+    RunLast,
     Build,
     Test { tests: Vec<(u64, Sample)>, names: Option<FileNames>, limit: Duration },
     Debug(Plan),
@@ -763,6 +856,8 @@ struct Plan {
     names: Option<FileNames>,
     breakpoints: BTreeSet<usize>,
     stop_at_main: bool,
+    run_to: Option<usize>,
+    watches: Vec<String>,
     code: String,
 }
 
@@ -785,6 +880,8 @@ impl Plan {
             temporary: None,
             breakpoints: self.breakpoints,
             stop_at_main: self.stop_at_main,
+            run_to: self.run_to,
+            watches: self.watches,
             code: self.code,
             cache: cache.into(),
         };
@@ -819,11 +916,11 @@ fn start_debugger(task: debug::Task, id: u64, stopper: &Stopper, sender: &Sender
     }
 }
 
-fn cpp_task(program: PathBuf, compiler: &Compiler, source: &Path) -> Task {
+fn cpp_task(program: PathBuf, compiler: Option<&Compiler>, source: &Path) -> Task {
     Task {
         program,
         arguments: Vec::new(),
         folder: source.parent().unwrap_or(Path::new(".")).into(),
-        libraries: compiler.path.parent().map(Path::to_path_buf),
+        libraries: compiler.and_then(|c| c.path.parent()).map(Path::to_path_buf),
     }
 }

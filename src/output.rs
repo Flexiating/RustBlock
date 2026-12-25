@@ -1,4 +1,4 @@
-//! The Output panel: what the program prints, with a keyboard that goes to the program.
+//! The Program log: what the program prints, with a keyboard that goes to the program.
 
 use std::rc::Rc;
 
@@ -16,7 +16,7 @@ use floem::views::editor::text::{Document, DocumentPhantom, PreeditData, WrapMet
 use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 
-use crate::app::App;
+use crate::app::{App, Panel};
 use crate::commands;
 use crate::editor::{calm_cursor, clipboard_text, is_paste, look, plain_style};
 
@@ -119,7 +119,11 @@ impl Document for OutputDocument {
 pub fn output(app: App) -> impl IntoView {
     let keys = Rc::new(KeypressMap::default());
     let editor = TextEditor::with_key_handler("", move |ed, press| {
-        if let Some(command) = commands::find(&press.key, press.modifiers) {
+        // The end of the input for a program, and nothing else while one runs.
+        let ends_input = press.modifiers == Modifiers::CONTROL
+            && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("d"))
+            && app.jobs.running().is_some();
+        if !ends_input && let Some(command) = commands::find(&press.key, press.modifiers) {
             app.run(command);
             return CommandExecuted::Yes;
         }
@@ -193,8 +197,14 @@ pub fn output(app: App) -> impl IntoView {
         })
 }
 
-/// The selected output, or all of it.
+/// The selected output, or all of the log that is in front.
 pub fn copy(app: App) {
+    if app.panel.get_untracked() == Panel::BuildLog {
+        let lines = app.jobs.build_log.get_untracked();
+        let text: Vec<String> = lines.into_iter().map(|line| line.text).collect();
+        let _ = floem::Clipboard::set_contents(text.join("\n"));
+        return;
+    }
     let text = app.jobs.output.get_untracked().text();
     let selection = app
         .jobs

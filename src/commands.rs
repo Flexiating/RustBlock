@@ -1,8 +1,9 @@
 //! What can be done, with the one table of names and keys that the menus, tooltips and key handler
 //! share.
 
-use floem::menu::{Accelerator, Menu};
-use floem::prelude::{Code, Key, Modifiers, NamedKey};
+use floem::menu::{Accelerator, Menu, Submenu};
+use floem::prelude::{Code, Key, Modifiers, NamedKey, SignalGet, SignalTrack, SignalWith};
+use rustblock_core::Language;
 
 use crate::app::App;
 use crate::texts::{self, Text};
@@ -14,118 +15,279 @@ pub enum Command {
     OpenFolder,
     Save,
     SaveAs,
+    SaveAll,
     CloseTab,
     NextTab,
     PreviousTab,
     QuickOpen,
     GoToLine,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
     Find,
     Replace,
+    FindInFiles,
     FindNext,
     FindPrevious,
     Comment,
+    CommentLines,
+    Uncomment,
+    Duplicate,
+    /// Builds first, if needed.
     Run,
+    /// Runs what was built last, whatever the code is now.
+    RunLast,
     Build,
+    Rebuild,
     Test,
     Tests,
+    GraphEditor,
     Debug,
+    RunToCursor,
     StepOver,
     StepInto,
     StepOut,
     Breakpoint,
+    Watches,
     Stop,
+    /// The same as `Stop`, under the name that it has while debugging.
+    StopDebugger,
     Sidebar,
     Panel,
-    Settings,
+    Theme,
+    Compiler,
+    Environment,
+    EditorSettings,
+    DebuggerSettings,
     ZoomIn,
     ZoomOut,
+    About,
     Quit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
+    None,
     /// As it is without Shift.
     Letter(char),
+    /// The field that has the keyboard does this itself, so the key is only shown.
+    Own(char),
     Named(NamedKey),
 }
 
 struct Entry {
     command: Command,
+    /// The word on a menu.
+    name: Text,
+    /// Explains the command.
     text: Text,
     /// Cmd on Mac, Ctrl elsewhere.
     main: bool,
     shift: bool,
-    alt: bool,
     press: Press,
 }
 
 const MAC: bool = cfg!(target_os = "macos");
 
 /// `main`, `shift`, then the key.
-const fn entry(command: Command, text: Text, main: bool, shift: bool, press: Press) -> Entry {
-    Entry { command, text, main, shift, alt: false, press }
+const fn entry(
+    command: Command,
+    name: Text,
+    text: Text,
+    main: bool,
+    shift: bool,
+    press: Press,
+) -> Entry {
+    Entry { command, name, text, main, shift, press }
 }
 
-use Press::{Letter, Named};
+use Press::{Letter, Named, Own};
 
+/// The first entry of a command is the one that is shown.
 const TABLE: &[Entry] = &[
-    entry(Command::NewFile, texts::NEW_FILE, true, false, Letter('n')),
-    entry(Command::OpenFile, texts::OPEN_FILE, true, false, Letter('o')),
-    entry(Command::OpenFolder, texts::OPEN_FOLDER, true, true, Letter('o')),
-    entry(Command::Save, texts::SAVE, true, false, Letter('s')),
-    entry(Command::SaveAs, texts::SAVE_AS, true, true, Letter('s')),
-    entry(Command::CloseTab, texts::CLOSE_TAB, true, false, Letter('w')),
-    entry(Command::QuickOpen, texts::QUICK_OPEN, true, false, Letter('p')),
-    entry(Command::GoToLine, texts::GO_TO_LINE, true, false, Letter('g')),
-    entry(Command::Find, texts::FIND, true, false, Letter('f')),
-    // Cmd+H hides the app on Mac.
-    Entry {
-        command: Command::Replace,
-        text: texts::REPLACE,
-        main: true,
-        shift: false,
-        alt: MAC,
-        press: Letter(if MAC { 'f' } else { 'h' }),
-    },
-    entry(Command::FindNext, texts::FIND_NEXT, false, false, Named(NamedKey::F3)),
-    entry(Command::FindPrevious, texts::FIND_PREVIOUS, false, true, Named(NamedKey::F3)),
-    entry(Command::Comment, texts::COMMENT, true, false, Letter('/')),
-    entry(Command::Run, texts::RUN, false, false, Named(NamedKey::F9)),
-    entry(Command::Build, texts::BUILD, true, false, Named(NamedKey::F9)),
-    entry(Command::Test, texts::TEST_ALL, true, true, Letter('t')),
-    entry(Command::Tests, texts::TESTS, true, false, Letter('t')),
-    entry(Command::Debug, texts::DEBUG_GO, false, false, Named(NamedKey::F8)),
-    entry(Command::StepOver, texts::STEP_OVER, false, false, Named(NamedKey::F7)),
-    entry(Command::StepInto, texts::STEP_INTO, false, true, Named(NamedKey::F7)),
-    entry(Command::StepOut, texts::STEP_OUT, true, false, Named(NamedKey::F7)),
-    entry(Command::Breakpoint, texts::BREAKPOINT, false, false, Named(NamedKey::F5)),
-    // Shift+F9 also switches on Apple's drawing statistics. Cmd+. stops things on Mac.
+    entry(Command::NewFile, texts::M_NEW, texts::NEW_FILE, true, false, Letter('n')),
+    entry(Command::OpenFile, texts::M_OPEN, texts::OPEN_FILE, true, false, Letter('o')),
+    entry(Command::OpenFolder, texts::M_OPEN_FOLDER, texts::OPEN_FOLDER, true, true, Letter('o')),
+    entry(Command::Save, texts::M_SAVE, texts::SAVE_FILE, true, false, Letter('s')),
+    entry(Command::SaveAs, texts::M_SAVE_AS, texts::SAVE_AS, false, false, Press::None),
+    entry(Command::SaveAll, texts::M_SAVE_ALL, texts::SAVE_ALL, true, true, Letter('s')),
+    entry(Command::CloseTab, texts::M_CLOSE, texts::CLOSE_TAB, true, false, Letter('w')),
+    entry(Command::QuickOpen, texts::QUICK_OPEN, texts::QUICK_OPEN, true, false, Letter('p')),
+    entry(Command::GoToLine, texts::M_GO_TO_LINE, texts::GO_TO_LINE, true, false, Letter('g')),
+    entry(Command::Undo, texts::M_UNDO, texts::UNDO, true, false, Own('z')),
+    entry(Command::Redo, texts::M_REDO, texts::REDO, true, MAC, Own(if MAC { 'z' } else { 'y' })),
+    entry(Command::Cut, texts::M_CUT, texts::CUT, true, false, Own('x')),
+    entry(Command::Copy, texts::M_COPY, texts::COPY, true, false, Own('c')),
+    entry(Command::Paste, texts::M_PASTE, texts::PASTE, true, false, Own('v')),
+    entry(Command::SelectAll, texts::M_SELECT_ALL, texts::SELECT_ALL, true, false, Own('a')),
+    entry(Command::Find, texts::M_FIND, texts::FIND, true, false, Letter('f')),
+    entry(Command::Replace, texts::M_REPLACE, texts::REPLACE, true, false, Letter('r')),
+    entry(
+        Command::FindInFiles,
+        texts::M_FIND_IN_FILES,
+        texts::FIND_IN_FILES,
+        true,
+        true,
+        Letter('f'),
+    ),
+    entry(
+        Command::FindNext,
+        texts::M_FIND_NEXT,
+        texts::FIND_NEXT,
+        false,
+        false,
+        Named(NamedKey::F3),
+    ),
+    entry(
+        Command::FindPrevious,
+        texts::M_FIND_PREVIOUS,
+        texts::FIND_PREVIOUS,
+        false,
+        true,
+        Named(NamedKey::F3),
+    ),
+    entry(Command::CommentLines, texts::M_COMMENT, texts::COMMENT, true, true, Letter('c')),
+    entry(Command::Uncomment, texts::M_UNCOMMENT, texts::UNCOMMENT, true, true, Letter('x')),
+    entry(
+        Command::Comment,
+        texts::M_TOGGLE_COMMENT,
+        texts::TOGGLE_COMMENT,
+        true,
+        false,
+        Letter('/'),
+    ),
+    entry(Command::Duplicate, texts::M_DUPLICATE, texts::DUPLICATE, true, false, Letter('d')),
+    entry(Command::Run, texts::M_BUILD_RUN, texts::BUILD_RUN, false, false, Named(NamedKey::F9)),
+    entry(Command::RunLast, texts::M_RUN, texts::RUN_LAST, true, false, Named(NamedKey::F10)),
+    entry(Command::Build, texts::M_BUILD, texts::BUILD, true, false, Named(NamedKey::F9)),
+    entry(Command::Rebuild, texts::M_REBUILD, texts::REBUILD, true, false, Named(NamedKey::F11)),
+    entry(Command::Test, texts::TEST_ALL, texts::TEST_ALL, true, true, Letter('t')),
+    entry(Command::Tests, texts::TESTS, texts::TESTS, true, false, Letter('t')),
+    entry(Command::GraphEditor, texts::GRAPH_EDITOR, texts::OPEN_GRAPH, false, false, Press::None),
+    entry(Command::Debug, texts::M_DEBUG, texts::DEBUG_GO, false, false, Named(NamedKey::F8)),
+    entry(
+        Command::RunToCursor,
+        texts::M_RUN_TO_CURSOR,
+        texts::RUN_TO_CURSOR,
+        false,
+        false,
+        Named(NamedKey::F4),
+    ),
+    entry(
+        Command::StepOver,
+        texts::M_STEP_OVER,
+        texts::STEP_OVER,
+        false,
+        false,
+        Named(NamedKey::F7),
+    ),
+    entry(
+        Command::StepInto,
+        texts::M_STEP_INTO,
+        texts::STEP_INTO,
+        false,
+        true,
+        Named(NamedKey::F7),
+    ),
+    entry(Command::StepOut, texts::M_STEP_OUT, texts::STEP_OUT, true, true, Named(NamedKey::F7)),
+    entry(
+        Command::Breakpoint,
+        texts::M_BREAKPOINT,
+        texts::BREAKPOINT,
+        false,
+        false,
+        Named(NamedKey::F5),
+    ),
+    entry(Command::Watches, texts::WATCHES, texts::SHOW_WATCHES, false, false, Press::None),
+    entry(
+        Command::StopDebugger,
+        texts::M_STOP_DEBUGGER,
+        texts::STOP,
+        false,
+        true,
+        Named(NamedKey::F8),
+    ),
+    // The key of RustBlock 0.1.0. On Mac, Shift+F9 also switches on Apple's drawing statistics.
     entry(
         Command::Stop,
+        texts::M_ABORT,
         texts::STOP,
         MAC,
         !MAC,
         if MAC { Letter('.') } else { Named(NamedKey::F9) },
     ),
-    entry(Command::Sidebar, texts::SIDEBAR, true, false, Letter('b')),
-    entry(Command::Panel, texts::PANEL, true, false, Letter('j')),
-    entry(Command::Settings, texts::SETTINGS, true, false, Letter(',')),
-    entry(Command::ZoomIn, texts::ZOOM_IN, true, false, Letter('=')),
-    entry(Command::ZoomOut, texts::ZOOM_OUT, true, false, Letter('-')),
-    entry(Command::Quit, texts::QUIT, true, false, Letter('q')),
+    entry(Command::Sidebar, texts::M_MANAGEMENT, texts::SIDEBAR, false, true, Named(NamedKey::F2)),
+    entry(Command::Panel, texts::M_LOGS, texts::PANEL, false, false, Named(NamedKey::F2)),
+    entry(Command::Theme, texts::THEME, texts::THEME, false, false, Press::None),
+    entry(Command::Compiler, texts::M_COMPILER, texts::SET_CPP, true, false, Letter(',')),
+    entry(Command::Environment, texts::M_ENVIRONMENT, texts::SET_LOOK, false, false, Press::None),
+    entry(Command::EditorSettings, texts::M_EDITOR, texts::SET_EDITOR, false, false, Press::None),
+    entry(
+        Command::DebuggerSettings,
+        texts::M_DEBUGGER,
+        texts::SET_DEBUGGER,
+        false,
+        false,
+        Press::None,
+    ),
+    entry(Command::ZoomIn, texts::ZOOM_IN, texts::ZOOM_IN, true, false, Letter('=')),
+    entry(Command::ZoomOut, texts::ZOOM_OUT, texts::ZOOM_OUT, true, false, Letter('-')),
+    entry(Command::About, texts::ABOUT, texts::ABOUT, false, false, Press::None),
+    entry(Command::Quit, texts::M_QUIT, texts::QUIT, true, false, Letter('q')),
 ];
 
 /// These are Ctrl on Mac too, where Cmd+Tab changes the app.
-const TABS: [(Command, Text, bool); 2] =
-    [(Command::NextTab, texts::NEXT_TAB, false), (Command::PreviousTab, texts::PREVIOUS_TAB, true)];
+const TABS: [(Command, bool); 2] = [(Command::NextTab, false), (Command::PreviousTab, true)];
 
 pub fn find(key: &Key, held: Modifiers) -> Option<Command> {
     let held = held & (Modifiers::CONTROL | Modifiers::META | Modifiers::SHIFT | Modifiers::ALT);
     if *key == Key::Named(NamedKey::Tab) && held.contains(Modifiers::CONTROL) {
         let shift = held.contains(Modifiers::SHIFT);
-        return TABS.iter().find(|(.., back)| *back == shift).map(|(command, ..)| *command);
+        return TABS.iter().find(|(_, back)| *back == shift).map(|(command, _)| *command);
     }
     TABLE.iter().find(|entry| entry.modifiers() == held && entry.is_key(key)).map(|e| e.command)
+}
+
+/// Alt with a letter, which belongs to the menus. AltGr, which types letters, is Ctrl and Alt.
+pub fn alt_letter(key: &Key, held: Modifiers) -> Option<char> {
+    let held = held & (Modifiers::CONTROL | Modifiers::META | Modifiers::ALT);
+    match key {
+        Key::Character(typed) if held == Modifiers::ALT => typed.to_lowercase().chars().next(),
+        _ => None,
+    }
+}
+
+/// Whether the command does something now. Read in a view, it follows that.
+pub fn can(app: App, command: Command) -> bool {
+    use Command::*;
+    let language = || {
+        let tab = app.follow_active_tab()?;
+        tab.path.track();
+        Some(tab.language())
+    };
+    match command {
+        Build | Rebuild | Debug | RunToCursor | Breakpoint => language() == Some(Language::Cpp),
+        Run | RunLast | Test => language().is_some_and(|l| l != Language::Other),
+        Stop => app.jobs.is_busy(),
+        StopDebugger => app.is_debugging(),
+        StepOver | StepInto | StepOut => app.debug.pause.with(Option::is_some),
+        CloseTab => app.active.get().is_some() || app.graph.open.get(),
+        NextTab | PreviousTab => {
+            let files = app.tabs.with(Vec::len);
+            app.active.get().is_some() || (files > 0 && app.graph.open.get())
+        }
+        Undo if app.graph_in_front() => app.graph.can_undo(),
+        Redo if app.graph_in_front() => app.graph.can_redo(),
+        Save | SaveAll | SaveAs | GoToLine | Undo | Redo | Cut | Copy | Paste | SelectAll
+        | Find | Replace | FindNext | FindPrevious | Comment | CommentLines | Uncomment
+        | Duplicate | Tests => app.active.get().is_some(),
+        NewFile | OpenFile | OpenFolder | QuickOpen | FindInFiles | GraphEditor | Watches
+        | Sidebar | Panel | Theme | Compiler | Environment | EditorSettings | DebuggerSettings
+        | ZoomIn | ZoomOut | About | Quit => true,
+    }
 }
 
 impl Entry {
@@ -133,7 +295,6 @@ impl Entry {
         let mut all = Modifiers::empty();
         all.set(if MAC { Modifiers::META } else { Modifiers::CONTROL }, self.main);
         all.set(Modifiers::SHIFT, self.shift);
-        all.set(Modifiers::ALT, self.alt);
         all
     }
 
@@ -145,24 +306,32 @@ impl Entry {
         }
     }
 
-    fn accelerator(&self) -> Accelerator {
+    /// Its key on a menu. A menu on Mac takes the key before the window hears it, so there the keys
+    /// that belong to a field stay away.
+    fn accelerator(&self) -> Option<Accelerator> {
         let code = match self.press {
+            Press::None => return None,
+            Own(_) if MAC => return None,
             Letter('/') => Code::Slash,
             Letter(',') => Code::Comma,
             Letter('.') => Code::Period,
             Letter('=') => Code::Equal,
             Letter('-') => Code::Minus,
-            Letter(letter) => {
+            Letter(letter) | Own(letter) => {
                 format!("Key{}", letter.to_ascii_uppercase()).parse().unwrap_or(Code::Unidentified)
             }
+            Named(NamedKey::F2) => Code::F2,
             Named(NamedKey::F3) => Code::F3,
+            Named(NamedKey::F4) => Code::F4,
             Named(NamedKey::F5) => Code::F5,
             Named(NamedKey::F7) => Code::F7,
             Named(NamedKey::F8) => Code::F8,
             Named(NamedKey::F9) => Code::F9,
+            Named(NamedKey::F10) => Code::F10,
+            Named(NamedKey::F11) => Code::F11,
             Named(_) => Code::Unidentified,
         };
-        Accelerator::new(Some(self.modifiers()), code)
+        Some(Accelerator::new(Some(self.modifiers()), code))
     }
 }
 
@@ -171,67 +340,118 @@ impl Command {
         TABLE.iter().find(|entry| entry.command == self)
     }
 
-    pub fn text(self) -> Text {
-        self.entry()
-            .map(|entry| entry.text)
-            .or_else(|| {
-                TABS.iter().find(|(command, ..)| *command == self).map(|(_, text, _)| *text)
-            })
-            .unwrap_or(texts::SETTINGS)
+    /// The word on a menu.
+    pub fn name(self) -> Text {
+        self.entry().map_or(self.tab_text(), |entry| entry.name)
     }
 
-    /// Its key, such as `Ctrl+S` or `⌘S`.
+    /// What it does.
+    pub fn text(self) -> Text {
+        self.entry().map_or(self.tab_text(), |entry| entry.text)
+    }
+
+    fn tab_text(self) -> Text {
+        if self == Self::NextTab { texts::NEXT_TAB } else { texts::PREVIOUS_TAB }
+    }
+
+    /// Its key, such as `Ctrl+S` or `⌘S`. Empty when it has none.
     pub fn keys(self) -> String {
         let Some(entry) = self.entry() else {
             return if self == Self::NextTab { "Ctrl+Tab" } else { "Ctrl+Shift+Tab" }.into();
         };
-        let marks = if MAC { ["⌥", "⇧", "⌘"] } else { ["Alt+", "Shift+", "Ctrl+"] };
-        let parts = [
-            (entry.main && !MAC, marks[2]),
-            (entry.alt, marks[0]),
-            (entry.shift, marks[1]),
-            (entry.main && MAC, marks[2]),
-        ];
+        let parts = if MAC {
+            [(entry.shift, "⇧"), (entry.main, "⌘")]
+        } else {
+            [(entry.main, "Ctrl+"), (entry.shift, "Shift+")]
+        };
         let mut shown: String = parts.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
         match entry.press {
-            Letter(letter) => shown.extend(letter.to_uppercase()),
+            Press::None => {}
+            Letter(letter) | Own(letter) => shown.extend(letter.to_uppercase()),
             Named(key) => shown.push_str(&key.to_string()),
         }
         shown
     }
 }
 
-/// The menu bar at the top of the screen on Mac.
-pub fn menu_bar(app: App) -> Menu {
+/// A menu of the menu bar.
+pub struct Group {
+    pub title: Text,
+    /// Opens it with Alt, except on Mac.
+    pub letter: char,
+    /// With a line between the parts.
+    pub parts: Vec<&'static [Command]>,
+}
+
+/// The menus, in the order of Code::Blocks.
+pub fn groups() -> Vec<Group> {
     use Command::*;
-    let groups: [(Text, &[&[Command]]); 4] = [
+    // A Mac has these in the menu with the name of the app.
+    let quit: &[Command] = if MAC { &[] } else { &[Quit] };
+    let about: &[Command] = if MAC { &[] } else { &[About] };
+    let all: [(Text, char, &[&'static [Command]]); 9] = [
         (
             texts::MENU_FILE,
-            &[&[NewFile, OpenFile, OpenFolder, QuickOpen], &[Save, SaveAs, CloseTab]],
+            'f',
+            &[
+                &[NewFile, OpenFile, OpenFolder, QuickOpen],
+                &[Save, SaveAs, SaveAll],
+                &[CloseTab],
+                quit,
+            ],
         ),
-        (texts::MENU_EDIT, &[&[Find, Replace, FindNext, FindPrevious], &[Comment, GoToLine]]),
-        (texts::MENU_VIEW, &[&[Sidebar, Tests, Panel], &[ZoomIn, ZoomOut]]),
         (
-            texts::MENU_RUN,
-            &[&[Run, Build, Test, Stop], &[Debug, StepOver, StepInto, StepOut, Breakpoint]],
+            texts::MENU_EDIT,
+            'e',
+            &[
+                &[Undo, Redo],
+                &[Cut, Copy, Paste, SelectAll],
+                &[CommentLines, Uncomment, Comment],
+                &[Duplicate],
+            ],
         ),
+        (texts::MENU_VIEW, 'v', &[&[Sidebar, Panel, Tests], &[ZoomIn, ZoomOut], &[Theme]]),
+        (
+            texts::MENU_SEARCH,
+            // As in Code::Blocks, because S opens the settings.
+            'r',
+            &[&[Find, Replace, FindNext, FindPrevious], &[FindInFiles], &[GoToLine]],
+        ),
+        (texts::MENU_BUILD, 'b', &[&[Build, RunLast, Run, Rebuild], &[Stop]]),
+        (
+            texts::MENU_DEBUG,
+            'd',
+            &[
+                &[Debug, RunToCursor, StepOver, StepInto, StepOut],
+                &[Breakpoint, Watches],
+                &[StopDebugger],
+            ],
+        ),
+        (texts::MENU_TOOLS, 't', &[&[Tests, Test], &[GraphEditor]]),
+        (texts::MENU_SETTINGS, 's', &[&[Environment, EditorSettings, Compiler, DebuggerSettings]]),
+        (texts::MENU_HELP, 'h', &[about]),
     ];
-    let app_group: (&str, &[&[Command]]) = ("RustBlock", &[&[Settings], &[Quit]]);
-    let all = std::iter::once(app_group).chain(groups.map(|(text, parts)| (app.t(text), parts)));
-    all.fold(Menu::new(), |menu, (name, parts)| {
-        menu.submenu(name, |mut submenu| {
-            for (i, part) in parts.iter().enumerate() {
+    let filled = all.into_iter().map(|(title, letter, parts)| Group {
+        title,
+        letter,
+        parts: parts.iter().copied().filter(|part| !part.is_empty()).collect(),
+    });
+    filled.filter(|group| !group.parts.is_empty()).collect()
+}
+
+/// The menu bar of a Mac, at the top of the screen. The other systems have `ui::menu_bar`.
+pub fn mac_menus(app: App) -> Menu {
+    let own: [&'static [Command]; 3] = [&[Command::About], &[Command::Compiler], &[Command::Quit]];
+    let own = Group { title: texts::MENU_APP, letter: 'm', parts: own.to_vec() };
+    std::iter::once(own).chain(groups()).fold(Menu::new(), |menu, group| {
+        menu.submenu(app.t(group.title), |mut submenu| {
+            for (i, part) in group.parts.iter().enumerate() {
                 if i > 0 {
                     submenu = submenu.separator();
                 }
-                for &command in *part {
-                    submenu = submenu.item(app.t(command.text()), |item| {
-                        let item = item.action(move || app.run(command));
-                        match command.entry() {
-                            Some(entry) => item.accelerator(entry.accelerator()),
-                            None => item,
-                        }
-                    });
+                submenu = part.iter().fold(submenu, |submenu, command| add(app, submenu, *command));
+                if group.title == texts::MENU_FILE && i == 0 {
+                    submenu = recent(app, submenu);
                 }
             }
             submenu
@@ -239,35 +459,117 @@ pub fn menu_bar(app: App) -> Menu {
     })
 }
 
+fn add(app: App, menu: Submenu, command: Command) -> Submenu {
+    menu.item(app.t(command.name()), |item| {
+        let item = item.action(move || app.run(command));
+        match command.entry().and_then(Entry::accelerator) {
+            Some(key) => item.accelerator(key),
+            None => item,
+        }
+    })
+}
+
+fn recent(app: App, menu: Submenu) -> Submenu {
+    let files = app.recent.get();
+    if files.is_empty() {
+        return menu;
+    }
+    menu.submenu(app.t(texts::M_RECENT), |submenu| {
+        files.into_iter().fold(submenu, |submenu, path| {
+            // An `&` of the path would mark a letter.
+            let name = path.to_string_lossy().replace('&', "&&");
+            submenu.item(name, |item| item.action(move || app.open_recent(&path)))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use rustblock_core::settings::UiLanguage;
+
     use super::*;
+
+    #[test]
+    fn alt_with_a_letter_is_for_the_menus() {
+        let letter = Key::Character("D".into());
+        assert_eq!(alt_letter(&letter, Modifiers::ALT), Some('d'));
+        assert_eq!(alt_letter(&letter, Modifiers::ALT | Modifiers::SHIFT), Some('d'));
+        assert_eq!(alt_letter(&letter, Modifiers::empty()), None);
+        assert_eq!(alt_letter(&letter, Modifiers::CONTROL | Modifiers::ALT), None);
+        assert_eq!(alt_letter(&Key::Named(NamedKey::ArrowUp), Modifiers::ALT), None);
+    }
+
+    #[test]
+    fn every_menu_has_a_letter_of_its_own_and_no_empty_part() {
+        let groups = groups();
+        assert_eq!(groups.len(), if MAC { 8 } else { 9 });
+        for (i, group) in groups.iter().enumerate() {
+            let title = group.title.get(UiLanguage::English).to_lowercase();
+            assert!(title.contains(group.letter), "{title}");
+            assert!(groups[..i].iter().all(|other| other.letter != group.letter));
+            assert!(group.parts.iter().all(|part| !part.is_empty()));
+        }
+    }
 
     #[test]
     fn no_key_does_two_things() {
         for (i, a) in TABLE.iter().enumerate() {
             for b in &TABLE[i + 1..] {
                 assert!(
-                    a.modifiers() != b.modifiers() || a.press != b.press,
+                    a.press == Press::None || a.modifiers() != b.modifiers() || a.press != b.press,
                     "{:?} {:?}",
                     a.command,
                     b.command
                 );
             }
-            assert_ne!(a.accelerator().key(), Code::Unidentified, "{:?}", a.command);
+            let shown = a.accelerator().map(|key| key.key());
+            assert_ne!(shown, Some(Code::Unidentified), "{:?}", a.command);
         }
     }
 
     #[test]
-    fn finds_by_key() {
+    fn the_keys_of_code_blocks() {
+        use Command::*;
         let main = if MAC { Modifiers::META } else { Modifiers::CONTROL };
-        assert_eq!(
-            find(&Key::Character("S".into()), main | Modifiers::SHIFT),
-            Some(Command::SaveAs)
-        );
-        assert_eq!(find(&Key::Character("s".into()), Modifiers::empty()), None);
-        assert_eq!(find(&Key::Named(NamedKey::F9), Modifiers::empty()), Some(Command::Run));
-        assert_eq!(find(&Key::Named(NamedKey::Tab), Modifiers::CONTROL), Some(Command::NextTab));
-        assert_eq!(Command::Run.keys(), "F9");
+        let shift = Modifiers::SHIFT;
+        let none = Modifiers::empty();
+        for (key, held, command) in [
+            (NamedKey::F9, none, Run),
+            (NamedKey::F9, main, Build),
+            (NamedKey::F10, main, RunLast),
+            (NamedKey::F11, main, Rebuild),
+            (NamedKey::F8, none, Debug),
+            (NamedKey::F7, none, StepOver),
+            (NamedKey::F7, shift, StepInto),
+            (NamedKey::F7, main | shift, StepOut),
+            (NamedKey::F5, none, Breakpoint),
+            (NamedKey::F8, shift, StopDebugger),
+            (NamedKey::F2, none, Panel),
+            (NamedKey::F2, shift, Sidebar),
+            (NamedKey::F3, none, FindNext),
+            (NamedKey::Tab, Modifiers::CONTROL, NextTab),
+        ] {
+            assert_eq!(find(&Key::Named(key), held), Some(command), "{key:?} {held:?}");
+        }
+        for (key, held, command) in [
+            ("r", main, Replace),
+            ("C", main | shift, CommentLines),
+            ("X", main | shift, Uncomment),
+            ("/", main, Comment),
+            ("d", main, Duplicate),
+            ("S", main | shift, SaveAll),
+            ("t", main, Tests),
+            ("T", main | shift, Test),
+        ] {
+            assert_eq!(find(&Key::Character(key.into()), held), Some(command), "{key} {held:?}");
+        }
+        // The field that has the keyboard does these itself.
+        for key in ["z", "y", "x", "c", "v", "a"] {
+            assert_eq!(find(&Key::Character(key.into()), main), None, "{key}");
+        }
+        assert_eq!(find(&Key::Character("s".into()), none), None);
+        assert_eq!(Run.keys(), "F9");
+        assert_eq!(Copy.keys(), if MAC { "⌘C" } else { "Ctrl+C" });
+        assert_eq!(SaveAs.keys(), "");
     }
 }

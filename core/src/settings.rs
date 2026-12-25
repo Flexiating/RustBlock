@@ -28,6 +28,17 @@ impl Standard {
             Self::Cpp23 => "C++23",
         }
     }
+
+    /// As a new compiler calls it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Cpp11 => "-std=c++11",
+            Self::Cpp14 => "-std=c++14",
+            Self::Cpp17 => "-std=c++17",
+            Self::Cpp20 => "-std=c++20",
+            Self::Cpp23 => "-std=c++23",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +75,10 @@ pub struct CompilerSettings {
     pub wshadow: bool,
     pub stack_mb: u32,
     pub extra: String,
+    /// Names, or `NAME=value`, with spaces between them.
+    pub defines: String,
+    /// Goes after the code, where libraries belong.
+    pub linker: String,
     /// `None` is the included compiler on Windows and Apple's on Mac.
     pub compiler: Option<PathBuf>,
 }
@@ -79,6 +94,8 @@ impl Default for CompilerSettings {
             wshadow: false,
             stack_mb: 128,
             extra: String::new(),
+            defines: String::new(),
+            linker: String::new(),
             compiler: None,
         }
     }
@@ -95,6 +112,16 @@ impl CompilerSettings {
     pub fn extra_arguments(&self) -> Vec<OsString> {
         split_arguments(&self.extra).into_iter().map(OsString::from).collect()
     }
+
+    pub fn define_arguments(&self) -> Vec<OsString> {
+        let names = split_arguments(&self.defines);
+        let names = names.iter().map(|name| name.strip_prefix("-D").unwrap_or(name));
+        names.filter(|name| !name.is_empty()).map(|name| format!("-D{name}").into()).collect()
+    }
+
+    pub fn linker_arguments(&self) -> Vec<OsString> {
+        split_arguments(&self.linker).into_iter().map(OsString::from).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +135,8 @@ pub enum UiLanguage {
 #[serde(default)]
 pub struct Settings {
     pub compiler: CompilerSettings,
+    /// `None` is the one that belongs to the compiler.
+    pub debugger: Option<PathBuf>,
     pub time_limit_ms: u32,
     pub language: UiLanguage,
     pub light: bool,
@@ -118,6 +147,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             compiler: CompilerSettings::default(),
+            debugger: None,
             time_limit_ms: 1000,
             language: UiLanguage::default(),
             light: false,
@@ -184,6 +214,13 @@ mod tests {
     fn arguments() {
         assert_eq!(split_arguments("  -DLOCAL  -I\"C:\\a b\" '' "), ["-DLOCAL", "-IC:\\a b", ""]);
         assert!(split_arguments("  ").is_empty());
+    }
+
+    #[test]
+    fn defines() {
+        let defines = "LOCAL  DEBUG=1 -DOLD \"NAME=a b\"".into();
+        let settings = CompilerSettings { defines, ..CompilerSettings::default() };
+        assert_eq!(settings.define_arguments(), ["-DLOCAL", "-DDEBUG=1", "-DOLD", "-DNAME=a b"]);
     }
 
     #[test]

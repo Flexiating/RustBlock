@@ -37,6 +37,9 @@ Signals and effects belong to the UI thread and are not `Send` in 0.3. Do slow w
 - An editor whose text the app changes measures and draws itself again only when the lines in view change. After such a change call `doc_signal().update(|_| ())`, which also takes the view to the cursor: `show_output` in `src/jobs.rs`.
 - `TextDocument` keeps every edit for undo. Text that a program writes needs a document without a history: `OutputText` in `src/output.rs`.
 - A wheel's scroll glides, so the place right after the event is not where it ends.
+- Dropping a `Timer` does not stop it. Cancel it, as `start_again` in `src/graph.rs` does.
+- `add_on_update` of a document does not always say which editor changed it: pasting does not. Read the text from the document.
+- vger, which draws with the graphics card, has no dashed lines, rounds the width of lines to whole pixels, and draws cubic curves wrong. `path` in `src/ui/graph_canvas.rs` makes quadratic ones.
 - UniKey sends letters without a key on Windows. `vendor/` has a changed copy of a small Floem crate that keeps them; do not drop it in an update without testing.
 
 ## Look
@@ -58,7 +61,7 @@ Use the site's colours, through named theme values in one module. Never write a 
 | danger | `#e5484d` | `#dc2626` |
 
 - The source is `src/index.css` in the Minhfxb CP repo. If the two differ, the site is right.
-- Orange marks only the main action and the current selection. Warnings are yellow.
+- Orange marks only the main button of a pane and the tab in front. Warnings are yellow. The toolbar has colours of its own (`tool_*` in `src/theme.rs`), because people find its buttons by colour: build yellow, run green, debug and abort red.
 - Text is IBM Plex Sans and code is IBM Plex Mono, shipped with the app. Check that Vietnamese letters such as `ế`, `ữ` and `ặ` draw correctly.
 - Spacing is on a 4 px grid.
 - The logo is a wireframe globe in an open ring. Its paths are in `src/components/shared/logoPaths.ts` in the site's repo; use the small version for icons.
@@ -79,3 +82,9 @@ Use the [unslop](../unslop/SKILL.md) skill for every new or restyled screen: aud
 
 ## Shortcuts
 The list is in [docs/design.md](../../../docs/design.md). On Mac, Cmd replaces Ctrl. Keep them in one table in the code, so the menus and the key handler cannot disagree.
+
+Undo, cut, copy, paste and select all are `Own` keys in that table: they are shown, but the field that has the keyboard handles them. A menu on Mac takes a key before the window hears it, so they must not become shortcuts there.
+
+The menus are native only on Mac, at the top of the screen. Everywhere else `src/ui/menu_bar.rs` draws them in the window and `src/ui/drop_down.rs` opens them, because the native menus of Windows stay white in the dark theme. So never use `popout_menu` or `set_menu` for Windows: give `drop_down::opens` a list of items. The letter of each menu for Alt is in `commands::groups`.
+
+A click on something that cannot have the keyboard takes it from the code. `Menus::leave` gives it back. `src/title_bar.rs` paints the title bar on Windows 11 in the colour of the menus.

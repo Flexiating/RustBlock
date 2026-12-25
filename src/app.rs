@@ -10,38 +10,63 @@ use std::time::Duration;
 use floem::FileDialog;
 use floem::prelude::*;
 use floem::reactive::ChannelSignal;
+use floem::views::editor::command::Command as EditorCommand;
 use floem::views::editor::core::buffer::rope_text::RopeText;
+use floem::views::editor::core::command::{EditCommand, MultiSelectionCommand};
 use rustblock_core::debug::Go;
 use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
+use rustblock_core::remember::Window;
+use rustblock_core::search::Hit;
 use rustblock_core::session::{self, Session, Store};
 use rustblock_core::settings::Settings;
 use rustblock_core::toolchain::{self, Compiler, Python};
-use rustblock_core::{Language, compile, quick_open, samples};
+use rustblock_core::{Language, compile, edit, quick_open, samples};
 
 use crate::commands::Command;
 use crate::debug::Debug;
-use crate::find::Find;
+use crate::find::{Find, Search};
+use crate::graph::GraphTab;
 use crate::jobs::{JobMessage, Jobs, What};
 use crate::tab::{Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
 use crate::theme::{DARK, LIGHT, Palette};
+use crate::ui::Menus;
 
 /// Unsaved text is written to the recovery file this long after an edit, so a crash loses no more.
 const RECOVERY_DELAY: Duration = Duration::from_secs(3);
 
+/// The panes are kept this long after a change, so that dragging one does not write all the time.
+const WINDOW_DELAY: Duration = Duration::from_secs(1);
+const WINDOW_FILE: &str = "window.json";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
-    Problems,
-    Output,
-    Debug,
+    BuildLog,
+    Messages,
+    Program,
+    Search,
+    Debugger,
 }
 
 /// What lies over the window.
 #[derive(Clone)]
 pub enum Overlay {
     QuickOpen,
-    Settings,
+    FindInFiles,
+    Settings(Section),
     Dialog(Dialog),
+}
+
+/// A page of the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Compiler,
+    /// The part of the compiler's page where one is chosen.
+    Toolchain,
+    Editor,
+    Debugger,
+    Tests,
+    Environment,
 }
 
 #[derive(Clone)]
@@ -72,10 +97,14 @@ pub struct Tools {
 /// What other threads send to the window.
 #[derive(Clone)]
 pub enum Message {
+    /// What a search in files found, with its number.
+    Found(u64, Vec<Hit>),
     Rows(u64, Vec<Row>),
     Files(PathBuf, Vec<PathBuf>),
     Tools(Tools),
     Job(u64, JobMessage),
+    /// Whether a picture of the graph was written.
+    GraphSaved(bool),
 }
 
 struct Inner {
@@ -85,6 +114,7 @@ struct Inner {
     next_tab: Cell<TabId>,
     rows_wanted: Cell<u64>,
     recovery_waits: Cell<bool>,
+    window_waits: Cell<bool>,
     receiver: RefCell<Option<std::sync::mpsc::Receiver<Message>>>,
 }
 
@@ -103,20 +133,34 @@ pub struct App {
     pub all_files: RwSignal<Vec<PathBuf>>,
     pub sidebar: RwSignal<bool>,
     pub sidebar_width: RwSignal<f64>,
-    pub panel: RwSignal<Option<Panel>>,
+    /// The logs at the bottom, and which one is in front.
+    pub logs: RwSignal<bool>,
+    pub panel: RwSignal<Panel>,
     pub panel_height: RwSignal<f64>,
+    /// The files that were open lately, the last one first.
+    pub recent: RwSignal<Vec<PathBuf>>,
     pub overlay: RwSignal<Option<Overlay>>,
+    /// The width of the window.
+    pub window_width: RwSignal<f64>,
+    pub menus: Menus,
     /// What quick open starts with.
     pub quick_open_text: RwSignal<String>,
     /// A short message in the status bar.
     pub notice: RwSignal<Option<Text>>,
     pub tools: RwSignal<Option<Tools>>,
     pub find: Find,
+    pub search: Search,
+    /// The settings as the open dialog has them.
+    pub draft: RwSignal<Settings>,
     pub jobs: Jobs,
     pub debug: Debug,
     /// The tests on the right.
     pub tests: RwSignal<bool>,
     pub tests_width: RwSignal<f64>,
+    /// The watches take the place of the tests while debugging.
+    pub watches_width: RwSignal<f64>,
+    /// The graph editor.
+    pub graph: GraphTab,
     inner: RwSignal<Rc<Inner>>,
 }
 
@@ -124,6 +168,7 @@ impl App {
     /// `store` is `None` when unsaved work can't be kept, for example on a full disk.
     pub fn new(folders: Folders, store: Option<Store>) -> Self {
         let settings = Settings::load(&folders.data.join("settings.json"));
+        let window = Window::load(&folders.data.join(WINDOW_FILE));
         let (sender, receiver) = channel();
         let session = store.as_ref().map(Store::load).unwrap_or_default();
         let inner = Inner {
@@ -133,6 +178,7 @@ impl App {
             next_tab: Cell::new(1),
             rows_wanted: Cell::new(0),
             recovery_waits: Cell::new(false),
+            window_waits: Cell::new(false),
             receiver: RefCell::new(Some(receiver)),
         };
         let app = Self {
@@ -143,19 +189,27 @@ impl App {
             open_folders: RwSignal::new(HashSet::new()),
             rows: RwSignal::new(Vec::new()),
             all_files: RwSignal::new(Vec::new()),
-            sidebar: RwSignal::new(true),
-            sidebar_width: RwSignal::new(208.0),
-            panel: RwSignal::new(None),
-            panel_height: RwSignal::new(216.0),
+            sidebar: RwSignal::new(window.management),
+            sidebar_width: RwSignal::new(window.management_width),
+            logs: RwSignal::new(window.logs),
+            panel: RwSignal::new(Panel::BuildLog),
+            panel_height: RwSignal::new(window.logs_height),
+            recent: RwSignal::new(window.recent),
             overlay: RwSignal::new(None),
+            window_width: RwSignal::new(0.0),
+            menus: Menus::new(),
             quick_open_text: RwSignal::new(String::new()),
             notice: RwSignal::new(None),
             tools: RwSignal::new(None),
             find: Find::new(),
+            search: Search::new(),
+            draft: RwSignal::new(Settings::default()),
             jobs: Jobs::new(),
             debug: Debug::new(),
-            tests: RwSignal::new(false),
-            tests_width: RwSignal::new(320.0),
+            tests: RwSignal::new(window.tests),
+            tests_width: RwSignal::new(window.tests_width),
+            watches_width: RwSignal::new(window.watches_width),
+            graph: GraphTab::new(),
             inner: RwSignal::new(Rc::new(inner)),
         };
         app.restore(session);
@@ -185,6 +239,80 @@ impl App {
             self.open_folders.track();
             self.refresh_rows();
         });
+        Effect::new(move |before: Option<()>| {
+            for open in [self.sidebar, self.logs, self.tests] {
+                open.track();
+            }
+            let widths = [self.sidebar_width, self.tests_width, self.watches_width];
+            for size in widths.into_iter().chain([self.panel_height]) {
+                size.track();
+            }
+            if before.is_some() && !self.inner().window_waits.replace(true) {
+                Timer::after(WINDOW_DELAY, move || self.keep_window());
+            }
+        });
+    }
+
+    /// Keeps the panes for the next start.
+    fn keep_window(self) {
+        self.inner().window_waits.set(false);
+        self.change_window(|window| {
+            window.management = self.sidebar.get_untracked();
+            window.management_width = self.sidebar_width.get_untracked();
+            window.logs = self.logs.get_untracked();
+            window.logs_height = self.panel_height.get_untracked();
+            window.tests = self.tests.get_untracked();
+            window.tests_width = self.tests_width.get_untracked();
+            window.watches_width = self.watches_width.get_untracked();
+        });
+    }
+
+    /// Reads the file first, because another RustBlock may have changed it.
+    fn change_window(self, change: impl FnOnce(&mut Window)) -> Window {
+        let path = self.folders().data.join(WINDOW_FILE);
+        let mut window = Window::load(&path);
+        change(&mut window);
+        // Not being able to keep this is no reason to stop someone's work.
+        let _ = window.save(&path);
+        window
+    }
+
+    /// Once, because in the contest room only a file in a project can be debugged.
+    pub fn tell_about_projects(self) {
+        let told = Window::load(&self.folders().data.join(WINDOW_FILE)).told_project;
+        self.debug.note.set(!told);
+        if !told {
+            self.change_window(|window| window.told_project = true);
+        }
+    }
+
+    fn remember_file(self, path: &Path) {
+        if self.recent.with_untracked(|recent| recent.first().is_none_or(|first| first != path)) {
+            self.recent.set(self.change_window(|window| window.opened(path.into())).recent);
+        }
+    }
+
+    /// Opens a file of the list of recent ones, or takes it from the list when it is gone.
+    pub fn open_recent(self, path: &Path) {
+        if self.overlay.with_untracked(Option::is_some) {
+            return;
+        }
+        if path.exists() {
+            self.open(path);
+            return;
+        }
+        self.recent
+            .set(self.change_window(|window| window.recent.retain(|old| old != path)).recent);
+        let folder = path.parent().unwrap_or(path).display().to_string();
+        self.say(
+            fill(self.t(texts::OPEN_FAILED), &[&shown_name(path)]),
+            fill(self.t(texts::RECENT_GONE), &[&folder]),
+        );
+    }
+
+    pub fn show_panel(self, panel: Panel) {
+        self.panel.set(panel);
+        Effect::untrack(|| self.logs_now()).set(true);
     }
 
     fn inner(self) -> Rc<Inner> {
@@ -213,8 +341,10 @@ impl App {
                     self.all_files.set(all);
                 }
             }
+            Message::Found(number, hits) => self.search.found(number, hits),
             Message::Tools(tools) => self.tools.set(Some(tools)),
             Message::Job(id, message) => self.job_message(id, message),
+            Message::GraphSaved(saved) => self.graph_saved(saved),
         }
     }
 
@@ -227,6 +357,18 @@ impl App {
 
     pub fn colours(self) -> &'static Palette {
         if self.settings.with(|s| s.light) { &LIGHT } else { &DARK }
+    }
+
+    /// Opens the settings with a copy, which counts once it is accepted.
+    pub fn open_settings(self, section: Section) {
+        self.draft.set(self.settings.get_untracked());
+        self.overlay.set(Some(Overlay::Settings(section)));
+    }
+
+    pub fn accept_settings(self) {
+        let new = self.draft.get_untracked();
+        self.change_settings(|s| *s = new);
+        self.close_overlay();
     }
 
     pub fn change_settings(self, change: impl FnOnce(&mut Settings)) {
@@ -306,13 +448,18 @@ impl App {
         self.focus_editor();
     }
 
-    /// Gives the keyboard to the open file, once its view is there.
+    /// Gives the keyboard to the open file or the graph, once its view is there.
     pub fn focus_editor(self) {
         Timer::next_frame(move || {
-            if self.overlay.with_untracked(Option::is_none)
-                && let Some(tab) = self.active_tab()
-            {
+            if self.overlay.with_untracked(Option::is_some) {
+                return;
+            }
+            if let Some(tab) = self.active_tab() {
                 tab.focus();
+            } else if let Some(canvas) = self.graph.canvas.get_untracked()
+                && Effect::untrack(|| self.graph_in_front())
+            {
+                canvas.request_focus();
             }
         });
     }
@@ -333,6 +480,7 @@ impl App {
             tabs.iter().find(|tab| tab.path.with_untracked(|p| p.as_ref() == Some(&path))).cloned()
         });
         if let Some(tab) = same {
+            self.remember_file(&path);
             self.activate(tab.id);
             return Some(tab);
         }
@@ -341,6 +489,7 @@ impl App {
                 if self.folder.with_untracked(Option::is_none) {
                     self.folder.set(path.parent().map(Path::to_path_buf));
                 }
+                self.remember_file(&path);
                 let tab = self.add_tab(Some(path), Some(file));
                 self.activate(tab.id);
                 self.keep_unsaved();
@@ -385,7 +534,7 @@ impl App {
         });
     }
 
-    fn dialog_folder(self, dialog: FileDialog) -> FileDialog {
+    pub fn dialog_folder(self, dialog: FileDialog) -> FileDialog {
         match self.folder.get_untracked().filter(|folder| folder.is_dir()) {
             Some(folder) => dialog.force_starting_directory(folder),
             None => dialog,
@@ -415,10 +564,20 @@ impl App {
         });
     }
 
+    /// Saves one file after the other, because each may ask something. Cancelling ends it.
+    fn save_all(self) {
+        let next = self
+            .tabs
+            .with_untracked(|tabs| tabs.iter().find(|tab| tab.dirty.get_untracked()).cloned());
+        if let Some(tab) = next {
+            self.save(&tab, move || self.save_all());
+        }
+    }
+
     fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
         let text = tab.text();
         let known = tab.stamp.get().filter(|_| check);
-        match files::save(&path, &text.to_string(), tab.format.get(), known) {
+        match files::save(&path, &text.to_string(), tab.format.get_untracked(), known) {
             Ok(stamp) => {
                 tab.was_saved(text, Some(stamp));
                 if tab.path.get_untracked().as_ref() != Some(&path) {
@@ -426,6 +585,7 @@ impl App {
                         self.folder.set(path.parent().map(Path::to_path_buf));
                     }
                     tab.tests.renamed(tab.path.get_untracked().as_deref(), &path);
+                    self.remember_file(&path);
                     tab.path.set(Some(path));
                     self.refresh_rows();
                 }
@@ -520,13 +680,18 @@ impl App {
     }
 
     fn step_tab(self, forward: bool) {
-        let ids: Vec<TabId> =
-            self.tabs.with_untracked(|tabs| tabs.iter().map(|tab| tab.id).collect());
-        let at =
-            self.active.get_untracked().and_then(|id| ids.iter().position(|other| *other == id));
-        if let Some(at) = at {
-            let step = if forward { 1 } else { ids.len() - 1 };
-            self.activate(ids[(at + step) % ids.len()]);
+        let ids =
+            self.tabs.with_untracked(|tabs| tabs.iter().map(|tab| tab.id).collect::<Vec<_>>());
+        // The graph editor is the last tab.
+        let graph = self.graph.open.get_untracked().then_some(None);
+        let all: Vec<_> = ids.into_iter().map(Some).chain(graph).collect();
+        let now = self.active.get_untracked();
+        if let Some(at) = all.iter().position(|tab| *tab == now) {
+            let step = if forward { 1 } else { all.len() - 1 };
+            match all[(at + step) % all.len()] {
+                Some(id) => self.activate(id),
+                None => self.show_graph(),
+            }
         }
     }
 
@@ -542,7 +707,8 @@ impl App {
 
     fn snapshot(self) -> Session {
         let tabs = self.tabs.get_untracked();
-        let active = tabs.iter().position(|tab| Some(tab.id) == self.active.get_untracked());
+        let front = self.active.get_untracked().or(self.graph.behind.get_untracked());
+        let active = tabs.iter().position(|tab| Some(tab.id) == front);
         Session {
             folder: self.folder.get_untracked(),
             active: active.unwrap_or(0),
@@ -551,7 +717,7 @@ impl App {
                 .map(|tab| session::Tab {
                     path: tab.path.get_untracked(),
                     unsaved: tab.dirty.get_untracked().then(|| tab.text().to_string()),
-                    format: tab.format.get(),
+                    format: tab.format.get_untracked(),
                     stamp: tab.stamp.get(),
                     cursor: tab.offset(),
                     // Of a file with a name, they are beside it.
@@ -653,6 +819,12 @@ impl App {
             return;
         }
         let tab = self.active_tab();
+        let graph = Effect::untrack(|| self.graph_in_front());
+        let edit = |command| {
+            if let Some(tab) = &tab {
+                crate::editor::edit_command(tab, &command);
+            }
+        };
         match command {
             Command::NewFile => self.new_file(),
             Command::OpenFile => {
@@ -673,22 +845,44 @@ impl App {
                 });
             }
             Command::Save => tab.iter().for_each(|tab| self.save(tab, || {})),
+            Command::SaveAll => self.save_all(),
             Command::SaveAs => tab.iter().for_each(|tab| self.save_as(tab, || {})),
-            Command::CloseTab => tab.iter().for_each(|tab| self.close(tab.id)),
+            Command::CloseTab => match &tab {
+                Some(tab) => self.close(tab.id),
+                None => self.close_graph(),
+            },
             Command::NextTab => self.step_tab(true),
             Command::PreviousTab => self.step_tab(false),
             Command::QuickOpen => self.quick_open(""),
             Command::GoToLine => self.quick_open(":"),
             Command::Find => self.find.show(self, false),
             Command::Replace => self.find.show(self, true),
+            Command::FindInFiles => self.search.show(self),
             Command::FindNext => self.find.step(self, true),
             Command::FindPrevious => self.find.step(self, false),
-            Command::Comment => tab.iter().for_each(toggle_comment),
+            Command::Undo if graph => self.graph.undo(),
+            Command::Redo if graph => self.graph.redo(),
+            Command::Undo => edit(EditorCommand::Edit(EditCommand::Undo)),
+            Command::Redo => edit(EditorCommand::Edit(EditCommand::Redo)),
+            Command::Cut => edit(EditorCommand::Edit(EditCommand::ClipboardCut)),
+            Command::Copy => edit(EditorCommand::Edit(EditCommand::ClipboardCopy)),
+            Command::Paste => edit(EditorCommand::Edit(EditCommand::ClipboardPaste)),
+            Command::SelectAll => {
+                edit(EditorCommand::MultiSelection(MultiSelectionCommand::SelectAll));
+            }
+            Command::Comment => tab.iter().for_each(|tab| change_lines(tab, edit::toggle_comment)),
+            Command::CommentLines => tab.iter().for_each(|tab| change_lines(tab, edit::comment)),
+            Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
+            Command::Duplicate => tab.iter().for_each(duplicate),
             Command::Run => self.launch(What::Run),
+            Command::RunLast => self.launch(What::RunLast),
             Command::Build => self.launch(What::Build),
+            Command::Rebuild => self.launch(What::Rebuild),
             Command::Test => self.launch(What::Test(None)),
             Command::Tests => self.tests.update(|open| *open = !*open),
             Command::Debug => self.debug(Go::Continue),
+            Command::RunToCursor => tab.iter().for_each(|tab| self.run_to_cursor(tab)),
+            Command::Watches => self.debug.watching.update(|on| *on = !*on),
             Command::StepOver => self.debug(Go::Next),
             Command::StepInto => self.debug(Go::Into),
             Command::StepOut => self.debug(Go::Out),
@@ -697,16 +891,24 @@ impl App {
                     self.toggle_breakpoint(tab, tab.text().line_of_offset(tab.offset()));
                 }
             }
-            Command::Stop => self.stop(),
+            Command::Stop | Command::StopDebugger => self.stop(),
             Command::Sidebar => self.sidebar.update(|open| *open = !*open),
+            Command::GraphEditor => self.show_graph(),
             Command::Panel => {
-                let open = self.panel.get_untracked().is_some();
-                self.panel.set((!open).then_some(Panel::Output));
+                Effect::untrack(|| self.logs_now()).update(|open| *open = !*open);
                 self.focus_editor();
             }
-            Command::Settings => self.overlay.set(Some(Overlay::Settings)),
+            Command::Theme => self.change_settings(|s| s.light = !s.light),
+            Command::Compiler => self.open_settings(Section::Compiler),
+            Command::Environment => self.open_settings(Section::Environment),
+            Command::EditorSettings => self.open_settings(Section::Editor),
+            Command::DebuggerSettings => self.open_settings(Section::Debugger),
             Command::ZoomIn => self.zoom(1),
             Command::ZoomOut => self.zoom(-1),
+            Command::About => self.say(
+                self.t(texts::ABOUT).into(),
+                fill(self.t(texts::ABOUT_BODY), &[env!("CARGO_PKG_VERSION")]),
+            ),
             Command::Quit => {
                 if self.may_leave() {
                     Application::quit();
@@ -729,6 +931,10 @@ impl App {
             return false;
         }
         self.tabs.with_untracked(|tabs| tabs.iter().for_each(|tab| self.save_tests(tab)));
+        if self.inner().window_waits.get() {
+            self.keep_window();
+        }
+        self.keep_graph();
         self.stop();
         true
     }
@@ -769,7 +975,10 @@ fn shown_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-fn toggle_comment(tab: &Tab) {
+type Edits = Vec<(std::ops::Range<usize>, String)>;
+
+/// Changes the lines that are selected, with one of the comment functions of `edit`.
+fn change_lines(tab: &Tab, change: fn(&str, &str) -> Edits) {
     if tab.language() == Language::Other {
         return;
     }
@@ -778,9 +987,22 @@ fn toggle_comment(tab: &Tab) {
     let start = text.offset_of_line(text.line_of_offset(selection.start));
     let end = text.line_end_offset(text.line_of_offset(selection.end), true);
     let block = text.slice_to_cow(start..end).into_owned();
-    let marker = rustblock_core::edit::comment_marker(tab.language());
-    let edits = rustblock_core::edit::toggle_comment(&block, marker);
+    let edits = change(&block, edit::comment_marker(tab.language()));
     tab.replace(
         edits.into_iter().map(|(range, new)| (range.start + start..range.end + start, new)),
     );
+}
+
+/// Puts the selection behind itself, or the line below itself.
+fn duplicate(tab: &Tab) {
+    let text = tab.text();
+    let selection = tab.selection();
+    let (at, new) = if selection.is_empty() {
+        let line = TabData::line_range(&text, text.line_of_offset(selection.start));
+        (line.end, format!("\n{}", text.slice_to_cow(line)))
+    } else {
+        (selection.end, text.slice_to_cow(selection.clone()).into_owned())
+    };
+    tab.replace([(at..at, new)]);
+    tab.select(selection);
 }

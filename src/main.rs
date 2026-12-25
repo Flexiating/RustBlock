@@ -7,12 +7,14 @@ mod commands;
 mod debug;
 mod editor;
 mod find;
+mod graph;
 mod jobs;
 mod output;
 mod samples;
 mod tab;
 mod texts;
 mod theme;
+mod title_bar;
 mod ui;
 
 use std::cell::Cell;
@@ -61,6 +63,7 @@ fn main() {
             },
             WindowConfig::default()
                 .size(Size::new(1200.0, 760.0))
+                .min_size(Size::new(720.0, 480.0))
                 .title("RustBlock")
                 .window_icon(window_icon()),
         )

@@ -375,11 +375,11 @@ impl Lexer<'_> {
         let name = self.at;
         self.word();
         let include = &self.line[name..self.at] == "include";
-        self.push(start, self.at, Kind::Directive);
         if include && self.line[self.at..].trim_start().starts_with('<') {
-            let open = self.at + self.line[self.at..].find('<').unwrap_or(0);
-            self.at = open;
-            self.until(">", Kind::Text, open);
+            // One colour for all of it, as it says one thing.
+            self.until(">", Kind::Directive, start);
+        } else {
+            self.push(start, self.at, Kind::Directive);
         }
     }
 }
@@ -453,7 +453,7 @@ mod tests {
         );
         assert_eq!(
             colours(Language::Cpp, "  #include <bits/stdc++.h>"),
-            [("#include", Directive), ("<bits/stdc++.h>", Text)]
+            [("#include <bits/stdc++.h>", Directive)]
         );
         assert_eq!(
             colours(Language::Cpp, "#define max(a) 1e-9"),

@@ -1,10 +1,12 @@
 # RustBlock design and plan
 
 > Approved by the owner on 25 December 2026. This file is the one to change; ask the owner before changing what it promises.
+>
+> Later that day the owner approved a new interface, laid out like Code::Blocks: [the design (Vietnamese)](superpowers/specs/2026-12-25-codeblocks-ui-design.md). It is built in four steps. This file describes what is built: the first three steps are.
 
 ## What RustBlock is
 
-RustBlock is a small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in a VS Code-style layout and looks like part of Minhfxb CP.
+RustBlock is a small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks, in a layout that its users know, and looks like part of Minhfxb CP.
 
 It is assumed to be for the students who use Minhfxb CP, many of them on slow computers.
 
@@ -43,51 +45,78 @@ It is assumed to be for the students who use Minhfxb CP, many of them on slow co
 
 ## What you see and do
 
-The window follows VS Code: files on the left, code in the middle, tests on the right, results at the bottom.
+The window follows Code::Blocks, which students know from contests: menus and a toolbar on top, Management on the left, the code in the middle, Logs & others at the bottom. The sample tests on the right are RustBlock's own.
 
 ```
-+----+-----------+----------------------------+--------------+
-| () | FILES     | bfs.cpp  x | dsu.cpp       |  [> Run  F9] |
-|    |           +----------------------------+--------------+
-| F  | bfs.cpp   |  1  #include <bits/stdc++> | TESTS        |
-| S  | dsu.cpp   |  2  using namespace std;   | 1  pass 15ms |
-| D  | trie.py   |  3                         | 2  fail 12ms |
-|    |           |  4  int main() {           | + Add test   |
-|    |           +----------------------------+--------------+
-| *  |           | PROBLEMS | OUTPUT | DEBUG                  |
-|    |           | bfs.cpp:12  expected ';'                  |
-+----+-----------+-------------------------------------------+
-| C++17   Ln 4, Col 12                          Tiếng Việt   |
-+------------------------------------------------------------+
++-------------------------------------------------------------+
+| File Edit View Search Build Debug Tools Settings Help       |
+| [new open save] [undo] [cut] [find] [build run ..] C++17 .. |
++-----------+------------------------------------+------------+
+| Management| bai1.cpp x | bai2.cpp              | Test mẫu   |
+| Files|Open|  1  #include <bits/stdc++.h>       | [Run all]  |
+|  bai1.cpp |  2  using namespace std;           | 1  pass    |
+|  bai2.cpp |  3                                 | 2  wrong   |
+|           +------------------------------------+            |
+|           | Logs & others                      |            |
+|           | Build log|Build messages|Program|..|            |
++-----------+------------------------------------+------------+
+| D:\VOI\bai1.cpp      C/C++  UTF-8  Line 3, Col 1  Minhfxb CP |
++-------------------------------------------------------------+
 ```
 
-- **Look.** Dark by default with a light theme, using the site’s own colour values. Orange marks only the Run button and the current selection. Text is IBM Plex Sans and code is IBM Plex Mono. The globe is the app icon.
+- **Names.** Menus, panes and other terms of Code::Blocks are English in both languages, as in the contest room. Hints, messages and RustBlock's own parts follow the chosen language.
+- **Menus** open in the colours of the window on Windows, with Alt and a letter, F10, or the pointer. On Mac they are at the top of the screen. What does nothing now is grey.
+- **Toolbar.** Building is yellow, running green, debugging and aborting red. In a narrow window the last buttons move into a menu.
+- **Panes** can be resized and hidden, and stay so for the next start. Without an open file there is the Start here page, with the recent files.
+- **Whose it is.** The logo, colours and fonts are Minhfxb CP's. Nothing carries the name or the pictures of Code::Blocks, and About says that RustBlock is not part of that project.
+- **Look.** Dark by default with a light theme, using the site’s own colour values. Orange marks only the tab in front and the main button of a pane. Text is IBM Plex Sans and code is IBM Plex Mono. The globe is the app icon.
 - **Editing.** Tabs, line numbers, bracket matching, automatic indentation, undo, and find and replace. Unsaved work comes back after a crash.
 - **Suggestions.** Words from the open file, C++ and Python keywords, and snippets are always on. Full C++ code completion (clangd) is a setting, off by default because it uses much more memory.
-- **Running.** The program runs in the Output panel, where the student can type input. It starts in the file’s own folder, so programs that read `.INP` and write `.OUT` files work. A Stop button ends an endless loop.
+- **Running.** Build log shows the command and its result in the words of Code::Blocks, and Build messages lists the errors, each a click away from its line. The program runs in the Program log, where the student can type input. It starts in the file’s own folder, so programs that read `.INP` and write `.OUT` files work. Abort ends an endless loop.
 - **Tests.** Each file keeps its own list of inputs and expected outputs. Results show pass, wrong answer, too slow (1 second by default) or crashed. Answers are compared word by word, ignoring extra spaces and line breaks. A program can use the keyboard and screen, or .INP and .OUT files. The file names start as the code’s name (bai1.cpp uses BAI1.INP and BAI1.OUT) and can be changed. Tests run in a temporary folder, so the student’s own files are never overwritten.
-- **Debugging C++.** Click beside a line to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. Input comes from a chosen sample test, or is typed if there is none.
+- **Debugging C++.** Click a line number to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. While debugging, Watches takes the place of the sample tests: expressions the student adds, the arguments and variables of the function, and the global ones, in groups that fold. The Debugger log becomes the Call stack: number, function with its arguments, and line. Input comes from a chosen sample test, or is typed if there is none. The first time, a note says that Code::Blocks only debugs a file that is in a project.
 
-**Keys** keep what Code::Blocks users know for running, and VS Code for editing:
+**Keys** are those of Code::Blocks where it has one:
 
 | Action | Key |
 | --- | --- |
-| Compile and run | F9 |
-| Compile only | Ctrl+F9 |
-| Run all tests | Ctrl+Shift+T |
+| Build and run / build | F9 / Ctrl+F9 |
+| Run what was built last / rebuild | Ctrl+F10 / Ctrl+F11 |
+| Abort, stop the debugger | Shift+F8, also Shift+F9 |
 | Start or continue debugging | F8 |
-| Next line / step into | F7 / Shift+F7 |
-| Step out | Ctrl+F7 |
+| Next line / step into / step out | F7 / Shift+F7 / Ctrl+Shift+F7 |
+| Run to the cursor | F4 |
 | Breakpoint | F5 |
-| Show the sample tests | Ctrl+T |
-| Open file by name | Ctrl+P |
-| Comment line | Ctrl+/ |
+| Show the sample tests / run them all | Ctrl+T / Ctrl+Shift+T |
+| Find / replace / next match | Ctrl+F / Ctrl+R / F3 |
+| Find in files | Ctrl+Shift+F |
+| Go to line / open file by name | Ctrl+G / Ctrl+P |
+| Comment / uncomment / either | Ctrl+Shift+C / Ctrl+Shift+X / Ctrl+/ |
+| Duplicate line | Ctrl+D |
+| Save / save all | Ctrl+S / Ctrl+Shift+S |
+| Show the logs / the management | F2 / Shift+F2 |
+| Graph editor: move, add node, connect, colour, erase | V, N, E, C, X on the drawing |
+| Graph editor: steps, play | Left / Right, Space |
 
-On Mac, Cmd replaces Ctrl.
+On Mac, Cmd replaces Ctrl, and Cmd+. also aborts.
 
-### Compiler settings
+### Graph editor
 
-One settings page covers what Code::Blocks users normally change. The choices apply to every C++ file, and a button restores the defaults.
+The graph editor of Minhfxb CP as a tab beside the files, from Tools, the toolbar or the Start here page. It is written in Rust, works without a network, and is only made when the tab is first opened.
+
+- **Drawing.** Move, add a node, connect two, colour, erase. The wheel zooms, dragging the background moves the view, and a bar over the drawing changes what is selected. Undo reaches back 100 changes.
+- **Edge list.** It and the drawing follow each other. Lines with a mistake are named, and the others count. The first line is `n m` unless that is switched off, as in most problems.
+- **Layouts.** Automatic, tree, or as it is. The automatic one stops by itself, so that it costs nothing afterwards.
+- **Algorithms.** BFS, DFS, Dijkstra, Kruskal, topological sort, bridges and cut vertices, step by step, with the words of the site.
+- **Sample tests.** A drawing can come from the input of a test of an open file, and become a new test of the file that was in front before.
+- **Sharing.** Links are the same as on the site, both ways. RustBlock only copies and reads them. Pictures are PNG or SVG.
+- **Limits** are the site's: 200 nodes, 1,000 edges, names of 12 letters. The last drawing is there again at the next start.
+
+Different from the site on purpose: the header line is on at first, the wheel zooms without Ctrl, and what is typed as a name or a weight counts at once.
+
+### Settings
+
+The dialog has the sections of Code::Blocks: Environment (language, theme), Editor (size of the text), Compiler, Debugger, and the sample tests. Nothing counts until OK. The compiler's page has the tabs and the wording of Code::Blocks. Its choices apply to every C++ file, and a button restores the defaults.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
@@ -96,10 +125,12 @@ One settings page covers what Code::Blocks users normally change. The choices ap
 | Warnings | Tick boxes for `-Wall`, `-Wextra`, `-Wshadow` | `-Wall` on |
 | Stack memory | Any size in MB | 128 MB, about the same as the site’s judge |
 | Time limit for tests | Any number of seconds | 1 second |
-| Extra options | A free text box, for example `-DLOCAL` | Empty |
+| #defines | Names with or without a value, for example `LOCAL` | Empty |
+| Other options, linker options | Free text boxes | Empty |
+| Debugger | The one that belongs to the compiler, or another GDB or LLDB | Automatic |
 | Compiler | The included one, or another on the computer | Included on Windows, Apple’s on Mac |
 
-The page shows the full compile command as it changes, so students can see what each choice does.
+The compiler's page shows the full compile command as it changes, so students can see what each choice does.
 
 ## How it is built
 

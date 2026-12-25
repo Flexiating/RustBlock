@@ -1,6 +1,6 @@
 # RustBlock
 
-A small desktop editor for writing, running and debugging C++, with basic Python support, for Windows and Mac. It does the everyday job of Code::Blocks in a layout like VS Code, is made for slow computers, and looks like part of [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
+A small desktop editor for writing, running and debugging C++, with basic Python support, for Windows and Mac. It does the everyday job of Code::Blocks in a layout that its users know, is made for slow computers, and looks like part of [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP). It is not part of the Code::Blocks project.
 
 The plan is in [docs/design.md](docs/design.md).
 
@@ -25,19 +25,25 @@ You can also give it files or a folder to open: `cargo run --release -- bai1.cpp
 
 | Action | Windows | Mac |
 |---|---|---|
-| Compile and run | F9 | F9 |
-| Compile only | Ctrl+F9 | Cmd+F9 |
-| Stop the program | Shift+F9 | Cmd+. |
+| Build and run | F9 | F9 |
+| Build only | Ctrl+F9 | Cmd+F9 |
+| Run without building, rebuild | Ctrl+F10, Ctrl+F11 | Cmd+F10, Cmd+F11 |
+| Stop the program or the debugger | Shift+F8 or Shift+F9 | Shift+F8 or Cmd+. |
 | Show the sample tests | Ctrl+T | Cmd+T |
 | Run all sample tests | Ctrl+Shift+T | Cmd+Shift+T |
 | Debug, then continue | F8 | F8 |
 | Next line | F7 | F7 |
-| Step into, step out | Shift+F7, Ctrl+F7 | Shift+F7, Cmd+F7 |
+| Step into, step out | Shift+F7, Ctrl+Shift+F7 | Shift+F7, Cmd+Shift+F7 |
+| Run to the cursor | F4 | F4 |
 | Breakpoint | F5 | F5 |
 | Open a file by name, or `:12` for a line | Ctrl+P | Cmd+P |
-| Find | Ctrl+F | Cmd+F |
-| Find and replace | Ctrl+H | Cmd+Option+F |
-| Comment lines | Ctrl+/ | Cmd+/ |
+| Find, replace | Ctrl+F, Ctrl+R | Cmd+F, Cmd+R |
+| Find in all files of the folder | Ctrl+Shift+F | Cmd+Shift+F |
+| Comment, uncomment | Ctrl+Shift+C, Ctrl+Shift+X | Cmd+Shift+C, Cmd+Shift+X |
+| Duplicate the line | Ctrl+D | Cmd+D |
+| Save, save all | Ctrl+S, Ctrl+Shift+S | Cmd+S, Cmd+Shift+S |
+| Graph editor | Tools menu | Tools menu |
+| Show the logs, the management | F2, Shift+F2 | F2, Shift+F2 |
 | Settings | Ctrl+, | Cmd+, |
 
 ## Licence and credits
