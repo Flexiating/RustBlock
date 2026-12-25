@@ -1,0 +1,449 @@
+//! Turns a C++ file into a program.
+
+use std::ffi::OsString;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use crate::diagnostics::{self, Diagnostic};
+use crate::process;
+use crate::settings::{CompilerSettings, Standard};
+use crate::toolchain::{Compiler, Family};
+
+/// What GCC's own `bits/stdc++.h` does, for compilers without one.
+const ALL_HEADERS: &str = include_str!("../assets/stdcpp.h");
+
+/// More than this of a compiler's output helps nobody, and a wrong template can print megabytes.
+const MAX_LOG: usize = 256 << 10;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    Windows,
+    Mac,
+    Linux,
+}
+
+impl System {
+    pub const CURRENT: Self = if cfg!(windows) {
+        Self::Windows
+    } else if cfg!(target_os = "macos") {
+        Self::Mac
+    } else {
+        Self::Linux
+    };
+}
+
+/// The arguments that build `source` into `output`. The settings page shows these same ones.
+pub fn arguments(
+    settings: &CompilerSettings,
+    compiler: &Compiler,
+    system: System,
+    headers: &Path,
+    source: &Path,
+    output: &Path,
+) -> Vec<OsString> {
+    let mut all: Vec<OsString> = vec![standard_flag(settings.standard, compiler).into()];
+    all.push(settings.optimisation.flag().into());
+    for (on, flag) in
+        [(settings.wall, "-Wall"), (settings.wextra, "-Wextra"), (settings.wshadow, "-Wshadow")]
+    {
+        if on {
+            all.push(flag.into());
+        }
+    }
+    all.extend(settings.extra_arguments());
+    match system {
+        System::Windows => all.push(format!("-Wl,--stack,{}", settings.stack_bytes()).into()),
+        System::Mac if compiler.family == Family::Clang => {
+            all.push("-I".into());
+            all.push(headers.into());
+            all.push(format!("-Wl,-stack_size,{:#x}", settings.stack_bytes()).into());
+        }
+        System::Mac => all.push(format!("-Wl,-stack_size,{:#x}", settings.stack_bytes()).into()),
+        // Only for working on RustBlock itself: Linux sets the stack when a program starts.
+        System::Linux => {}
+    }
+    // A name such as `-a.cpp` is a file, not an option.
+    if source.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        all.push(Path::new(".").join(source).into());
+    } else {
+        all.push(source.into());
+    }
+    all.push("-o".into());
+    all.push(output.into());
+    all
+}
+
+fn standard_flag(standard: Standard, compiler: &Compiler) -> &'static str {
+    let gcc_before = |major| compiler.family == Family::Gcc && (1..major).contains(&compiler.major);
+    match standard {
+        Standard::Cpp11 => "-std=c++11",
+        Standard::Cpp14 => "-std=c++14",
+        Standard::Cpp17 => "-std=c++17",
+        // The names these versions had before they were finished.
+        Standard::Cpp20 if gcc_before(10) => "-std=c++2a",
+        Standard::Cpp20 => "-std=c++20",
+        Standard::Cpp23 if gcc_before(11) => "-std=c++2b",
+        Standard::Cpp23 => "-std=c++23",
+    }
+}
+
+/// A command as a student would type it. Only to show: programs are started from the list itself.
+pub fn display(program: &Path, arguments: &[OsString]) -> String {
+    let all = std::iter::once(program.as_os_str()).chain(arguments.iter().map(OsString::as_os_str));
+    let quoted = all.map(|a| {
+        let text = a.to_string_lossy();
+        if text.is_empty() || text.contains(char::is_whitespace) {
+            format!("\"{text}\"")
+        } else {
+            text.into_owned()
+        }
+    });
+    quoted.collect::<Vec<_>>().join(" ")
+}
+
+/// Lets another thread stop a compiler that takes too long.
+#[derive(Clone, Default)]
+pub struct Stopper(Arc<Mutex<Stop>>);
+
+#[derive(Default)]
+struct Stop {
+    pid: Option<u32>,
+    stopped: bool,
+}
+
+impl Stopper {
+    pub fn stop(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.stopped = true;
+        if let Some(pid) = state.pid.take() {
+            process::kill_tree(pid);
+        }
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.0.lock().unwrap().stopped
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Built {
+    /// `None` when there were errors.
+    pub program: Option<PathBuf>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// Everything the compiler printed.
+    pub log: String,
+    /// Nothing had changed, so the compiler did not run.
+    pub reused: bool,
+}
+
+/// Compiles the saved file `source`, unless the last program is still right. Blocks until done.
+pub fn build(
+    settings: &CompilerSettings,
+    compiler: &Compiler,
+    source: &Path,
+    cache: &Path,
+    stopper: &Stopper,
+) -> io::Result<Built> {
+    let code = std::fs::read(source)?;
+    let folder =
+        cache.join("build").join(format!("{:016x}", fnv(&[source.as_os_str().as_encoded_bytes()])));
+    std::fs::create_dir_all(&folder)?;
+    let headers = headers(cache)?;
+    let program = folder.join(if cfg!(windows) { "program.exe" } else { "program" });
+    let (key_file, log_file) = (folder.join("key"), folder.join("log"));
+    let name = Path::new(source.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    let arguments = arguments(
+        settings,
+        compiler,
+        System::CURRENT,
+        &plain_path(&headers),
+        name,
+        &plain_path(&folder).join(program.file_name().unwrap_or_default()),
+    );
+
+    let key = {
+        let mut parts: Vec<&[u8]> = vec![&code, compiler.version.as_bytes()];
+        parts.push(compiler.path.as_os_str().as_encoded_bytes());
+        parts.extend(arguments.iter().map(|a| a.as_encoded_bytes()));
+        format!("{:016x}", fnv(&parts))
+    };
+    // Another file of the student's may have changed, so a file that includes one is always built.
+    let alone = !String::from_utf8_lossy(&code).lines().any(|l| {
+        l.trim_start()
+            .strip_prefix('#')
+            .is_some_and(|l| l.trim_start().starts_with("include") && l.contains('"'))
+    });
+    if alone && program.is_file() && std::fs::read_to_string(&key_file).is_ok_and(|old| old == key)
+    {
+        let log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        return Ok(Built {
+            program: Some(program),
+            diagnostics: diagnostics::parse(&log),
+            log,
+            reused: true,
+        });
+    }
+    let _ = std::fs::remove_file(&key_file);
+    // Fails while the program still runs on Windows. Then the compiler says so.
+    let _ = std::fs::remove_file(&program);
+
+    let mut command = process::command(&compiler.path);
+    command
+        .args(&arguments)
+        .current_dir(
+            source.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")),
+        )
+        // Errors in English, which is what `diagnostics` reads and what students can search for.
+        .env("LC_ALL", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })
+        .env_remove("GCC_COLORS")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if let Some(bin) = compiler.path.parent() {
+        command.env("PATH", process::path_with(bin));
+    }
+
+    let mut child = {
+        let mut state = stopper.0.lock().unwrap();
+        if state.stopped {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let child = command.spawn()?;
+        state.pid = Some(child.id());
+        child
+    };
+    let mut output = Vec::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        stderr.by_ref().take(MAX_LOG as u64).read_to_end(&mut output)?;
+        // Keep reading, or the compiler would wait for ever to print the rest.
+        io::copy(&mut stderr, &mut io::sink())?;
+    }
+    // From here on the number of the process may be given to another one.
+    stopper.0.lock().unwrap().pid = None;
+    let status = child.wait()?;
+    if stopper.is_stopped() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+
+    let log = String::from_utf8_lossy(&output).into_owned();
+    let done = status.success() && program.is_file();
+    if done {
+        std::fs::write(&log_file, &log)?;
+        std::fs::write(&key_file, key)?;
+    }
+    Ok(Built {
+        program: done.then_some(program),
+        diagnostics: diagnostics::parse(&log),
+        log,
+        reused: false,
+    })
+}
+
+/// The folder with RustBlock's `bits/stdc++.h`.
+pub fn headers(cache: &Path) -> io::Result<PathBuf> {
+    let folder = cache.join("include");
+    let file = folder.join("bits/stdc++.h");
+    if !std::fs::read(&file).is_ok_and(|old| old == ALL_HEADERS.as_bytes()) {
+        crate::files::write_atomic(&file, ALL_HEADERS.as_bytes())?;
+    }
+    Ok(folder)
+}
+
+/// Removes programs that were not built again for a month.
+pub fn forget_old_builds(cache: &Path) {
+    let Ok(folders) = std::fs::read_dir(cache.join("build")) else {
+        return;
+    };
+    let month = Duration::from_secs(30 * 24 * 60 * 60);
+    for folder in folders.flatten() {
+        let age = std::fs::metadata(folder.path().join("key"))
+            .or_else(|_| folder.metadata())
+            .and_then(|data| data.modified())
+            .ok()
+            .and_then(|time| SystemTime::now().duration_since(time).ok());
+        if age.is_some_and(|age| age > month) {
+            let _ = std::fs::remove_dir_all(folder.path());
+        }
+    }
+}
+
+/// A path that an older MinGW can read. It knows only the letters of the computer's own language,
+/// so for a path with others, such as a Vietnamese user name, Windows gives the short name.
+fn plain_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if !path.as_os_str().is_ascii() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetShortPathNameW(long: *const u16, short: *mut u16, size: u32) -> u32;
+        }
+        let long: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = vec![0u16; 1024];
+        // SAFETY: `long` ends in a zero and `short` has the size that is given.
+        let length =
+            unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+        if length > 0 && (length as usize) < short.len() {
+            return OsString::from_wide(&short[..length as usize]).into();
+        }
+    }
+    path.to_path_buf()
+}
+
+/// FNV-1a. The standard library's hash may change with the Rust version, and this one is on disk.
+fn fnv(parts: &[&[u8]]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut add = |byte: u8| hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    for part in parts {
+        part.len().to_le_bytes().into_iter().for_each(&mut add);
+        part.iter().copied().for_each(&mut add);
+    }
+    hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Optimisation;
+    use crate::toolchain;
+
+    fn gcc(major: u32) -> Compiler {
+        Compiler { path: "g++".into(), family: Family::Gcc, major, version: String::new() }
+    }
+
+    fn shown(settings: &CompilerSettings, compiler: &Compiler, system: System) -> String {
+        let all = arguments(
+            settings,
+            compiler,
+            system,
+            Path::new("inc"),
+            Path::new("bài 1.cpp"),
+            Path::new("p"),
+        );
+        display(&compiler.path, &all)
+    }
+
+    #[test]
+    fn every_setting_reaches_the_command() {
+        let defaults = CompilerSettings::default();
+        assert_eq!(
+            shown(&defaults, &gcc(13), System::Windows),
+            "g++ -std=c++17 -O2 -Wall -Wl,--stack,134217728 \"bài 1.cpp\" -o p"
+        );
+        let clang = Compiler {
+            path: "clang++".into(),
+            family: Family::Clang,
+            major: 17,
+            version: String::new(),
+        };
+        assert_eq!(
+            shown(&defaults, &clang, System::Mac),
+            "clang++ -std=c++17 -O2 -Wall -I inc -Wl,-stack_size,0x8000000 \"bài 1.cpp\" -o p"
+        );
+        let all = CompilerSettings {
+            standard: Standard::Cpp20,
+            optimisation: Optimisation::Ofast,
+            wall: false,
+            wextra: true,
+            wshadow: true,
+            stack_mb: 256,
+            extra: "-DLOCAL".into(),
+            compiler: None,
+        };
+        assert_eq!(
+            shown(&all, &gcc(8), System::Windows),
+            "g++ -std=c++2a -Ofast -Wextra -Wshadow -DLOCAL -Wl,--stack,268435456 \"bài 1.cpp\" -o p"
+        );
+    }
+
+    #[test]
+    fn a_file_name_is_never_an_option() {
+        let all = arguments(
+            &CompilerSettings::default(),
+            &gcc(13),
+            System::Linux,
+            Path::new("i"),
+            Path::new("-a.cpp"),
+            Path::new("p"),
+        );
+        assert!(all.contains(&Path::new(".").join("-a.cpp").into()));
+    }
+
+    /// The tests from here on need a compiler, which the computers that build RustBlock have.
+    struct Bench {
+        folder: tempfile::TempDir,
+        compiler: Compiler,
+        settings: CompilerSettings,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            Self {
+                folder: tempfile::tempdir().unwrap(),
+                compiler: toolchain::compiler(None).expect("a C++ compiler"),
+                settings: CompilerSettings::default(),
+            }
+        }
+
+        fn build(&self, name: &str, code: &str) -> Built {
+            let source = self.folder.path().join("bài tập").join(name);
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(&source, code).unwrap();
+            let cache = self.folder.path().join("cache");
+            build(&self.settings, &self.compiler, &source, &cache, &Stopper::default()).unwrap()
+        }
+    }
+
+    #[test]
+    fn builds_and_reuses() {
+        let mut bench = Bench::new();
+        let code = "#include <bits/stdc++.h>\nint main() { int a; std::cout << 1; }\n";
+        let first = bench.build("bài 1.cpp", code);
+        assert!(first.program.is_some(), "{}", first.log);
+        assert_eq!(first.diagnostics.len(), 1, "one warning: {}", first.log);
+        assert!(first.diagnostics[0].is_in(Path::new("bài 1.cpp")));
+        let again = bench.build("bài 1.cpp", code);
+        assert!(again.reused);
+        assert_eq!(again.diagnostics, first.diagnostics, "warnings stay");
+        bench.settings.wall = false;
+        let other = bench.build("bài 1.cpp", code);
+        assert!(!other.reused && other.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn errors_leave_no_old_program() {
+        let bench = Bench::new();
+        assert!(bench.build("a.cpp", "int main() {}").program.is_some());
+        let built = bench.build("a.cpp", "int main() { return x; }");
+        assert!(built.program.is_none());
+        assert_eq!((built.diagnostics[0].line, built.diagnostics[0].column), (1, 21));
+        assert!(!bench.build("a.cpp", "int main() {}").reused);
+    }
+
+    #[test]
+    fn a_compiler_can_be_stopped() {
+        let bench = Bench::new();
+        let source = bench.folder.path().join("slow.cpp");
+        let code = "template<int A, int B> struct F { static const long v = F<A-1, B*2>::v + F<A-1, B*2+1>::v; };\n\
+            template<int B> struct F<0, B> { static const long v = B; };\nint main() { return F<24, 0>::v; }\n";
+        std::fs::write(&source, code).unwrap();
+        let stopper = Stopper::default();
+        let other = stopper.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            other.stop();
+        });
+        let started = std::time::Instant::now();
+        let result = build(
+            &bench.settings,
+            &bench.compiler,
+            &source,
+            &bench.folder.path().join("c"),
+            &stopper,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+}

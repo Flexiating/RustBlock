@@ -1,0 +1,28 @@
+[package]
+name = "rustblock"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+description = "A small desktop editor for writing and running C++ and Python"
+
+[workspace]
+members = ["core"]
+
+[dependencies]
+rustblock-core = { path = "core" }
+# 0.3.0 is not on crates.io yet.
+floem = { git = "https://github.com/lapce/floem", rev = "555c1c54462236268739b0bf7b1922f0e68191e1", default-features = false, features = ["editor", "vger"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Without this, a debug build is too slow to type in.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

@@ -1,0 +1,740 @@
+//! The state of the window, and what the commands do to it.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
+
+use floem::FileDialog;
+use floem::prelude::*;
+use floem::reactive::ChannelSignal;
+use floem::views::editor::core::buffer::rope_text::RopeText;
+use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
+use rustblock_core::session::{self, Session, Store};
+use rustblock_core::settings::Settings;
+use rustblock_core::toolchain::{self, Compiler, Python};
+use rustblock_core::{Language, compile, quick_open};
+
+use crate::commands::Command;
+use crate::find::Find;
+use crate::jobs::{JobMessage, Jobs};
+use crate::tab::{Tab, TabData, TabId};
+use crate::texts::{self, Text, fill};
+use crate::theme::{DARK, LIGHT, Palette};
+
+/// Unsaved text is written to the recovery file this long after an edit, so a crash loses no more.
+const RECOVERY_DELAY: Duration = Duration::from_secs(3);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Problems,
+    Output,
+}
+
+/// What lies over the window.
+#[derive(Clone)]
+pub enum Overlay {
+    QuickOpen,
+    Settings,
+    Dialog(Dialog),
+}
+
+#[derive(Clone)]
+pub struct Dialog {
+    pub title: String,
+    pub body: String,
+    /// The first is what Enter does. All of them close the dialog.
+    pub choices: Vec<(Text, Rc<dyn Fn()>)>,
+}
+
+/// One row of the file list.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Row {
+    pub entry: Entry,
+    pub depth: usize,
+    pub open: bool,
+}
+
+/// The languages' tools on this computer. `None` until they have been looked for.
+#[derive(Clone, Default)]
+pub struct Tools {
+    pub compilers: Vec<Compiler>,
+    /// The one the settings ask for.
+    pub compiler: Option<Compiler>,
+    pub python: Option<Python>,
+}
+
+/// What other threads send to the window.
+#[derive(Clone)]
+pub enum Message {
+    Rows(u64, Vec<Row>),
+    Files(PathBuf, Vec<PathBuf>),
+    Tools(Tools),
+    Job(u64, JobMessage),
+}
+
+struct Inner {
+    folders: Folders,
+    recovery: Option<Sender<Request>>,
+    sender: Sender<Message>,
+    next_tab: Cell<TabId>,
+    rows_wanted: Cell<u64>,
+    recovery_waits: Cell<bool>,
+    receiver: RefCell<Option<std::sync::mpsc::Receiver<Message>>>,
+}
+
+/// A session to write, and whom to tell when that is done.
+struct Request(Session, Option<Sender<()>>);
+
+#[derive(Clone, Copy)]
+pub struct App {
+    pub settings: RwSignal<Settings>,
+    pub tabs: RwSignal<Vec<Tab>>,
+    pub active: RwSignal<Option<TabId>>,
+    pub folder: RwSignal<Option<PathBuf>>,
+    pub open_folders: RwSignal<HashSet<PathBuf>>,
+    pub rows: RwSignal<Vec<Row>>,
+    /// Every file in the folder, for opening one by its name.
+    pub all_files: RwSignal<Vec<PathBuf>>,
+    pub sidebar: RwSignal<bool>,
+    pub sidebar_width: RwSignal<f64>,
+    pub panel: RwSignal<Option<Panel>>,
+    pub panel_height: RwSignal<f64>,
+    pub overlay: RwSignal<Option<Overlay>>,
+    /// What quick open starts with.
+    pub quick_open_text: RwSignal<String>,
+    /// A short message in the status bar.
+    pub notice: RwSignal<Option<Text>>,
+    pub tools: RwSignal<Option<Tools>>,
+    pub find: Find,
+    pub jobs: Jobs,
+    inner: RwSignal<Rc<Inner>>,
+}
+
+impl App {
+    /// `store` is `None` when unsaved work can't be kept, for example on a full disk.
+    pub fn new(folders: Folders, store: Option<Store>) -> Self {
+        let settings = Settings::load(&folders.data.join("settings.json"));
+        let (sender, receiver) = channel();
+        let session = store.as_ref().map(Store::load).unwrap_or_default();
+        let inner = Inner {
+            folders,
+            recovery: store.map(write_sessions),
+            sender,
+            next_tab: Cell::new(1),
+            rows_wanted: Cell::new(0),
+            recovery_waits: Cell::new(false),
+            receiver: RefCell::new(Some(receiver)),
+        };
+        let app = Self {
+            settings: RwSignal::new(settings),
+            tabs: RwSignal::new(Vec::new()),
+            active: RwSignal::new(None),
+            folder: RwSignal::new(None),
+            open_folders: RwSignal::new(HashSet::new()),
+            rows: RwSignal::new(Vec::new()),
+            all_files: RwSignal::new(Vec::new()),
+            sidebar: RwSignal::new(true),
+            sidebar_width: RwSignal::new(208.0),
+            panel: RwSignal::new(None),
+            panel_height: RwSignal::new(216.0),
+            overlay: RwSignal::new(None),
+            quick_open_text: RwSignal::new(String::new()),
+            notice: RwSignal::new(None),
+            tools: RwSignal::new(None),
+            find: Find::new(),
+            jobs: Jobs::new(),
+            inner: RwSignal::new(Rc::new(inner)),
+        };
+        app.restore(session);
+        app
+    }
+
+    /// Starts what needs a window: messages from other threads, and looking for the compiler.
+    pub fn start(self) {
+        if let Some(receiver) = self.inner().receiver.take() {
+            let messages = ChannelSignal::new(receiver);
+            Effect::new(move |_| {
+                if let Some(message) = messages.get() {
+                    self.receive(message);
+                }
+            });
+        }
+        self.find_tools();
+        let cache = self.folders().cache;
+        std::thread::spawn(move || compile::forget_old_builds(&cache));
+        self.find.start(self);
+        // A new folder, or one that was opened in the list.
+        Effect::new(move |_| {
+            self.folder.track();
+            self.open_folders.track();
+            self.refresh_rows();
+        });
+    }
+
+    fn inner(self) -> Rc<Inner> {
+        self.inner.get_untracked()
+    }
+
+    pub fn folders(self) -> Folders {
+        self.inner().folders.clone()
+    }
+
+    pub fn sender(self) -> Sender<Message> {
+        self.inner().sender.clone()
+    }
+
+    fn receive(self, message: Message) {
+        match message {
+            Message::Rows(number, rows) => {
+                if number == self.inner().rows_wanted.get()
+                    && self.rows.with_untracked(|old| *old != rows)
+                {
+                    self.rows.set(rows);
+                }
+            }
+            Message::Files(folder, all) => {
+                if self.folder.get_untracked().as_ref() == Some(&folder) {
+                    self.all_files.set(all);
+                }
+            }
+            Message::Tools(tools) => self.tools.set(Some(tools)),
+            Message::Job(id, message) => self.job_message(id, message),
+        }
+    }
+
+    // Looks
+
+    /// A text in the chosen language. Read in a view, it follows the setting.
+    pub fn t(self, text: Text) -> &'static str {
+        text.get(self.settings.with(|s| s.language))
+    }
+
+    pub fn colours(self) -> &'static Palette {
+        if self.settings.with(|s| s.light) { &LIGHT } else { &DARK }
+    }
+
+    pub fn change_settings(self, change: impl FnOnce(&mut Settings)) {
+        let old = self.settings.get_untracked();
+        let mut new = old.clone();
+        change(&mut new);
+        if new == old {
+            return;
+        }
+        let other_compiler = new.compiler.compiler != old.compiler.compiler;
+        // Not being able to keep a setting is no reason to stop someone's work.
+        let _ = new.save(&self.folders().data.join("settings.json"));
+        self.settings.set(new);
+        if other_compiler {
+            self.find_tools();
+        }
+    }
+
+    pub fn find_tools(self) {
+        let sender = self.sender();
+        let chosen = self.settings.with_untracked(|s| s.compiler.compiler.clone());
+        std::thread::spawn(move || {
+            let compilers: Vec<_> = toolchain::compilers().collect();
+            let compiler = match &chosen {
+                Some(path) => toolchain::compiler(Some(path)),
+                None => compilers.first().cloned(),
+            };
+            let _ = sender.send(Message::Tools(Tools {
+                compilers,
+                compiler,
+                python: toolchain::python(),
+            }));
+        });
+    }
+
+    // Tabs
+
+    pub fn tab(self, id: TabId) -> Option<Tab> {
+        self.tabs.with_untracked(|tabs| tabs.iter().find(|tab| tab.id == id).cloned())
+    }
+
+    pub fn active_tab(self) -> Option<Tab> {
+        self.active.get_untracked().and_then(|id| self.tab(id))
+    }
+
+    /// Like [`Self::active_tab`], for a view or effect that follows it.
+    pub fn follow_active_tab(self) -> Option<Tab> {
+        let id = self.active.get()?;
+        self.tabs.with(|tabs| tabs.iter().find(|tab| tab.id == id).cloned())
+    }
+
+    /// The file name to show. Read in a view, it follows the file and the language.
+    pub fn name(self, tab: &Tab) -> String {
+        tab.path
+            .get()
+            .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| fill(self.t(texts::UNTITLED), &[&tab.number.to_string()]))
+    }
+
+    fn add_tab(self, path: Option<PathBuf>, file: Option<Loaded>) -> Tab {
+        let inner = self.inner();
+        let id = inner.next_tab.replace(inner.next_tab.get() + 1);
+        let number = self.tabs.with_untracked(|tabs| {
+            (1..).find(|n| {
+                tabs.iter().all(|tab| tab.path.with_untracked(Option::is_some) || tab.number != *n)
+            })
+        });
+        let tab = TabData::new(id, number.unwrap_or(1), path, file, move || self.keep_unsaved());
+        self.tabs.update(|tabs| tabs.push(tab.clone()));
+        tab
+    }
+
+    pub fn activate(self, id: TabId) {
+        if self.active.get_untracked() != Some(id) {
+            self.active.set(Some(id));
+        }
+        self.focus_editor();
+    }
+
+    /// Gives the keyboard to the open file, once its view is there.
+    pub fn focus_editor(self) {
+        Timer::next_frame(move || {
+            if self.overlay.with_untracked(Option::is_none)
+                && let Some(tab) = self.active_tab()
+            {
+                tab.focus();
+            }
+        });
+    }
+
+    pub fn new_file(self) {
+        let tab = self.add_tab(None, None);
+        self.activate(tab.id);
+    }
+
+    /// Opens a file, or shows its tab. Says why if it can't.
+    pub fn open(self, path: &Path) -> Option<Tab> {
+        if path.is_dir() {
+            self.open_folder(path.to_path_buf());
+            return None;
+        }
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let same = self.tabs.with_untracked(|tabs| {
+            tabs.iter().find(|tab| tab.path.with_untracked(|p| p.as_ref() == Some(&path))).cloned()
+        });
+        if let Some(tab) = same {
+            self.activate(tab.id);
+            return Some(tab);
+        }
+        match files::open(&path) {
+            Ok(file) => {
+                if self.folder.with_untracked(Option::is_none) {
+                    self.folder.set(path.parent().map(Path::to_path_buf));
+                }
+                let tab = self.add_tab(Some(path), Some(file));
+                self.activate(tab.id);
+                self.keep_unsaved();
+                Some(tab)
+            }
+            Err(error) => {
+                let body = match error {
+                    OpenError::TooLarge => self.t(texts::TOO_LARGE).to_string(),
+                    OpenError::NotText => self.t(texts::NOT_TEXT).to_string(),
+                    OpenError::Io(error) => error.to_string(),
+                };
+                self.say(fill(self.t(texts::OPEN_FAILED), &[&shown_name(&path)]), body);
+                None
+            }
+        }
+    }
+
+    pub fn open_folder(self, path: PathBuf) {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        self.open_folders.set(HashSet::new());
+        self.all_files.set(Vec::new());
+        self.folder.set(Some(path));
+        self.sidebar.set(true);
+        self.keep_unsaved();
+    }
+
+    /// Reads the file list again, on another thread.
+    pub fn refresh_rows(self) {
+        let Some(root) = self.folder.get_untracked() else {
+            self.rows.set(Vec::new());
+            return;
+        };
+        let inner = self.inner();
+        let number = inner.rows_wanted.get() + 1;
+        inner.rows_wanted.set(number);
+        let open = self.open_folders.get_untracked();
+        let sender = self.sender();
+        std::thread::spawn(move || {
+            let mut rows = Vec::new();
+            add_rows(&root, 0, &open, &mut rows);
+            let _ = sender.send(Message::Rows(number, rows));
+        });
+    }
+
+    fn dialog_folder(self, dialog: FileDialog) -> FileDialog {
+        match self.folder.get_untracked().filter(|folder| folder.is_dir()) {
+            Some(folder) => dialog.force_starting_directory(folder),
+            None => dialog,
+        }
+    }
+
+    /// Saves `tab`, then does `then`. Asks for a name or about a conflict first, if needed.
+    pub fn save(self, tab: &Tab, then: impl Fn() + 'static) {
+        match tab.path.get_untracked() {
+            Some(path) => self.save_to(tab, path, true, Rc::new(then)),
+            None => self.save_as(tab, then),
+        }
+    }
+
+    pub fn save_as(self, tab: &Tab, then: impl Fn() + 'static) {
+        let name = match tab.path.get_untracked() {
+            Some(path) => shown_name(&path),
+            None => format!("bai{}.cpp", tab.number),
+        };
+        let dialog = FileDialog::new().title(self.t(texts::SAVE_AS)).default_name(name);
+        let (tab, then) = (tab.clone(), Rc::new(then));
+        self.dialog_folder(dialog).save(move |chosen| {
+            if let Some(path) = chosen.and_then(|file| file.paths().first().cloned()) {
+                // The dialog has already asked about a file that is there.
+                self.save_to(&tab, path, false, then);
+            }
+        });
+    }
+
+    fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
+        let text = tab.text();
+        let known = tab.stamp.get().filter(|_| check);
+        match files::save(&path, &text.to_string(), tab.format.get(), known) {
+            Ok(stamp) => {
+                tab.was_saved(text, Some(stamp));
+                if tab.path.get_untracked().as_ref() != Some(&path) {
+                    if self.folder.with_untracked(Option::is_none) {
+                        self.folder.set(path.parent().map(Path::to_path_buf));
+                    }
+                    tab.path.set(Some(path));
+                    self.refresh_rows();
+                }
+                self.keep_unsaved();
+                then();
+            }
+            Err(SaveError::ChangedOnDisk) => {
+                let name = shown_name(&path);
+                let (mine, theirs) = (tab.clone(), tab.clone());
+                let place = path.clone();
+                self.ask(Dialog {
+                    title: fill(self.t(texts::CHANGED_TITLE), &[&name]),
+                    body: self.t(texts::CHANGED_BODY).into(),
+                    choices: vec![
+                        (
+                            texts::OVERWRITE,
+                            Rc::new(move || self.save_to(&mine, path.clone(), false, then.clone())),
+                        ),
+                        (texts::RELOAD, Rc::new(move || self.reload(&theirs, &place))),
+                        (texts::CANCEL, Rc::new(|| {})),
+                    ],
+                });
+            }
+            Err(SaveError::Io(error)) => {
+                self.say(
+                    fill(self.t(texts::SAVE_FAILED), &[&shown_name(&path)]),
+                    error.to_string(),
+                );
+            }
+        }
+    }
+
+    /// Takes the text on the disk. The old text can still be had back with undo.
+    fn reload(self, tab: &Tab, path: &Path) {
+        if let Ok(file) = files::open(path) {
+            tab.replace_all_text(&file.text);
+            tab.format.set(file.format);
+            tab.was_saved(tab.text(), Some(file.stamp));
+        }
+    }
+
+    /// Another program may have changed the files while the window was away.
+    pub fn look_at_disk(self) {
+        for tab in self.tabs.get_untracked() {
+            let Some(path) = tab.path.get_untracked() else { continue };
+            let now = files::Stamp::of(&path).ok();
+            // Unsaved text is never replaced. Saving it asks.
+            if now.is_some() && now != tab.stamp.get() && !tab.dirty.get_untracked() {
+                self.reload(&tab, &path);
+            }
+        }
+        self.refresh_rows();
+    }
+
+    pub fn close(self, id: TabId) {
+        let Some(tab) = self.tab(id) else { return };
+        if !tab.dirty.get_untracked() {
+            self.remove(id);
+            return;
+        }
+        self.activate(id);
+        self.ask(Dialog {
+            title: fill(self.t(texts::UNSAVED_TITLE), &[&self.name(&tab)]),
+            body: self.t(texts::UNSAVED_BODY).into(),
+            choices: vec![
+                (texts::SAVE, Rc::new(move || self.save(&tab, move || self.remove(id)))),
+                (texts::DONT_SAVE, Rc::new(move || self.remove(id))),
+                (texts::CANCEL, Rc::new(|| {})),
+            ],
+        });
+    }
+
+    fn remove(self, id: TabId) {
+        let Some(at) = self.tabs.with_untracked(|tabs| tabs.iter().position(|tab| tab.id == id))
+        else {
+            return;
+        };
+        let next = self.tabs.with_untracked(|tabs| {
+            let next = if at + 1 < tabs.len() { Some(at + 1) } else { at.checked_sub(1) };
+            next.map(|i| tabs[i].id)
+        });
+        if self.active.get_untracked() == Some(id) {
+            self.active.set(next);
+            self.focus_editor();
+        }
+        if let Some(tab) = self.tabs.try_update(|tabs| tabs.remove(at)) {
+            tab.end();
+        }
+        self.keep_unsaved();
+    }
+
+    fn step_tab(self, forward: bool) {
+        let ids: Vec<TabId> =
+            self.tabs.with_untracked(|tabs| tabs.iter().map(|tab| tab.id).collect());
+        let at =
+            self.active.get_untracked().and_then(|id| ids.iter().position(|other| *other == id));
+        if let Some(at) = at {
+            let step = if forward { 1 } else { ids.len() - 1 };
+            self.activate(ids[(at + step) % ids.len()]);
+        }
+    }
+
+    /// Shows a place in the open file. Both count from 0, the column in bytes.
+    pub fn go_to(self, tab: &Tab, line: usize, column: usize) {
+        let range = TabData::line_range(&tab.text(), line);
+        let at = (range.start + column).min(range.end);
+        tab.select(at..at);
+        self.activate(tab.id);
+    }
+
+    // Recovery
+
+    fn snapshot(self) -> Session {
+        let tabs = self.tabs.get_untracked();
+        let active = tabs.iter().position(|tab| Some(tab.id) == self.active.get_untracked());
+        Session {
+            folder: self.folder.get_untracked(),
+            active: active.unwrap_or(0),
+            tabs: tabs
+                .iter()
+                .map(|tab| session::Tab {
+                    path: tab.path.get_untracked(),
+                    unsaved: tab.dirty.get_untracked().then(|| tab.text().to_string()),
+                    format: tab.format.get(),
+                    stamp: tab.stamp.get(),
+                    cursor: tab.offset(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Writes the recovery file soon.
+    pub fn keep_unsaved(self) {
+        if !self.inner().recovery_waits.replace(true) {
+            Timer::after(RECOVERY_DELAY, move || {
+                let inner = self.inner();
+                inner.recovery_waits.set(false);
+                if let Some(recovery) = &inner.recovery {
+                    let _ = recovery.send(Request(self.snapshot(), None));
+                }
+            });
+        }
+    }
+
+    /// Writes the recovery file now, because the window closes.
+    pub fn keep_unsaved_now(self) {
+        if let Some(recovery) = &self.inner().recovery {
+            let (sender, done) = channel();
+            if recovery.send(Request(self.snapshot(), Some(sender))).is_ok() {
+                let _ = done.recv_timeout(Duration::from_secs(10));
+            }
+        }
+    }
+
+    fn restore(self, session: Session) {
+        self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        let mut ids = Vec::new();
+        for old in session.tabs {
+            let file = old.path.as_deref().map(files::open).and_then(Result::ok);
+            let tab = match old.unsaved {
+                Some(text) => {
+                    let on_disk = file.as_ref().map(|file| file.stamp);
+                    let tab = self.add_tab(old.path, file);
+                    tab.replace_all_text(&text);
+                    tab.format.set(old.format);
+                    // Text that was typed into another version of the file must not go over it
+                    // without asking.
+                    tab.stamp.set(old.stamp.or(on_disk));
+                    self.notice.set(Some(texts::RECOVERED));
+                    tab
+                }
+                None if old.path.is_some() && file.is_none() => {
+                    ids.push(None);
+                    continue;
+                }
+                None => self.add_tab(old.path, file),
+            };
+            tab.start.set(old.cursor.min(tab.text().len()));
+            ids.push(Some(tab.id));
+        }
+        let active =
+            ids.get(session.active).copied().flatten().or_else(|| ids.into_iter().flatten().next());
+        self.active.set(active);
+    }
+
+    // Things over the window
+
+    pub fn ask(self, dialog: Dialog) {
+        self.overlay.set(Some(Overlay::Dialog(dialog)));
+    }
+
+    /// Tells the person something that they can only read.
+    pub fn say(self, title: String, body: String) {
+        self.ask(Dialog { title, body, choices: vec![(texts::CLOSE, Rc::new(|| {}))] });
+    }
+
+    pub fn close_overlay(self) {
+        self.overlay.set(None);
+        self.focus_editor();
+    }
+
+    fn quick_open(self, text: &str) {
+        self.quick_open_text.set(text.into());
+        self.overlay.set(Some(Overlay::QuickOpen));
+        if let Some(root) = self.folder.get_untracked() {
+            let sender = self.sender();
+            std::thread::spawn(move || {
+                let all = quick_open::walk(&root);
+                let _ = sender.send(Message::Files(root, all));
+            });
+        }
+    }
+
+    pub fn run(self, command: Command) {
+        // Under a dialog, commands would act on what can't be seen.
+        if self.overlay.with_untracked(Option::is_some) && command != Command::Quit {
+            return;
+        }
+        let tab = self.active_tab();
+        match command {
+            Command::NewFile => self.new_file(),
+            Command::OpenFile => {
+                let dialog = FileDialog::new().title(self.t(texts::OPEN_FILE)).multi_selection();
+                self.dialog_folder(dialog).open(move |chosen| {
+                    for path in chosen.iter().flat_map(|file| file.paths()) {
+                        self.open(path);
+                    }
+                });
+            }
+            Command::OpenFolder => {
+                let dialog =
+                    FileDialog::new().title(self.t(texts::OPEN_FOLDER)).select_directories();
+                self.dialog_folder(dialog).open(move |chosen| {
+                    if let Some(path) = chosen.and_then(|file| file.paths().first().cloned()) {
+                        self.open_folder(path);
+                    }
+                });
+            }
+            Command::Save => tab.iter().for_each(|tab| self.save(tab, || {})),
+            Command::SaveAs => tab.iter().for_each(|tab| self.save_as(tab, || {})),
+            Command::CloseTab => tab.iter().for_each(|tab| self.close(tab.id)),
+            Command::NextTab => self.step_tab(true),
+            Command::PreviousTab => self.step_tab(false),
+            Command::QuickOpen => self.quick_open(""),
+            Command::GoToLine => self.quick_open(":"),
+            Command::Find => self.find.show(self, false),
+            Command::Replace => self.find.show(self, true),
+            Command::FindNext => self.find.step(self, true),
+            Command::FindPrevious => self.find.step(self, false),
+            Command::Comment => tab.iter().for_each(toggle_comment),
+            Command::Run => self.build(true),
+            Command::Build => self.build(false),
+            Command::Stop => self.stop(),
+            Command::Sidebar => self.sidebar.update(|open| *open = !*open),
+            Command::Panel => {
+                let open = self.panel.get_untracked().is_some();
+                self.panel.set((!open).then_some(Panel::Output));
+                self.focus_editor();
+            }
+            Command::Settings => self.overlay.set(Some(Overlay::Settings)),
+            Command::ZoomIn => self.zoom(1),
+            Command::ZoomOut => self.zoom(-1),
+            Command::Quit => {
+                self.leave();
+                Application::quit();
+            }
+        }
+    }
+
+    /// What has to happen before the window goes.
+    pub fn leave(self) {
+        self.stop();
+        self.keep_unsaved_now();
+    }
+
+    pub fn zoom(self, step: isize) {
+        self.change_settings(|s| {
+            let size = s.font_size.saturating_add_signed(step);
+            s.font_size = size.clamp(*Settings::FONT_SIZE.start(), *Settings::FONT_SIZE.end());
+        });
+    }
+}
+
+fn write_sessions(store: Store) -> Sender<Request> {
+    let (sender, requests) = channel::<Request>();
+    std::thread::spawn(move || {
+        for Request(session, done) in requests {
+            let _ = store.save(&session);
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+        }
+    });
+    sender
+}
+
+fn add_rows(folder: &Path, depth: usize, open: &HashSet<PathBuf>, rows: &mut Vec<Row>) {
+    for entry in files::list(folder).unwrap_or_default() {
+        let path = entry.path.clone();
+        let is_open = entry.folder && open.contains(&path);
+        rows.push(Row { entry, depth, open: is_open });
+        if is_open {
+            add_rows(&path, depth + 1, open, rows);
+        }
+    }
+}
+
+fn shown_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+fn toggle_comment(tab: &Tab) {
+    if tab.language() == Language::Other {
+        return;
+    }
+    let text = tab.text();
+    let selection = tab.selection();
+    let start = text.offset_of_line(text.line_of_offset(selection.start));
+    let end = text.line_end_offset(text.line_of_offset(selection.end), true);
+    let block = text.slice_to_cow(start..end).into_owned();
+    let marker = rustblock_core::edit::comment_marker(tab.language());
+    let edits = rustblock_core::edit::toggle_comment(&block, marker);
+    tab.replace(
+        edits.into_iter().map(|(range, new)| (range.start + start..range.end + start, new)),
+    );
+}
