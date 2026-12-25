@@ -65,6 +65,8 @@ pub struct Jobs {
     /// The view stays at the end, until the person scrolls up to read. Then nothing new is shown, or
     /// the text would move under their eyes once old lines are dropped.
     pub follow: RwSignal<bool>,
+    /// How often [`Jobs::chase_end`] still looks. 0 when it is not needed.
+    chasing: RwSignal<u32>,
     source: RwSignal<Option<PathBuf>>,
     /// Messages of earlier jobs are ignored.
     id: RwSignal<u64>,
@@ -80,6 +82,7 @@ impl Jobs {
             output_editor: RwSignal::new(None),
             output_cut: RwSignal::new(false),
             follow: RwSignal::new(true),
+            chasing: RwSignal::new(0),
             source: RwSignal::new(None),
             id: RwSignal::new(0),
         }
@@ -117,8 +120,28 @@ impl Jobs {
             EditType::Other,
         );
         self.show_end();
-        // Again when the new lines have their places.
-        Timer::after(Duration::from_millis(30), move || self.show_end());
+        // About two seconds from the last output.
+        let runs = self.chasing.get_untracked() > 0;
+        self.chasing.set(60);
+        if !runs {
+            self.chase_end();
+        }
+    }
+
+    /// New lines get their places with the next drawing, however late that is, and only then can the
+    /// view go there.
+    fn chase_end(self) {
+        Timer::after(Duration::from_millis(30), move || {
+            if self.follow.get_untracked() && !self.is_at_end() {
+                self.show_end();
+                self.chasing.update(|left| *left -= 1);
+            } else {
+                self.chasing.set(0);
+            }
+            if self.chasing.get_untracked() > 0 {
+                self.chase_end();
+            }
+        });
     }
 
     fn show_end(self) {
@@ -128,6 +151,14 @@ impl Jobs {
             let x = editor.viewport.get_untracked().x0;
             editor.scroll_to.set(Some(floem::kurbo::Vec2::new(x, 1e9)));
         }
+    }
+
+    fn is_at_end(self) -> bool {
+        self.output_editor.get_untracked().is_none_or(|editor| {
+            let line = f64::from(editor.line_height(0));
+            let end = (editor.last_vline().get() + 1) as f64 * line;
+            editor.viewport.get_untracked().y1 + 1.0 >= end
+        })
     }
 }
 
@@ -332,10 +363,7 @@ impl App {
     /// The person scrolled or clicked: having the end in view means following it.
     pub fn output_moved(self) {
         Timer::after(Duration::from_millis(30), move || {
-            let Some(editor) = self.jobs.output_editor.get_untracked() else { return };
-            let line = f64::from(editor.line_height(0));
-            let end = (editor.last_vline().get() + 1) as f64 * line;
-            if editor.viewport.get_untracked().y1 + 2.0 * line >= end {
+            if self.jobs.is_at_end() {
                 self.follow_output();
             }
         });

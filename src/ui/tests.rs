@@ -378,3 +378,25 @@ fn one_can_read_while_a_program_prints() {
     page.app.run(Command::Stop);
     page.wait(|app| !app.jobs.is_busy());
 }
+
+#[test]
+fn a_long_talk_with_a_program_stays_in_view() {
+    let (mut page, _) = Page::with(
+        "a.cpp",
+        "#include <iostream>\nint main() { std::string s; while (std::cin >> s) std::cout << \"got \" << s << std::endl; }",
+    );
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| app.jobs.running().is_some());
+    for i in 0..20 {
+        page.write(&format!("w{i}\n"));
+        let answer = format!("got w{i}");
+        page.wait(move |app| app.jobs.output.get_untracked().text().to_string().contains(&answer));
+        page.step();
+        let editor = page.app.jobs.output_editor.get_untracked().unwrap();
+        let end = (editor.last_vline().get() + 1) as f64 * f64::from(editor.line_height(0));
+        let shown = editor.viewport.get_untracked().y1;
+        assert!(shown >= end - 1.0, "after {i}: {shown} of {end}");
+    }
+    page.app.run(Command::Stop);
+    page.wait(|app| !app.jobs.is_busy());
+}
