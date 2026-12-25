@@ -302,6 +302,8 @@ fn quote(text: &str) -> String {
 }
 
 fn quoted(path: &Path) -> String {
+    // GDB for Windows reads names in the computer's own language, which may not have all letters.
+    let path = crate::compile::plain_path(path);
     // GDB takes both on Windows, and one of them needs no care.
     let path = path.to_string_lossy();
     quote(&if cfg!(windows) { path.replace('\\', "/") } else { path.into_owned() })

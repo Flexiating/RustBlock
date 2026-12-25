@@ -553,8 +553,11 @@ fn a_changed_test_forgets_its_result_and_an_error_stops_all() {
     page.app.run(Command::Test);
     page.wait(|app| !app.jobs.is_busy());
     assert_eq!(verdicts(&tab), [Some(Verdict::Ran)]);
+    page.key(NamedKey::Tab, Modifiers::empty());
     page.write("2");
     assert_eq!(verdicts(&tab), [None]);
+    let sample = tab.tests.opened().unwrap().sample();
+    assert_eq!((sample.input.as_str(), sample.answer.as_str()), ("1", "2"));
 
     tab.select(0..0);
     tab.focus();

@@ -49,7 +49,9 @@ fn tools() -> Vec<DebugTool> {
 impl Bench {
     fn new(tool: &DebugTool, code: &str, input: Option<&str>, lines: &[usize]) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let source = folder.path().join("bài 1.cpp");
+        let work = folder.path().join("Bài tập số 1");
+        std::fs::create_dir(&work).unwrap();
+        let source = work.join("bài 1.cpp");
         std::fs::write(&source, code).unwrap();
         let compiler = toolchain::compiler(None).unwrap();
         let cache = folder.path().join("cache");
@@ -64,7 +66,7 @@ impl Bench {
         let task = Task {
             tool: tool.clone(),
             program: built.program.expect("it compiles"),
-            folder: folder.path().into(),
+            folder: work,
             libraries: compiler.path.parent().map(Path::to_path_buf),
             input: input.map(Into::into),
             output_file: None,

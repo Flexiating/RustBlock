@@ -68,6 +68,8 @@ Test each on its own system with a recursion one million calls deep.
 - Input comes from the open test when the Tests panel is shown, in a temporary folder like a test. Otherwise it is typed, and the program runs in the file's folder.
 - Contest programs have arrays of millions. Never ask for a whole array: GDB is asked for `a[0]@101`, and LLDB for the first 100 parts, with a limit on the number of questions for each variable.
 - F8 without a breakpoint, and F7, stop at the start of `main`.
+- GDB for Windows can't read paths with Vietnamese letters, so it gets short names (`plain_path`). It also misses the end of a program now and then, so `process::when_ended` watches the program too.
+- On Mac, `debugserver` keeps a program for two seconds after LLDB is gone. `process::kill_debugged` ends it first.
 - After a step, the window waits half a second before it shows the program as running. Otherwise every step would flicker.
 
 ## Check a change with

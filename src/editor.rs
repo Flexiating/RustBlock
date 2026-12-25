@@ -502,11 +502,20 @@ fn breakpoints(app: App, tab: Tab, ed: Editor) -> impl IntoView {
 }
 
 /// A field for several lines of text. `changed` gets the new text after each edit.
-pub fn small_editor(app: App, text: &str, changed: impl Fn(String) + 'static) -> TextEditor {
+pub fn small_editor(
+    app: App,
+    text: &str,
+    on_tab: impl Fn() + 'static,
+    changed: impl Fn(String) + 'static,
+) -> TextEditor {
     let keys = Rc::new(keymap());
     let editor = TextEditor::with_key_handler(text, move |ed, press| {
         if let Some(command) = commands::find(&press.key, press.modifiers) {
             app.run(command);
+            return CommandExecuted::Yes;
+        }
+        if press.key == Key::Named(NamedKey::Tab) {
+            on_tab();
             return CommandExecuted::Yes;
         }
         if is_paste(&press.key, press.modifiers) {

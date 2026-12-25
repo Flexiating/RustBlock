@@ -118,6 +118,9 @@ enum Input {
     Command(Command),
     Tool(Value),
     ToolGone,
+    /// The program ended with this code, and GDB has had time to say so.
+    #[cfg(windows)]
+    ProgramGone(u32),
 }
 
 /// What a debugger says without being asked.
@@ -161,6 +164,9 @@ struct Link {
     /// What came while something else was waited for.
     later: VecDeque<Input>,
     life: Arc<Mutex<Life>>,
+    /// To put messages in `inputs`.
+    #[cfg(windows)]
+    orders: Sender<Input>,
 }
 
 impl Link {
@@ -175,6 +181,10 @@ impl Link {
 
     /// The first message that `take` accepts. The others wait.
     fn wait<T>(&mut self, mut take: impl FnMut(&Value) -> Option<T>) -> Answer<T> {
+        // Only the first who waits gets this message, and there will be no other.
+        if self.later.iter().any(|input| matches!(input, Input::ToolGone)) {
+            return Err("the debugger ended".into());
+        }
         let end = Instant::now() + PATIENCE;
         loop {
             let left = end.saturating_duration_since(Instant::now());
@@ -200,6 +210,15 @@ impl Link {
 
     /// The number of the program that is debugged, so that Stop can end it.
     fn program_is(&self, pid: u32) {
+        // GDB for Windows sometimes misses the end of the program, and would wait for it forever.
+        #[cfg(windows)]
+        {
+            let orders = self.orders.clone();
+            process::when_ended(pid, move |code| {
+                std::thread::sleep(Duration::from_secs(1));
+                let _ = orders.send(Input::ProgramGone(code));
+            });
+        }
         let mut life = self.life.lock().unwrap();
         life.debugged = Some(pid);
         if life.stopped {
@@ -303,6 +322,7 @@ pub fn start(
     }
 
     let running = Running { terminal: terminal.clone(), input, life: life.clone() };
+    let debugger = Debugger(orders.clone());
     std::thread::spawn(move || {
         let link = Link {
             input: tool_input,
@@ -310,6 +330,8 @@ pub fn start(
             inputs,
             later: VecDeque::new(),
             life: life.clone(),
+            #[cfg(windows)]
+            orders,
         };
         let backend: Box<dyn Backend> =
             if is_gdb { Box::new(gdb::Gdb::default()) } else { Box::new(lldb::Lldb::default()) };
@@ -348,7 +370,7 @@ pub fn start(
             Err(error) => Event::Failed(error),
         });
     });
-    Ok((running, Debugger(orders)))
+    Ok((running, debugger))
 }
 
 /// Puts what a program wrote into a pipe on the terminal, which starts lines like a real one.
@@ -413,6 +435,13 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
+    fn ended(&self, code: u32) -> Ending {
+        match self.crash {
+            Some(crash) => Ending::Crashed(crash, code),
+            None => ending(code),
+        }
+    }
+
     /// Follows the program to its end.
     fn work(&mut self, notify: &dyn Fn(Event)) -> Answer<Ending> {
         self.backend.start(&mut self.link, self.task)?;
@@ -424,6 +453,8 @@ impl Session<'_> {
         loop {
             match self.link.next() {
                 None | Some(Input::ToolGone) => return Err("the debugger ended".into()),
+                #[cfg(windows)]
+                Some(Input::ProgramGone(code)) => return Ok(self.ended(code)),
                 Some(Input::Command(Command::Go(go))) => {
                     if paused {
                         (paused, last, detours) = (false, go, 0);
@@ -448,12 +479,7 @@ impl Session<'_> {
                 Some(Input::Tool(message)) => {
                     match self.backend.happened(&mut self.link, &message) {
                         None => {}
-                        Some(Happened::Exited(code)) => {
-                            return Ok(match self.crash {
-                                Some(crash) => Ending::Crashed(crash, code),
-                                None => ending(code),
-                            });
-                        }
+                        Some(Happened::Exited(code)) => return Ok(self.ended(code)),
                         Some(Happened::Killed(crash)) => return Ok(Ending::Crashed(crash, 0)),
                         Some(Happened::Paused(crash)) => {
                             // On Mac, a crashed program that goes on only crashes again, at the same

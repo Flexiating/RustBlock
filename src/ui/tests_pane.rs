@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use floem::ViewId;
 use floem::prelude::*;
 use floem::style::{CursorStyle, Style};
 use rustblock_core::Language;
@@ -253,18 +254,28 @@ fn test_body(app: App, tab: Tab, test: Test) -> impl IntoView {
         Label::new(move || app.t(text))
             .style(move |s| s.font_size(12.0).color(app.colours().muted).margin_top(4.0))
     };
+    // Tab goes from one to the other.
+    let (input_view, answer_view) = (RwSignal::new(None::<ViewId>), RwSignal::new(None::<ViewId>));
     let edit = move |text: RwSignal<String>, first: bool| {
+        let (own, other) =
+            if first { (input_view, answer_view) } else { (answer_view, input_view) };
+        let to_other = move || {
+            if let Some(id) = other.get_untracked() {
+                id.request_focus();
+            }
+        };
         let tab = tab.clone();
         let start = text.get_untracked();
-        let editor = small_editor(app, &start, move |new| {
+        let editor = small_editor(app, &start, to_other, move |new| {
             text.set(new);
             test.state.set(State::New);
             app.tests_changed(&tab);
         });
+        let view = editor.editor().editor_view_id;
+        Timer::next_frame(move || own.set(view.get_untracked()));
         if first && test.sample() == Default::default() {
-            let id = editor.editor().editor_view_id;
             Timer::next_frame(move || {
-                if let Some(id) = id.get_untracked() {
+                if let Some(id) = view.get_untracked() {
                     id.request_focus();
                 }
             });

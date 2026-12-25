@@ -331,7 +331,7 @@ pub fn forget_old_builds(cache: &Path) {
 
 /// A path that an older MinGW can read. It knows only the letters of the computer's own language,
 /// so for a path with others, such as a Vietnamese user name, Windows gives the short name.
-fn plain_path(path: &Path) -> PathBuf {
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
     #[cfg(windows)]
     if !path.as_os_str().is_ascii() {
         use std::os::windows::ffi::{OsStrExt, OsStringExt};

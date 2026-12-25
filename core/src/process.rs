@@ -61,6 +61,41 @@ fn about(pid: u32) -> Option<libc::proc_bsdinfo> {
     (filled == size).then_some(info)
 }
 
+/// Calls `then` with the exit code when the program with this number ends, from another thread.
+#[cfg(windows)]
+pub fn when_ended(pid: u32, then: impl FnOnce(u32) + Send + 'static) {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    type Handle = *mut core::ffi::c_void;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const INFINITE: u32 = u32::MAX;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+        fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
+    }
+    // SAFETY: it takes only numbers.
+    let handle = unsafe { OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: the handle is new and belongs to nobody else.
+    let program = unsafe { OwnedHandle::from_raw_handle(handle.cast()) };
+    std::thread::spawn(move || {
+        let handle: Handle = program.as_raw_handle().cast();
+        let mut code = 0;
+        // SAFETY: the handle lives as long as `program`, and `code` as long as the call.
+        let known = unsafe {
+            WaitForSingleObject(handle, INFINITE) == 0
+                && GetExitCodeProcess(handle, &raw mut code) != 0
+        };
+        if known {
+            then(code);
+        }
+    });
+}
+
 /// Programs that crash end at once, without the error window or the report of Windows, which can take
 /// many seconds. Everything started from here on follows this.
 pub fn quiet_crashes() {
