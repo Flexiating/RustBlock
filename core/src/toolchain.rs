@@ -41,7 +41,7 @@ pub fn compilers() -> impl Iterator<Item = Compiler> {
     let mut places = Vec::new();
     if cfg!(windows) {
         if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
-            places.push(folder.join("mingw/bin/g++.exe"));
+            places.push(folder.join("compiler/ucrt64/bin/g++.exe"));
         }
         places.extend(on_path("g++.exe"));
         places.extend(on_path("clang++.exe"));
