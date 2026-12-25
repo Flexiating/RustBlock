@@ -819,6 +819,7 @@ impl App {
             return;
         }
         let tab = self.active_tab();
+        let graph = Effect::untrack(|| self.graph_in_front());
         let edit = |command| {
             if let Some(tab) = &tab {
                 crate::editor::edit_command(tab, &command);
@@ -859,8 +860,8 @@ impl App {
             Command::FindInFiles => self.search.show(self),
             Command::FindNext => self.find.step(self, true),
             Command::FindPrevious => self.find.step(self, false),
-            Command::Undo if tab.is_none() => self.graph.undo(),
-            Command::Redo if tab.is_none() => self.graph.redo(),
+            Command::Undo if graph => self.graph.undo(),
+            Command::Redo if graph => self.graph.redo(),
             Command::Undo => edit(EditorCommand::Edit(EditCommand::Undo)),
             Command::Redo => edit(EditorCommand::Edit(EditCommand::Redo)),
             Command::Cut => edit(EditorCommand::Edit(EditCommand::ClipboardCut)),

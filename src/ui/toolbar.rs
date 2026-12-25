@@ -308,6 +308,14 @@ fn choice_menu(app: App) -> Vec<Item> {
     versions.chain([Item::Line]).chain(levels).collect()
 }
 
+/// The middle of a button, from the left.
+#[cfg(test)]
+pub fn place(command: Command) -> f64 {
+    let is_it = |tool: &&Tool| matches!(tool, Button(_, other, _) if *other == command);
+    let before = TOOLS.iter().take_while(|tool| !is_it(tool));
+    PADDING + before.map(|tool| tool.width()).sum::<f64>() + BUTTON / 2.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

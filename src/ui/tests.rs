@@ -20,31 +20,31 @@ use crate::jobs::Status;
 use crate::samples::State;
 use crate::tab::Tab;
 
-const MAIN: Modifiers =
+pub(super) const MAIN: Modifiers =
     if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL };
 
 /// Where the toolbar begins, under the menu bar.
-const TOP: f64 = if menu_bar::HERE { menu_bar::HEIGHT } else { 0.0 };
+pub(super) const TOP: f64 = if menu_bar::HERE { menu_bar::HEIGHT } else { 0.0 };
 
-struct Page {
-    window: HeadlessHarness,
-    app: App,
-    home: TempDir,
+pub(super) struct Page {
+    pub(super) window: HeadlessHarness,
+    pub(super) app: App,
+    pub(super) home: TempDir,
     endless: std::rc::Rc<std::cell::Cell<bool>>,
     _hook: DiagnosticHook,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::at(tempfile::tempdir().unwrap())
     }
 
-    fn at(home: TempDir) -> Self {
+    pub(super) fn at(home: TempDir) -> Self {
         let store = Store::open(&home.path().join("data")).ok();
         Self::from(home, store)
     }
 
-    fn from(home: TempDir, store: Option<Store>) -> Self {
+    pub(super) fn from(home: TempDir, store: Option<Store>) -> Self {
         let folders = Folders { data: home.path().join("data"), cache: home.path().join("cache") };
         let app = std::rc::Rc::new(std::cell::Cell::new(None));
         let keep = app.clone();
@@ -69,20 +69,20 @@ impl Page {
     }
 
     /// A file with this text, open.
-    fn with(name: &str, text: &str) -> (Self, Tab) {
+    pub(super) fn with(name: &str, text: &str) -> (Self, Tab) {
         let mut page = Self::new();
         let tab = page.open(name, text);
         (page, tab)
     }
 
-    fn file(&self, name: &str, text: &str) -> PathBuf {
+    pub(super) fn file(&self, name: &str, text: &str) -> PathBuf {
         let path = self.home.path().join("bài tập").join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, text).unwrap();
         path
     }
 
-    fn open(&mut self, name: &str, text: &str) -> Tab {
+    pub(super) fn open(&mut self, name: &str, text: &str) -> Tab {
         let path = self.file(name, text);
         let tab = self.app.open(&path).unwrap();
         self.step();
@@ -90,7 +90,7 @@ impl Page {
     }
 
     /// Lets the window work through what is waiting.
-    fn step(&mut self) {
+    pub(super) fn step(&mut self) {
         for _ in 0..3 {
             self.window.advance_clock(Duration::from_millis(20));
             self.window.rebuild();
@@ -99,7 +99,7 @@ impl Page {
     }
 
     #[track_caller]
-    fn wait(&mut self, done: impl Fn(App) -> bool) {
+    pub(super) fn wait(&mut self, done: impl Fn(App) -> bool) {
         let start = Instant::now();
         while !done(self.app) {
             assert!(start.elapsed() < Duration::from_secs(60), "it did not happen");
@@ -108,17 +108,17 @@ impl Page {
         }
     }
 
-    fn key(&mut self, key: NamedKey, modifiers: Modifiers) {
+    pub(super) fn key(&mut self, key: NamedKey, modifiers: Modifiers) {
         self.window.key_press(Key::Named(key), Code::Unidentified, modifiers);
         self.step();
     }
 
-    fn command(&mut self, letter: &str) {
+    pub(super) fn command(&mut self, letter: &str) {
         self.window.key_press(Key::Character(letter.into()), Code::Unidentified, MAIN);
         self.step();
     }
 
-    fn write(&mut self, text: &str) {
+    pub(super) fn write(&mut self, text: &str) {
         for (i, line) in text.split('\n').enumerate() {
             if i > 0 {
                 self.key(NamedKey::Enter, Modifiers::empty());
@@ -132,12 +132,12 @@ impl Page {
         self.app.jobs.output.get_untracked().text().to_string()
     }
 
-    fn overlay(&self) -> Option<Overlay> {
+    pub(super) fn overlay(&self) -> Option<Overlay> {
         self.app.overlay.get_untracked()
     }
 }
 
-fn read(path: &Path) -> String {
+pub(super) fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 

@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use floem::prelude::*;
 use floem::{FileDialog, FileSpec, ViewId};
@@ -18,7 +18,7 @@ use rustblock_core::graph::layout::{self, COLD, START};
 use rustblock_core::graph::list::{self, InputFault, Issue, WeightIssue};
 use rustblock_core::graph::random::{self, Kind, Options};
 use rustblock_core::graph::shapes::{self, Area};
-use rustblock_core::graph::{Graph, link};
+use rustblock_core::graph::{COLOURS, Graph, MAX_EDGES, MAX_NODES, link};
 use rustblock_core::samples::Sample;
 
 use crate::app::{App, Message};
@@ -39,6 +39,8 @@ const STILL: f64 = 0.05;
 const BURST: Duration = Duration::from_secs(1);
 const SAVE_DELAY: Duration = Duration::from_secs(1);
 const MESSAGE: Duration = Duration::from_secs(6);
+/// How far from the middle a node may be. A link or kept drawing with one farther away is not read.
+const FARTHEST: f64 = 1e5;
 /// How long a step of an algorithm is shown at the usual speed.
 const STEP: Duration = Duration::from_millis(900);
 
@@ -57,6 +59,15 @@ pub enum Selected {
     Edge(usize),
 }
 
+impl Selected {
+    fn is_in(self, graph: &Graph) -> bool {
+        match self {
+            Self::Node(at) => at < graph.nodes.len(),
+            Self::Edge(at) => at < graph.edges.len(),
+        }
+    }
+}
+
 /// Something to read under the buttons.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Said {
@@ -70,8 +81,18 @@ struct Inner {
     heat: Cell<f64>,
     runs: Cell<bool>,
     held: Cell<Option<usize>>,
-    changed_at: Cell<Option<Instant>>,
     save_waits: Cell<bool>,
+    /// While it runs, the next letter belongs to the same step to undo.
+    burst: Cell<Option<Timer>>,
+    playing: Cell<Option<Timer>>,
+    saying: Cell<Option<Timer>>,
+}
+
+/// A timer goes on when it is only forgotten.
+fn start_again(timer: &Cell<Option<Timer>>, new: Option<Timer>) {
+    if let Some(old) = timer.replace(new) {
+        old.cancel();
+    }
 }
 
 type Answer = Option<Result<Rc<Run>, Fault>>;
@@ -110,7 +131,6 @@ pub struct GraphTab {
     pub step: RwSignal<usize>,
     pub playing: RwSignal<bool>,
     pub speed: RwSignal<f64>,
-    timer: RwSignal<Option<Timer>>,
     pub random_open: RwSignal<bool>,
     pub options: RwSignal<Options>,
     pub said: RwSignal<Option<Said>>,
@@ -146,7 +166,6 @@ impl GraphTab {
             step: RwSignal::new(0),
             playing: RwSignal::new(false),
             speed: RwSignal::new(1.0),
-            timer: RwSignal::new(None),
             random_open: RwSignal::new(false),
             options: RwSignal::new(Options::default()),
             said: RwSignal::new(None),
@@ -178,10 +197,39 @@ impl GraphTab {
 
     /// Everything that follows the graph, after another one took its place.
     fn show(self, graph: Graph) {
-        self.graph.set(graph);
+        self.set_graph(graph);
         self.write_text();
         self.write_weights();
-        self.look_again();
+    }
+
+    /// What is selected stays so under its name. The algorithm runs again if it can give something
+    /// else, which it can't after changes to places, colours and weights of nodes.
+    fn set_graph(self, graph: Graph) {
+        let (selected, from, same) = self.graph.with_untracked(|old| {
+            let now = |at: usize| graph.find(&old.nodes.get(at)?.name);
+            let selected = match self.selected.get_untracked() {
+                Some(Selected::Node(at)) => now(at).map(Selected::Node),
+                edge => edge.filter(|what| what.is_in(&graph)),
+            };
+            let names = old.nodes.iter().map(|node| &node.name);
+            let same = old.directed == graph.directed
+                && old.edges == graph.edges
+                && names.eq(graph.nodes.iter().map(|node| &node.name));
+            (selected, self.from.get_untracked().and_then(now), same)
+        });
+        if selected.is_none() && self.selected.get_untracked().is_some() {
+            self.select(None);
+        }
+        if selected != self.selected.get_untracked() {
+            self.selected.set(selected);
+        }
+        if from != self.from.get_untracked() {
+            self.from.set(from);
+        }
+        self.graph.set(graph);
+        if !same {
+            self.look_again();
+        }
     }
 
     fn write_text(self) {
@@ -200,10 +248,9 @@ impl GraphTab {
 
     /// Runs the algorithm again, because the graph is another one.
     fn look_again(self) {
+        let start = Effect::untrack(|| self.start_node());
         let answer = self.algorithm.get_untracked().map(|algorithm| {
-            self.graph
-                .with_untracked(|graph| algorithms::run(algorithm, graph, self.start_node()))
-                .map(Rc::new)
+            self.graph.with_untracked(|graph| algorithms::run(algorithm, graph, start)).map(Rc::new)
         });
         self.playing.set(false);
         self.step.set(0);
@@ -235,7 +282,7 @@ impl GraphTab {
 
     /// Keeps the graph as it is now for undo.
     fn remember(self) {
-        self.inner().changed_at.set(None);
+        self.break_off();
         let now = self.graph.get_untracked();
         self.past.update(|past| {
             if past.len() >= HISTORY {
@@ -246,13 +293,20 @@ impl GraphTab {
         self.future.update(Vec::clear);
     }
 
+    /// What is being typed or dragged ends, because its place in the graph can be another one now.
+    fn break_off(self) {
+        start_again(&self.inner().burst, None);
+        self.inner().held.set(None);
+    }
+
     /// Like [`Self::remember`], but once for changes that follow each other, such as letters.
     fn remember_burst(self) {
         let inner = self.inner();
-        if inner.changed_at.get().is_none_or(|at| at.elapsed() > BURST) {
+        if inner.burst.get().is_none() {
             self.remember();
         }
-        inner.changed_at.set(Some(Instant::now()));
+        let end = Timer::after(BURST, move || self.inner().burst.set(None));
+        start_again(&inner.burst, Some(end));
     }
 
     pub fn can_undo(self) -> bool {
@@ -276,7 +330,7 @@ impl GraphTab {
         let now = self.graph.get_untracked();
         to.update(|all| all.push(now));
         self.rest();
-        self.inner().changed_at.set(None);
+        self.break_off();
         self.from.set(None);
         self.select(None);
         self.show(graph);
@@ -321,21 +375,19 @@ impl GraphTab {
         let list = list::parse(&text, self.header.get_untracked());
         let mut graph = self.graph.with_untracked(|graph| list::apply(graph, &list));
         self.arrange(&mut graph, false);
-        if self.graph.with_untracked(|old| old.nodes.len() != graph.nodes.len()) {
-            self.select(None);
-            self.from.set(None);
-        }
-        self.graph.set(graph);
+        self.set_graph(graph);
         self.text.set(text);
         self.issues.set(list.issues);
         self.write_weights();
-        self.look_again();
         self.stir(0.6);
     }
 
     /// Ticked after pasting a list that already begins with `n m`, that line is read as such and not
     /// as an edge.
     pub fn set_header(self, header: bool) {
+        if header == self.header.get_untracked() {
+            return;
+        }
         let text = self.text.get_untracked();
         self.header.set(header);
         if header && list::starts_with_header(&text) {
@@ -377,20 +429,32 @@ impl GraphTab {
     }
 
     pub fn add_node(self, x: f64, y: f64) -> Option<usize> {
+        if self.graph.with_untracked(|graph| graph.nodes.len() >= MAX_NODES) {
+            return None;
+        }
         let mut at = None;
-        self.change(true, |graph| at = graph.add_node(x, y));
+        self.change(true, |graph| at = graph.add_node(inside(x), inside(y)));
         self.select(at.map(Selected::Node));
         at
     }
 
     pub fn add_edge(self, u: usize, v: usize) {
+        self.from.set(None);
+        let fits = self
+            .graph
+            .with_untracked(|graph| u.max(v) < graph.nodes.len() && graph.edges.len() < MAX_EDGES);
+        if !fits {
+            return;
+        }
         let mut at = None;
         self.change(false, |graph| at = graph.add_edge(u, v));
-        self.from.set(None);
         self.select(at.map(Selected::Edge));
     }
 
     pub fn remove(self, what: Selected) {
+        if !self.graph.with_untracked(|graph| what.is_in(graph)) {
+            return;
+        }
         self.select(None);
         self.from.set(None);
         self.change(self.stays(), |graph| match what {
@@ -402,25 +466,26 @@ impl GraphTab {
     /// Typing the name of the selected node. A name that can't be is no change.
     pub fn rename(self, name: &str) -> bool {
         let Some(Selected::Node(at)) = self.selected.get_untracked() else { return true };
-        let (now, free) = self
-            .graph
-            .with_untracked(|graph| (graph.nodes[at].name == name, graph.find(name).is_none()));
-        if now {
+        let (now, other) = self.graph.with_untracked(|graph| {
+            (graph.nodes.get(at).map(|node| node.name.clone()), graph.find(name))
+        });
+        if now.is_none() || other == Some(at) {
             return true;
         }
-        if !free || !rustblock_core::graph::is_name(name) {
+        if other.is_some() || !rustblock_core::graph::is_name(name) {
             return false;
         }
-        let was_start = self.start_node() == Some(at);
+        let was_start = Effect::untrack(|| self.start_node()) == Some(at);
         self.remember_burst();
-        let mut graph = self.graph.get_untracked();
-        let at = graph.rename(at, name);
         if was_start {
             self.start.set(name.into());
         }
-        // Before the graph, whose places it uses.
-        self.selected.set(at.map(Selected::Node));
+        // First only the name, by which the rest finds its new place.
+        self.graph.update(|graph| graph.nodes[at].name = name.into());
+        let mut graph = self.graph.get_untracked();
+        graph.rename(at, name);
         self.show(graph);
+        self.look_again();
         true
     }
 
@@ -432,9 +497,10 @@ impl GraphTab {
         };
         let mut graph = self.graph.get_untracked();
         let place = match what {
-            Selected::Node(at) => &mut graph.nodes[at].weight,
-            Selected::Edge(at) => &mut graph.edges[at].weight,
+            Selected::Node(at) => graph.nodes.get_mut(at).map(|node| &mut node.weight),
+            Selected::Edge(at) => graph.edges.get_mut(at).map(|edge| &mut edge.weight),
         };
+        let Some(place) = place else { return true };
         let new = Some(weight.to_string()).filter(|weight| !weight.is_empty());
         if *place != new {
             *place = new;
@@ -445,6 +511,9 @@ impl GraphTab {
     }
 
     pub fn reverse(self, at: usize) {
+        if !self.graph.with_untracked(|graph| Selected::Edge(at).is_in(graph)) {
+            return;
+        }
         self.change(true, |graph| {
             let edge = &mut graph.edges[at];
             std::mem::swap(&mut edge.u, &mut edge.v);
@@ -453,11 +522,14 @@ impl GraphTab {
 
     /// `more`: the same stroke of the brush, so nothing new to undo.
     pub fn paint(self, at: usize, colour: u8, more: bool) {
+        if !self.graph.with_untracked(|graph| Selected::Node(at).is_in(graph)) {
+            return;
+        }
         if !more {
             self.remember();
         }
-        self.graph
-            .update(|graph| graph.nodes[at].colour = Some(colour).filter(|colour| *colour > 0));
+        let colour = Some(colour).filter(|colour| (1..=COLOURS).contains(colour));
+        self.graph.update(|graph| graph.nodes[at].colour = colour);
     }
 
     pub fn clear_colours(self) {
@@ -551,14 +623,20 @@ impl GraphTab {
 
     /// Dragging begins: that is one thing to undo.
     pub fn grab(self, at: usize) {
-        self.remember();
-        self.inner().held.set(Some(at));
+        if self.graph.with_untracked(|graph| Selected::Node(at).is_in(graph)) {
+            self.remember();
+            self.inner().held.set(Some(at));
+        }
     }
 
     pub fn drag(self, at: usize, x: f64, y: f64) {
+        // Undo in the middle of dragging ends it.
+        if self.inner().held.get() != Some(at) {
+            return;
+        }
         self.graph.update(|graph| {
             if let Some(node) = graph.nodes.get_mut(at) {
-                (node.x, node.y) = (x, y);
+                (node.x, node.y) = (inside(x), inside(y));
             }
         });
         self.stir(0.25);
@@ -606,8 +684,7 @@ impl GraphTab {
 
     fn play_on(self) {
         let wait = STEP.div_f64(self.speed.get_untracked());
-        // The timer from before is cancelled with this.
-        self.timer.set(Some(Timer::after(wait, move || {
+        let next = Timer::after(wait, move || {
             if !self.playing.get_untracked() || !self.open.get_untracked() {
                 self.playing.set(false);
                 return;
@@ -619,21 +696,48 @@ impl GraphTab {
             } else {
                 self.playing.set(false);
             }
-        })));
+        });
+        start_again(&self.inner().playing, Some(next));
     }
 
     // Around it
 
     /// Says something for a while.
     pub fn say(self, text: impl Into<String>, bad: bool) {
-        let said = Some(Said { text: text.into(), bad });
-        self.said.set(said.clone());
-        Timer::after(MESSAGE, move || {
-            if self.said.get_untracked() == said {
-                self.said.set(None);
-            }
-        });
+        self.said.set(Some(Said { text: text.into(), bad }));
+        let end = Timer::after(MESSAGE, move || self.said.set(None));
+        start_again(&self.inner().saying, Some(end));
     }
+}
+
+/// The core finds `n m` only over nodes that are numbers, but a drawing with other names makes such
+/// inputs too.
+fn from_input(input: &str) -> Result<(Graph, bool), InputFault> {
+    let found = list::from_input(input);
+    if matches!(found, Ok((_, true)) | Err(InputFault::TooLarge)) {
+        return found;
+    }
+    let read = |text: &str| {
+        list::starts_with_header(text)
+            .then(|| list::apply(&Graph::default(), &list::parse(text, true)))
+    };
+    if let Some(graph) = read(input) {
+        return Ok((graph, true));
+    }
+    // The second line can be the weights of the nodes.
+    let lines: Vec<_> = input.lines().collect();
+    if let [first, weights, edges @ ..] = &lines[..]
+        && let Some(mut graph) = read(&format!("{first}\n{}", edges.join("\n")))
+        && weights.split_whitespace().count() == graph.nodes.len()
+    {
+        list::apply_weights(&mut graph, weights);
+        return Ok((graph, true));
+    }
+    found
+}
+
+fn inside(place: f64) -> f64 {
+    place.clamp(-FARTHEST, FARTHEST)
 }
 
 impl App {
@@ -721,7 +825,7 @@ impl App {
     /// Draws the graph of a test's input.
     pub fn graph_from(self, input: &str) {
         let graph = self.graph;
-        match list::from_input(input) {
+        match from_input(input) {
             Ok((mut new, header)) => {
                 new.directed = graph.graph.with_untracked(|graph| graph.directed);
                 graph.header.set(header);
@@ -778,8 +882,13 @@ impl App {
 
     /// The edge list was typed into. A link that is pasted there opens.
     pub fn type_graph(self, text: String) {
-        if link::code_in(&text).is_some() {
-            self.open_graph_link(&text);
+        // Often it is pasted into the list that is there.
+        let link = text
+            .split_whitespace()
+            .find(|word| word.contains("://") && link::code_in(word).is_some())
+            .unwrap_or(&text);
+        if link::code_in(link).is_some() {
+            self.open_graph_link(link);
             // Whatever came of it, the link goes away again.
             self.graph.text.update(|_| ());
         } else {
