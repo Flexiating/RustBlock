@@ -20,7 +20,7 @@ use rustblock_core::settings::Settings;
 use rustblock_core::toolchain::{self, Compiler, DebugTool, Family};
 use rustblock_core::{Language, process};
 
-use crate::app::{App, Dialog, Message, Panel};
+use crate::app::{App, Dialog, Message, Panel, Section};
 use crate::output::OutputText;
 use crate::samples::{State, Test};
 use crate::tab::{Tab, TabData};
@@ -52,6 +52,8 @@ pub enum What {
     /// `at_start` stops at the first line, also if there are breakpoints.
     Debug {
         at_start: bool,
+        /// A line to run to, from 1.
+        to: Option<usize>,
     },
 }
 
@@ -293,7 +295,8 @@ impl App {
         }
         let again = *what == What::Rebuild;
 
-        let settings = self.settings.with_untracked(|s| s.compiler.clone());
+        let (settings, debugger) =
+            self.settings.with_untracked(|s| (s.compiler.clone(), s.debugger.clone()));
         let tools = self.tools.get_untracked();
         let cache = self.folders().cache;
         let sender = self.sender();
@@ -345,7 +348,7 @@ impl App {
                 send(JobMessage::Built { built, compiler: family, will_run: program.is_some() });
                 let Some(program) = program else { return };
                 if let Work::Debug(plan) = work {
-                    let Some(tool) = toolchain::debugger(&compiler) else {
+                    let Some(tool) = toolchain::debugger(&compiler, debugger.as_deref()) else {
                         return send(JobMessage::NoDebugger);
                     };
                     return match plan.task(tool, program, &compiler, &source, &cache) {
@@ -410,15 +413,17 @@ impl App {
                 let limit = self.settings.with_untracked(Settings::time_limit);
                 Work::Test { tests, names, limit }
             }
-            What::Debug { at_start } => {
+            What::Debug { at_start, to } => {
                 let breakpoints = crate::debug::lines(tab);
                 let test = tab.tests.opened().filter(|_| self.tests.get_untracked());
                 self.debug.typed.set(test.is_none());
                 Work::Debug(Plan {
                     sample: test.map(Test::sample),
                     names,
-                    stop_at_main: *at_start || breakpoints.is_empty(),
+                    stop_at_main: *at_start || (breakpoints.is_empty() && to.is_none()),
                     breakpoints,
+                    run_to: *to,
+                    watches: self.debug.watches.get_untracked(),
                     code: tab.text().to_string(),
                 })
             }
@@ -515,9 +520,20 @@ impl App {
             }
             JobMessage::NoDebugger => {
                 ended(Status::None);
-                let apple = cfg!(target_os = "macos");
-                let body = if apple { texts::NO_DEBUGGER_APPLE } else { texts::NO_DEBUGGER_BODY };
-                self.say(self.t(texts::NO_DEBUGGER_TITLE).into(), self.t(body).into());
+                let chosen = self.settings.with_untracked(|s| s.debugger.is_some());
+                let body = if chosen {
+                    texts::NO_DEBUGGER_CHOSEN
+                } else if cfg!(target_os = "macos") {
+                    texts::NO_DEBUGGER_APPLE
+                } else {
+                    texts::NO_DEBUGGER_BODY
+                };
+                let settings: Rc<dyn Fn()> = Rc::new(move || self.open_settings(Section::Debugger));
+                self.ask(Dialog {
+                    title: self.t(texts::NO_DEBUGGER_TITLE).into(),
+                    body: self.t(body).into(),
+                    choices: vec![(texts::SETTINGS, settings), (texts::CANCEL, Rc::new(|| {}))],
+                });
             }
             JobMessage::Debugging(running, debugger) => {
                 // A short program may have ended before this message.
@@ -723,7 +739,7 @@ impl App {
             && self.settings.with_untracked(|s| s.compiler.compiler.is_none());
         let settings = (
             texts::SETTINGS,
-            Rc::new(move || self.overlay.set(Some(crate::app::Overlay::Settings))) as Rc<dyn Fn()>,
+            Rc::new(move || self.open_settings(Section::Toolchain)) as Rc<dyn Fn()>,
         );
         let tools: (_, Rc<dyn Fn()>) = (
             texts::INSTALL,
@@ -840,6 +856,8 @@ struct Plan {
     names: Option<FileNames>,
     breakpoints: BTreeSet<usize>,
     stop_at_main: bool,
+    run_to: Option<usize>,
+    watches: Vec<String>,
     code: String,
 }
 
@@ -862,6 +880,8 @@ impl Plan {
             temporary: None,
             breakpoints: self.breakpoints,
             stop_at_main: self.stop_at_main,
+            run_to: self.run_to,
+            watches: self.watches,
             code: self.code,
             cache: cache.into(),
         };

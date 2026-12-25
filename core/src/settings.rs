@@ -28,6 +28,17 @@ impl Standard {
             Self::Cpp23 => "C++23",
         }
     }
+
+    /// As a new compiler calls it.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::Cpp11 => "-std=c++11",
+            Self::Cpp14 => "-std=c++14",
+            Self::Cpp17 => "-std=c++17",
+            Self::Cpp20 => "-std=c++20",
+            Self::Cpp23 => "-std=c++23",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

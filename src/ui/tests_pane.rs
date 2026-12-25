@@ -44,7 +44,8 @@ pub fn tests_pane(app: App) -> impl IntoView {
             .background(c.sidebar)
             .border_left(1.0)
             .border_color(c.border)
-            .apply_if(!app.tests.get() || !runs, |s| s.hide())
+            // The watches are here while debugging.
+            .apply_if(!app.tests.get() || !runs || app.shows_watches(), |s| s.hide())
     })
 }
 

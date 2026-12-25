@@ -24,6 +24,12 @@ pub struct Debug {
     pub before: RwSignal<Option<Arc<Pause>>>,
     /// The variables whose parts are shown, by their path.
     pub open: RwSignal<HashSet<String>>,
+    /// What the student wants to see at each pause.
+    pub watches: RwSignal<Vec<String>>,
+    /// The values are shown at the right while debugging.
+    pub watching: RwSignal<bool>,
+    /// The note about Code::Blocks is shown.
+    pub note: RwSignal<bool>,
     /// The program was started with typed input.
     pub typed: RwSignal<bool>,
     /// It goes on from `pause`, and nobody knows yet if only for a moment.
@@ -37,6 +43,9 @@ impl Debug {
             pause: RwSignal::new(None),
             before: RwSignal::new(None),
             open: RwSignal::new(HashSet::new()),
+            watches: RwSignal::new(Vec::new()),
+            watching: RwSignal::new(true),
+            note: RwSignal::new(false),
             typed: RwSignal::new(true),
             moves: RwSignal::new(false),
             steps: RwSignal::new(0),
@@ -67,7 +76,43 @@ impl App {
             self.say(self.t(texts::DEBUG_CPP_TITLE).into(), self.t(texts::DEBUG_CPP_BODY).into());
             return;
         }
-        self.launch(What::Debug { at_start: go != Go::Continue });
+        let to = if let Go::To(line) = go { Some(line) } else { None };
+        self.debug.watching.set(true);
+        self.tell_about_projects();
+        self.launch(What::Debug { at_start: !matches!(go, Go::Continue | Go::To(_)), to });
+    }
+
+    /// Runs until the line with the cursor. While debugging, only in the file that is debugged.
+    pub fn run_to_cursor(self, tab: &Tab) {
+        if !self.is_debugging() || self.jobs.is_source(tab) {
+            self.debug(Go::To(tab.text().line_of_offset(tab.offset()) + 1));
+        }
+    }
+
+    /// Whether the values are shown, in the place of the sample tests.
+    pub fn shows_watches(self) -> bool {
+        self.debug.watching.get() && self.is_debugging()
+    }
+
+    pub fn add_watch(self, what: &str) {
+        let what = what.trim();
+        if !what.is_empty()
+            && !self.debug.watches.with_untracked(|all| all.iter().any(|w| w == what))
+        {
+            self.debug.watches.update(|all| all.push(what.into()));
+            self.send_watches();
+        }
+    }
+
+    pub fn remove_watch(self, what: &str) {
+        self.debug.watches.update(|all| all.retain(|watch| watch != what));
+        self.send_watches();
+    }
+
+    fn send_watches(self) {
+        if let Job::Debugging(_, debugger) = self.jobs.job.get_untracked() {
+            debugger.send(debug::Command::Watches(self.debug.watches.get_untracked()));
+        }
     }
 
     /// Sets or removes the breakpoint of a line, which counts from 0.
@@ -104,6 +149,11 @@ impl App {
                 self.say(self.t(texts::DEBUG_FAILED).into(), error);
             }
             debug::Event::Paused(pause) => self.paused(pause),
+            debug::Event::Watched(values) => self.debug.pause.update(|pause| {
+                if let Some(pause) = pause {
+                    Arc::make_mut(pause).watches = values;
+                }
+            }),
             debug::Event::Resumed => self.resumed(),
         }
     }

@@ -13,7 +13,7 @@ use rustblock_core::session::Store;
 use tempfile::TempDir;
 
 use super::window_view;
-use crate::app::{App, Overlay, Panel};
+use crate::app::{App, Overlay, Panel, Section};
 use crate::commands::Command;
 use crate::jobs::Status;
 use crate::samples::State;
@@ -312,13 +312,38 @@ fn unsaved_work_is_back_after_a_restart() {
 #[test]
 fn settings_open_change_and_close() {
     let mut page = Page::new();
+    let sections = [
+        (Command::Compiler, Section::Compiler),
+        (Command::EditorSettings, Section::Editor),
+        (Command::DebuggerSettings, Section::Debugger),
+        (Command::Environment, Section::Environment),
+    ];
+    for (command, section) in sections {
+        page.app.run(command);
+        page.step();
+        assert!(matches!(page.overlay(), Some(Overlay::Settings(now)) if now == section));
+        page.key(NamedKey::Escape, Modifiers::empty());
+        assert!(page.overlay().is_none());
+    }
+    // Escape drops what was changed, also the size of the text.
+    let before = page.app.settings.get_untracked();
     page.command(",");
-    assert!(matches!(page.overlay(), Some(Overlay::Settings)));
-    page.app.change_settings(|s| s.compiler.wextra = true);
-    page.app.change_settings(|s| s.light = true);
+    page.app.draft.update(|s| {
+        s.compiler.wextra = true;
+        s.font_size = 20;
+    });
     page.step();
+    assert_eq!(page.app.settings.get_untracked(), before);
     page.key(NamedKey::Escape, Modifiers::empty());
+    assert_eq!(page.app.settings.get_untracked(), before);
+    // It starts again from what counts, and Enter accepts.
+    page.command(",");
+    assert_eq!(page.app.draft.get_untracked(), before);
+    page.app.draft.update(|s| s.light = true);
+    page.step();
+    page.key(NamedKey::Enter, Modifiers::empty());
     assert!(page.overlay().is_none());
+    assert!(page.app.settings.with_untracked(|s| s.light && !s.compiler.wextra));
     let kept = std::fs::metadata(page.home.path().join("data/settings.json")).is_ok();
     assert!(kept);
 }
@@ -880,4 +905,74 @@ fn about_says_whose_it_is() {
         page.app.close_overlay();
         page.step();
     }
+}
+
+#[test]
+fn watches_and_runs_to_the_cursor() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    page.app.run(Command::Tests);
+    page.app.add_watch(" n + 1 ");
+    page.app.add_watch("n + 1");
+    page.app.add_watch("");
+    let line = DOUBLES.find("int twice").unwrap();
+    tab.select(line..line);
+    page.key(NamedKey::F4, Modifiers::empty());
+    page.wait(|app| app.is_debugging());
+    page.write("21\n");
+    let paused = |app: App| app.debug.pause.get_untracked();
+    page.wait(|app| paused(app).is_some());
+    let pause = paused(page.app).unwrap();
+    // Neither at the start, although there is no breakpoint, nor does one stay behind.
+    assert_eq!(pause.frames[0].line, 6);
+    assert!(tab.breakpoint_lines(&tab.text()).is_empty());
+    assert!(page.app.shows_watches());
+    let watched = |app: App| -> Vec<(String, String)> {
+        let pause = paused(app).unwrap();
+        pause.watches.iter().map(|w| (w.name.clone(), w.value.clone())).collect()
+    };
+    assert_eq!(watched(page.app), [("n + 1".into(), "22".into())]);
+    page.app.add_watch("nothing");
+    page.wait(|app| watched(app).len() == 2);
+    assert!(watched(page.app)[1].1.starts_with('<'));
+    page.app.remove_watch("n + 1");
+    page.wait(|app| watched(app).len() == 1);
+    page.key(NamedKey::F8, Modifiers::empty());
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(page.output().contains("42"), "{}", page.output());
+    assert!(!page.app.shows_watches());
+    // Once is enough.
+    assert!(page.app.debug.note.get_untracked());
+    page.app.tell_about_projects();
+    assert!(!page.app.debug.note.get_untracked());
+}
+
+#[test]
+fn finds_in_all_files() {
+    let (mut page, tab) = Page::with("a.cpp", "int dem;\n");
+    page.file("b/c.cpp", "// đếm\nint x; // dem\n");
+    let command = if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL };
+    tab.select(4..7);
+    page.window.key_press(
+        Key::Character("F".into()),
+        Code::Unidentified,
+        command | Modifiers::SHIFT,
+    );
+    page.step();
+    assert!(matches!(page.overlay(), Some(Overlay::FindInFiles)));
+    // What was selected is looked for, and the keyboard is in the field.
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert!(page.overlay().is_none());
+    let hits = |app: App| app.search.hits.get_untracked();
+    page.wait(|app| hits(app).is_some());
+    assert_eq!(page.app.panel.get_untracked(), Panel::Search);
+    let found = hits(page.app).unwrap();
+    let seen: Vec<_> = found.iter().map(|hit| (hit.line, hit.column)).collect();
+    assert_eq!(seen, [(0, 4), (1, 10)]);
+    // The file is changed before the line is opened.
+    std::fs::write(&found[1].path, "ế\nxxxxxxxxếếế\n").unwrap();
+    page.app.search.open(page.app, &found[1]);
+    page.step();
+    let tab = page.app.active_tab().unwrap();
+    assert_eq!(tab.path.get_untracked().as_ref(), Some(&found[1].path));
+    assert_eq!(tab.text().line_of_offset(tab.offset()), 1);
 }

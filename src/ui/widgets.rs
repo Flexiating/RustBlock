@@ -215,9 +215,9 @@ pub fn choices<T: PartialEq + Copy + 'static>(
     })
 }
 
-pub fn tick_box(
+pub fn tick_box<T: std::fmt::Display + 'static>(
     app: App,
-    text: impl Fn() -> &'static str + 'static,
+    text: impl Fn() -> T + 'static,
     on: impl Fn() -> bool + Copy + 'static,
     change: impl Fn(bool) + 'static,
 ) -> impl IntoView {

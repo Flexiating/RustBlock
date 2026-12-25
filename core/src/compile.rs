@@ -91,14 +91,10 @@ pub fn arguments(
 fn standard_flag(standard: Standard, compiler: &Compiler) -> &'static str {
     let gcc_before = |major| compiler.family == Family::Gcc && (1..major).contains(&compiler.major);
     match standard {
-        Standard::Cpp11 => "-std=c++11",
-        Standard::Cpp14 => "-std=c++14",
-        Standard::Cpp17 => "-std=c++17",
         // The names these versions had before they were finished.
         Standard::Cpp20 if gcc_before(10) => "-std=c++2a",
-        Standard::Cpp20 => "-std=c++20",
         Standard::Cpp23 if gcc_before(11) => "-std=c++2b",
-        Standard::Cpp23 => "-std=c++23",
+        _ => standard.flag(),
     }
 }
 

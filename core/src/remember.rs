@@ -17,6 +17,8 @@ pub struct Window {
     pub logs_height: f64,
     pub tests: bool,
     pub tests_width: f64,
+    /// The note about debugging in Code::Blocks was shown.
+    pub told_project: bool,
 }
 
 impl Default for Window {
@@ -29,6 +31,7 @@ impl Default for Window {
             logs_height: 200.0,
             tests: true,
             tests_width: 264.0,
+            told_project: false,
         }
     }
 }

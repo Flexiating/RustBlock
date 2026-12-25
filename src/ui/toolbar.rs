@@ -63,6 +63,7 @@ const TOOLS: &[Tool] = &[
     Choice,
     Line,
     Button(icons::BUG_PLAY, Command::Debug, Red),
+    Button(icons::RUN_TO_CURSOR, Command::RunToCursor, Blue),
     Button(icons::STEP_OVER, Command::StepOver, Blue),
     Button(icons::STEP_INTO, Command::StepInto, Blue),
     Button(icons::STEP_OUT, Command::StepOut, Blue),
@@ -185,7 +186,9 @@ fn can(app: App, command: Command) -> bool {
     };
     match command {
         Command::NewFile | Command::OpenFile => true,
-        Command::Build | Command::Rebuild | Command::Debug => language() == Some(Language::Cpp),
+        Command::Build | Command::Rebuild | Command::Debug | Command::RunToCursor => {
+            language() == Some(Language::Cpp)
+        }
         Command::Run | Command::RunLast => language().is_some_and(|l| l != Language::Other),
         Command::Stop => app.jobs.is_busy(),
         Command::StepOver | Command::StepInto | Command::StepOut => {
@@ -339,9 +342,9 @@ mod tests {
     #[test]
     fn all_is_visible_on_a_small_laptop() {
         assert_eq!(shown(1366.0), TOOLS.len());
-        // Also with what is still to come: running to the cursor, stopping, and the graph editor.
+        // Also with what is still to come: stopping, and the graph editor.
         let all: f64 = TOOLS.iter().map(|tool| tool.width()).sum();
-        assert!(all + 3.0 * (BUTTON + GAP) + 2.0 * BUTTON < 1366.0);
+        assert!(all + 2.0 * (BUTTON + GAP) + 2.0 * BUTTON < 1366.0);
     }
 
     #[test]

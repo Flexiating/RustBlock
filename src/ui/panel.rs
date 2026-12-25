@@ -8,14 +8,14 @@ use rustblock_core::remember::Window;
 use rustblock_core::run::{Crash, Ending};
 
 use super::widgets::{Edge, divider, icon, pane_head, pane_tab, pane_tabs, small_button};
-use super::{debug_panel, icons};
+use super::{debug_panel, find_in_files, icons};
 use crate::app::{App, Panel};
 use crate::editor::CODE_FONT;
 use crate::jobs::{Problem, Status};
 use crate::output;
 use crate::texts::{self, Text, fill};
 
-const ROW: f64 = 24.0;
+pub const ROW: f64 = 24.0;
 const LINE: f64 = 20.0;
 /// How wide the columns of the messages are.
 const FILE: f64 = 144.0;
@@ -51,6 +51,7 @@ pub fn panel(app: App) -> impl IntoView {
         title(Panel::BuildLog, texts::BUILD_LOG, |_| 0),
         title(Panel::Messages, texts::BUILD_MESSAGES, |app| app.jobs.problems.with(Vec::len)),
         title(Panel::Program, texts::PROGRAM, |_| 0),
+        title(Panel::Search, texts::SEARCH_RESULTS, |_| 0),
         title(Panel::Debugger, texts::DEBUGGER, |_| 0),
         Empty::new().style(|s| s.flex_grow(1.0)),
         status,
@@ -80,18 +81,21 @@ pub fn panel(app: App) -> impl IntoView {
         .style(shown(Panel::Program));
     let log = Stack::new().children(build_log(app)).style(shown(Panel::BuildLog));
     let problems = Stack::new().children(problems(app)).style(shown(Panel::Messages));
+    let found = Stack::new().children(find_in_files::results(app)).style(shown(Panel::Search));
     let debug = Stack::new().children(debug_panel::debug_panel(app)).style(shown(Panel::Debugger));
     let edge = divider(app, Edge::Top, app.panel_height, Window::LOGS_HEIGHT);
-    Stack::vertical().children((edge, header, log, problems, output, debug)).style(move |s| {
-        let c = app.colours();
-        s.width_full()
-            .height(app.panel_height.get())
-            .flex_shrink(0.0)
-            .background(c.background)
-            .border_top(1.0)
-            .border_color(c.border)
-            .apply_if(!app.logs.get(), |s| s.hide())
-    })
+    Stack::vertical().children((edge, header, log, problems, output, found, debug)).style(
+        move |s| {
+            let c = app.colours();
+            s.width_full()
+                .height(app.panel_height.get())
+                .flex_shrink(0.0)
+                .background(c.background)
+                .border_top(1.0)
+                .border_color(c.border)
+                .apply_if(!app.logs.get(), |s| s.hide())
+        },
+    )
 }
 
 /// What the compiler was asked and what it said.

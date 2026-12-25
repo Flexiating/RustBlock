@@ -16,6 +16,7 @@ use floem::views::editor::core::command::{EditCommand, MultiSelectionCommand};
 use rustblock_core::debug::Go;
 use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
 use rustblock_core::remember::Window;
+use rustblock_core::search::Hit;
 use rustblock_core::session::{self, Session, Store};
 use rustblock_core::settings::Settings;
 use rustblock_core::toolchain::{self, Compiler, Python};
@@ -23,7 +24,7 @@ use rustblock_core::{Language, compile, edit, quick_open, samples};
 
 use crate::commands::Command;
 use crate::debug::Debug;
-use crate::find::Find;
+use crate::find::{Find, Search};
 use crate::jobs::{JobMessage, Jobs, What};
 use crate::tab::{Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
@@ -41,6 +42,7 @@ pub enum Panel {
     BuildLog,
     Messages,
     Program,
+    Search,
     Debugger,
 }
 
@@ -48,8 +50,21 @@ pub enum Panel {
 #[derive(Clone)]
 pub enum Overlay {
     QuickOpen,
-    Settings,
+    FindInFiles,
+    Settings(Section),
     Dialog(Dialog),
+}
+
+/// A page of the settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Compiler,
+    /// The part of the compiler's page where one is chosen.
+    Toolchain,
+    Editor,
+    Debugger,
+    Tests,
+    Environment,
 }
 
 #[derive(Clone)]
@@ -80,6 +95,8 @@ pub struct Tools {
 /// What other threads send to the window.
 #[derive(Clone)]
 pub enum Message {
+    /// What a search in files found, with its number.
+    Found(u64, Vec<Hit>),
     Rows(u64, Vec<Row>),
     Files(PathBuf, Vec<PathBuf>),
     Tools(Tools),
@@ -125,6 +142,9 @@ pub struct App {
     pub notice: RwSignal<Option<Text>>,
     pub tools: RwSignal<Option<Tools>>,
     pub find: Find,
+    pub search: Search,
+    /// The settings as the open dialog has them.
+    pub draft: RwSignal<Settings>,
     pub jobs: Jobs,
     pub debug: Debug,
     /// The tests on the right.
@@ -169,6 +189,8 @@ impl App {
             notice: RwSignal::new(None),
             tools: RwSignal::new(None),
             find: Find::new(),
+            search: Search::new(),
+            draft: RwSignal::new(Settings::default()),
             jobs: Jobs::new(),
             debug: Debug::new(),
             tests: RwSignal::new(window.tests),
@@ -238,6 +260,15 @@ impl App {
         window
     }
 
+    /// Once, because in the contest room only a file in a project can be debugged.
+    pub fn tell_about_projects(self) {
+        let told = Window::load(&self.folders().data.join(WINDOW_FILE)).told_project;
+        self.debug.note.set(!told);
+        if !told {
+            self.change_window(|window| window.told_project = true);
+        }
+    }
+
     fn remember_file(self, path: &Path) {
         if self.recent.with_untracked(|recent| recent.first().is_none_or(|first| first != path)) {
             self.recent.set(self.change_window(|window| window.opened(path.into())).recent);
@@ -293,6 +324,7 @@ impl App {
                     self.all_files.set(all);
                 }
             }
+            Message::Found(number, hits) => self.search.found(number, hits),
             Message::Tools(tools) => self.tools.set(Some(tools)),
             Message::Job(id, message) => self.job_message(id, message),
         }
@@ -307,6 +339,18 @@ impl App {
 
     pub fn colours(self) -> &'static Palette {
         if self.settings.with(|s| s.light) { &LIGHT } else { &DARK }
+    }
+
+    /// Opens the settings with a copy, which counts once it is accepted.
+    pub fn open_settings(self, section: Section) {
+        self.draft.set(self.settings.get_untracked());
+        self.overlay.set(Some(Overlay::Settings(section)));
+    }
+
+    pub fn accept_settings(self) {
+        let new = self.draft.get_untracked();
+        self.change_settings(|s| *s = new);
+        self.close_overlay();
     }
 
     pub fn change_settings(self, change: impl FnOnce(&mut Settings)) {
@@ -780,6 +824,7 @@ impl App {
             Command::GoToLine => self.quick_open(":"),
             Command::Find => self.find.show(self, false),
             Command::Replace => self.find.show(self, true),
+            Command::FindInFiles => self.search.show(self),
             Command::FindNext => self.find.step(self, true),
             Command::FindPrevious => self.find.step(self, false),
             Command::Undo => edit(EditorCommand::Edit(EditCommand::Undo)),
@@ -801,6 +846,8 @@ impl App {
             Command::Test => self.launch(What::Test(None)),
             Command::Tests => self.tests.update(|open| *open = !*open),
             Command::Debug => self.debug(Go::Continue),
+            Command::RunToCursor => tab.iter().for_each(|tab| self.run_to_cursor(tab)),
+            Command::Watches => self.debug.watching.update(|on| *on = !*on),
             Command::StepOver => self.debug(Go::Next),
             Command::StepInto => self.debug(Go::Into),
             Command::StepOut => self.debug(Go::Out),
@@ -816,7 +863,10 @@ impl App {
                 self.focus_editor();
             }
             Command::Theme => self.change_settings(|s| s.light = !s.light),
-            Command::Compiler | Command::Environment => self.overlay.set(Some(Overlay::Settings)),
+            Command::Compiler => self.open_settings(Section::Compiler),
+            Command::Environment => self.open_settings(Section::Environment),
+            Command::EditorSettings => self.open_settings(Section::Editor),
+            Command::DebuggerSettings => self.open_settings(Section::Debugger),
             Command::ZoomIn => self.zoom(1),
             Command::ZoomOut => self.zoom(-1),
             Command::About => self.say(

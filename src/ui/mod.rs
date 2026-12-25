@@ -3,6 +3,7 @@
 mod debug_panel;
 mod dialog;
 mod find_bar;
+mod find_in_files;
 mod panel;
 mod quick_open;
 mod settings_page;
@@ -14,6 +15,7 @@ mod tab_bar;
 mod tests;
 mod tests_pane;
 mod toolbar;
+mod watches;
 mod widgets;
 
 use std::time::Duration;
@@ -63,6 +65,7 @@ mod icons {
         TESTS: "list-checks";
         TRASH: "trash-2";
         BUG: "bug";
+        RUN_TO_CURSOR: "text-cursor";
         STEP_OVER: "redo-dot";
         STEP_INTO: "arrow-down-to-dot";
         STEP_OUT: "arrow-up-from-dot";
@@ -107,7 +110,12 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         .children((tab_bar::tab_bar(app), find_bar::find_bar(app), editors(app), panel::panel(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     let main = Stack::horizontal()
-        .children((sidebar::sidebar(app), middle, tests_pane::tests_pane(app)))
+        .children((
+            sidebar::sidebar(app),
+            middle,
+            tests_pane::tests_pane(app),
+            watches::watches(app),
+        ))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full());
 
     Stack::vertical()
@@ -171,7 +179,8 @@ fn overlay(app: App) -> impl IntoView {
     floem::views::Overlay::new().children(move || {
         let shown = app.overlay.get().map(|over| match over {
             Overlay::QuickOpen => quick_open::quick_open(app).into_any(),
-            Overlay::Settings => settings_page::settings_page(app).into_any(),
+            Overlay::FindInFiles => find_in_files::find_in_files(app).into_any(),
+            Overlay::Settings(section) => settings_page::settings_page(app, section).into_any(),
             Overlay::Dialog(content) => dialog::dialog(app, content).into_any(),
         });
         shown.into_iter().collect::<Vec<_>>()
