@@ -18,6 +18,8 @@ const LINE: f64 = 9.0;
 const PADDING: f64 = 4.0;
 /// Between a menu and the right end of the window.
 const EDGE: f64 = 6.0;
+/// Between a menu and what opened it.
+const GAP: f64 = 2.0;
 /// Room for a path.
 const SUBMENU: f64 = 440.0;
 
@@ -101,6 +103,8 @@ struct Open {
     items: Rc<[Item]>,
     corner: Point,
     width: f64,
+    /// More rows than fit here are scrolled.
+    tallest: f64,
     /// What opened it. In a dialog, that gets the keyboard back.
     from: ViewId,
 }
@@ -134,9 +138,20 @@ impl Menus {
     }
 
     pub fn show(self, owner: Owner, items: Vec<Item>, from: ViewId, corner: Point, width: f64) {
+        self.show_within(owner, items, from, corner, (width, f64::INFINITY));
+    }
+
+    fn show_within(
+        self,
+        owner: Owner,
+        items: Vec<Item>,
+        from: ViewId,
+        corner: Point,
+        (width, tallest): (f64, f64),
+    ) {
         self.row.set(None);
         self.beside.set(None);
-        self.open.set(Some(Open { owner, items: items.into(), corner, width, from }));
+        self.open.set(Some(Open { owner, items: items.into(), corner, width, tallest, from }));
     }
 
     pub fn close(self) {
@@ -246,7 +261,18 @@ impl Menus {
     }
 }
 
-/// Opens a menu under `view`, inside the window. A second click closes it.
+/// Where a menu begins that is `height` high, and how high it may be. It lies under what opened it,
+/// from `top` to `bottom`, or over that when there is more room.
+fn place(top: f64, bottom: f64, height: f64, window: f64) -> (f64, f64) {
+    let (above, below) = (top - GAP - EDGE, window - bottom - GAP - EDGE);
+    if height <= below || below >= above {
+        (bottom + GAP, below)
+    } else {
+        (top - GAP - height.min(above), above)
+    }
+}
+
+/// Opens a menu under or over `view`, inside the window. A second click closes it.
 pub fn opens(
     app: App,
     view: Stack,
@@ -262,7 +288,11 @@ pub fn opens(
         let place = id.visual_rect();
         let window = app.window_width.get_untracked();
         let left = place.x0.min(window - width - EDGE).max(0.0);
-        app.menus.show(owner, Effect::untrack(&items), id, Point::new(left, place.y1 + 2.0), width);
+        let items = Effect::untrack(&items);
+        let height = items.iter().map(Item::height).sum::<f64>() + 2.0 * (PADDING + 1.0);
+        let window = app.menus.window.get_untracked().map_or(0.0, |all| all.visual_rect().y1);
+        let (top, tallest) = self::place(place.y0, place.y1, height, window);
+        app.menus.show_within(owner, items, id, Point::new(left, top), (width, tallest));
     })
 }
 
@@ -310,14 +340,14 @@ pub fn drop_down(app: App) -> impl IntoView {
             .style(move |s| s.fixed().inset(0.0).inset_top(top))
             .on_event_stop(listener::PointerDown, move |_, _| menus.leave(app));
         let corner = open.corner;
-        let main = list(app, open.items.clone(), corner, open.width, false);
+        let main = list(app, open.items.clone(), corner, (open.width, open.tallest), false);
         let beside = Stack::new().children(move || {
             let row = menus.row.get();
             match row.and_then(|at| open.items.get(at)) {
                 Some(Item::More(_, items)) => {
                     let above: f64 = open.items[..row.unwrap_or(0)].iter().map(Item::height).sum();
                     let corner = corner + (open.width - 2.0, above);
-                    vec![list(app, items.clone(), corner, SUBMENU, true)]
+                    vec![list(app, items.clone(), corner, (SUBMENU, f64::INFINITY), true)]
                 }
                 _ => Vec::new(),
             }
@@ -326,9 +356,16 @@ pub fn drop_down(app: App) -> impl IntoView {
     })
 }
 
-fn list(app: App, items: Rc<[Item]>, corner: Point, width: f64, beside: bool) -> impl IntoView {
+fn list(
+    app: App,
+    items: Rc<[Item]>,
+    corner: Point,
+    (width, tallest): (f64, f64),
+    beside: bool,
+) -> impl IntoView {
     let rows = items.iter().cloned().enumerate().map(|(at, item)| row(app, at, item, beside));
-    Stack::vertical().children(rows.collect::<Vec<_>>()).style(move |s| {
+    let rows = Stack::vertical().children(rows.collect::<Vec<_>>());
+    Scroll::new(rows.style(|s| s.width_full())).style(move |s| {
         let c = app.colours();
         s.fixed()
             // Before what lies around it.
@@ -336,6 +373,7 @@ fn list(app: App, items: Rc<[Item]>, corner: Point, width: f64, beside: bool) ->
             .inset_left(corner.x)
             .inset_top(corner.y)
             .width(width)
+            .apply_if(tallest.is_finite(), |s| s.max_height(tallest))
             .padding(PADDING)
             .background(c.bar)
             .border(1.0)
@@ -366,7 +404,7 @@ fn row(app: App, at: usize, item: Item, beside: bool) -> Box<dyn View> {
     let right = icon(icons::CHEVRON_RIGHT, 14.0)
         .style(move |s| s.color(app.colours().muted).apply_if(!more, |s| s.hide()));
     let muted = move |s: Style| s.flex_shrink(0.0).color(app.colours().muted);
-    Stack::horizontal()
+    let row = Stack::horizontal()
         .children((
             Stack::new().children(left).style(|s| s.width(14.0).flex_shrink(0.0)),
             Label::new(item.name().to_string())
@@ -399,6 +437,27 @@ fn row(app: App, at: usize, item: Item, beside: bool) -> Box<dyn View> {
                 menus.leave(app);
             }
             menus.choose(&item);
-        })
-        .into_any()
+        });
+    // The keys can go to a row that is not in view.
+    let id = row.view_id();
+    Effect::new(move |_| {
+        if now.get() == Some(at) {
+            id.scroll_to(None);
+        }
+    });
+    row.into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_stays_in_the_window() {
+        // Under the box, over it, and with more rows than fit on either side.
+        assert_eq!(place(100.0, 126.0, 200.0, 800.0), (128.0, 666.0));
+        assert_eq!(place(700.0, 726.0, 200.0, 800.0), (498.0, 692.0));
+        assert_eq!(place(700.0, 726.0, 5000.0, 800.0), (EDGE, 692.0));
+        assert_eq!(place(100.0, 126.0, 5000.0, 800.0), (128.0, 666.0));
+    }
 }
