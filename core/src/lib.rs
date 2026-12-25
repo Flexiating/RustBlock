@@ -1,5 +1,6 @@
 //! The parts of RustBlock that need no window: files, colouring, compiling, running and settings.
 
+pub mod build_log;
 pub mod compile;
 pub mod debug;
 pub mod diagnostics;
@@ -8,6 +9,7 @@ pub mod files;
 pub mod highlight;
 pub mod process;
 pub mod quick_open;
+pub mod remember;
 pub mod run;
 pub mod samples;
 pub mod search;

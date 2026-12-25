@@ -40,6 +40,34 @@ pub fn toggle_comment(block: &str, marker: &str) -> Vec<(Range<usize>, String)> 
         .collect()
 }
 
+/// The lines of `block` that have text, with where they start.
+fn lines_with_text(block: &str) -> impl Iterator<Item = (usize, &str)> {
+    let lines = block.split('\n').scan(0, |next, line| {
+        let start = *next;
+        *next += line.len() + 1;
+        Some((start, line))
+    });
+    lines.filter(|(_, line)| !line.trim().is_empty())
+}
+
+/// The changes that comment every line of `block`, also those that are comments already.
+pub fn comment(block: &str, marker: &str) -> Vec<(Range<usize>, String)> {
+    lines_with_text(block).map(|(start, _)| (start..start, marker.to_string())).collect()
+}
+
+/// The changes that take one marker away from every line of `block` that has one.
+pub fn uncomment(block: &str, marker: &str) -> Vec<(Range<usize>, String)> {
+    let remove = |(start, line): (usize, &str)| {
+        let code = line.trim_start_matches([' ', '\t']);
+        let after = code.strip_prefix(marker)?;
+        // One space is from `toggle_comment`. More are the indentation of the code.
+        let space = after.starts_with(' ') && !after[1..].starts_with([' ', '\t']);
+        let start = start + line.len() - code.len();
+        Some((start..start + marker.len() + usize::from(space), String::new()))
+    };
+    lines_with_text(block).filter_map(remove).collect()
+}
+
 /// What goes in front of the new line when Enter is pressed after `before`, on the same line.
 pub fn new_line_indent(before: &str, language: Language) -> String {
     let space = &before[..before.len() - before.trim_start().len()];
@@ -78,6 +106,26 @@ mod tests {
             text.replace_range(range, &new);
         }
         text
+    }
+
+    fn edited(block: &str, edits: Vec<(Range<usize>, String)>) -> String {
+        let mut text = block.to_string();
+        for (range, new) in edits.into_iter().rev() {
+            text.replace_range(range, &new);
+        }
+        text
+    }
+
+    #[test]
+    fn comments_only_add_and_uncomments_only_remove() {
+        let code = "    int a;\n\n//b\n c";
+        let once = edited(code, comment(code, "//"));
+        assert_eq!(once, "//    int a;\n\n////b\n// c");
+        // The spaces of the code itself stay.
+        assert_eq!(edited(&once, uncomment(&once, "//")), "    int a;\n\n//b\nc");
+        // What the toggle made goes with its space.
+        assert_eq!(edited("  // a\n  b", uncomment("  // a\n  b", "//")), "  a\n  b");
+        assert_eq!(edited("", comment("", "#")), "");
     }
 
     #[test]

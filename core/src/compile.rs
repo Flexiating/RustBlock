@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::diagnostics::{self, Diagnostic};
 use crate::process;
@@ -163,6 +163,11 @@ pub struct Built {
     pub log: String,
     /// Nothing had changed, so the compiler did not run.
     pub reused: bool,
+    /// What was run, to show it. The compiler is without its folder.
+    pub command: String,
+    /// `None` when something else ended the compiler.
+    pub status: Option<i32>,
+    pub took: Duration,
 }
 
 /// Compiles the saved file `source`, unless the last program is still right. Blocks until done.
@@ -188,6 +193,25 @@ pub fn build_for_debugger(
     build_as(settings, compiler, source, cache, stopper, true)
 }
 
+/// Where the program of `source` and what belongs to it are.
+fn build_folder(source: &Path, cache: &Path) -> PathBuf {
+    cache.join("build").join(format!("{:016x}", fnv(&[source.as_os_str().as_encoded_bytes()])))
+}
+
+const PROGRAM: &str = if cfg!(windows) { "program.exe" } else { "program" };
+
+/// The next [`build`] of `source` compiles it, also if nothing changed.
+pub fn forget(source: &Path, cache: &Path) {
+    let _ = std::fs::remove_file(build_folder(source, cache).join("key"));
+}
+
+/// What the last [`build`] of `source` made, if that worked, whatever is in the file now.
+pub fn last_program(source: &Path, cache: &Path) -> Option<PathBuf> {
+    let folder = build_folder(source, cache);
+    let program = folder.join(PROGRAM);
+    (folder.join("key").is_file() && program.is_file()).then_some(program)
+}
+
 fn build_as(
     settings: &CompilerSettings,
     compiler: &Compiler,
@@ -197,14 +221,13 @@ fn build_as(
     debug: bool,
 ) -> io::Result<Built> {
     let code = std::fs::read(source)?;
-    let mut folder =
-        cache.join("build").join(format!("{:016x}", fnv(&[source.as_os_str().as_encoded_bytes()])));
+    let mut folder = build_folder(source, cache);
     if debug {
         folder.as_mut_os_string().push("-debug");
     }
     std::fs::create_dir_all(&folder)?;
     let headers = headers(cache)?;
-    let program = folder.join(if cfg!(windows) { "program.exe" } else { "program" });
+    let program = folder.join(PROGRAM);
     let (key_file, log_file) = (folder.join("key"), folder.join("log"));
     let name = Path::new(source.file_name().ok_or(io::ErrorKind::InvalidInput)?);
     let plain_folder = plain_path(&folder);
@@ -229,6 +252,7 @@ fn build_as(
         arguments(settings, compiler, system, &headers, name, &output)
     };
 
+    let shown = display(Path::new(compiler.path.file_name().unwrap_or_default()), &arguments);
     let key = {
         let mut parts: Vec<&[u8]> = vec![&code, compiler.version.as_bytes()];
         parts.push(compiler.path.as_os_str().as_encoded_bytes());
@@ -249,6 +273,9 @@ fn build_as(
             diagnostics: diagnostics::parse(&log),
             log,
             reused: true,
+            command: shown,
+            status: Some(0),
+            took: Duration::ZERO,
         });
     }
     let _ = std::fs::remove_file(&key_file);
@@ -271,6 +298,7 @@ fn build_as(
         command.env("PATH", process::path_with(bin));
     }
 
+    let started = Instant::now();
     let mut child = stopper.start(|| command.spawn())?;
     let mut output = Vec::new();
     if let Some(mut stderr) = child.stderr.take() {
@@ -298,6 +326,9 @@ fn build_as(
         diagnostics: diagnostics::parse(&log),
         log,
         reused: false,
+        command: shown,
+        status: status.code(),
+        took: started.elapsed(),
     })
 }
 
@@ -498,6 +529,33 @@ mod tests {
         let built = bench.build("a.cpp", "int main() { return x; }");
         assert!(built.program.is_none());
         assert_eq!((built.diagnostics[0].line, built.diagnostics[0].column), (1, 21));
+        assert!(!bench.build("a.cpp", "int main() {}").reused);
+    }
+
+    #[test]
+    fn the_last_program_stays_until_a_build_fails() {
+        let bench = Bench::new();
+        let source = bench.folder.path().join("bài tập/a.cpp");
+        let cache = bench.folder.path().join("cache");
+        assert_eq!(last_program(&source, &cache), None);
+        let built = bench.build("a.cpp", "int main() {}");
+        assert_eq!(built.status, Some(0));
+        assert!(built.command.contains("-std=c++17 -O2 -Wall"), "{}", built.command);
+        assert!(built.command.contains("a.cpp"), "{}", built.command);
+        assert!(!built.command.starts_with('/'), "{}", built.command);
+        std::fs::write(&source, "int main() { changed }").unwrap();
+        assert_eq!(last_program(&source, &cache), built.program);
+        let bad = bench.build("a.cpp", "int main() { changed }");
+        assert_eq!(bad.status, Some(1));
+        assert_eq!(last_program(&source, &cache), None);
+    }
+
+    #[test]
+    fn a_rebuild_compiles_what_has_not_changed() {
+        let bench = Bench::new();
+        bench.build("a.cpp", "int main() {}");
+        assert!(bench.build("a.cpp", "int main() {}").reused);
+        forget(&bench.folder.path().join("bài tập/a.cpp"), &bench.folder.path().join("cache"));
         assert!(!bench.build("a.cpp", "int main() {}").reused);
     }
 
