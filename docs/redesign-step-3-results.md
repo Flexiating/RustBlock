@@ -48,12 +48,15 @@ A loop is always drawn above its node, as on the site, so it can cross an edge t
 
 An Apple M5 with a Retina screen, the app of `36bec7d` from its bundle: opening from the menu bar, drawing, dragging, zooming, adding, connecting and erasing, BFS step by step and playing, loops and double edges, undo, a drawing as a new sample test, the light theme, and the last drawing after a restart. With the graph open and nothing moving it used 0.07 s of processor time in 10 s, and about 122 MB of memory.
 
-Three tests failed there because they expected the menu bar inside the window, or a key that Macs do not have. They are mended.
+Three tests failed there because they expected the menu bar inside the window, or a key that Macs do not have. They are mended: at `b3fbab6`, 239 tests pass and the 3 for the menu bar inside the window are skipped.
 
-Seen once and not again: right after changing to the light theme while the window was hidden, three buttons beside the drawing were black. The cause is not known.
+The installer of 0.2.0, made from `b3fbab6`, was tried on the same Mac with the app copied out of it: it starts, compiles and runs a C++ file with F9, draws a graph, and saves a PNG through the dialog.
+
+**Known fault:** changing from dark to light while the window is out of sight leaves the three plain buttons beside the drawing black. They were right in a picture taken about a second after the window came back. Probably Floem's `Button` fades its background and the fade stops while the window is hidden; not confirmed.
 
 ## Not checked
 
 - An Intel Mac, a Windows computer with an Intel or AMD processor, and a real slow computer.
+- The Windows installer of 0.2.0 on Windows. Its contents were unpacked and compared; Wine did not start on the machine that made it.
 - Saving an SVG through the dialog.
 - Typing Vietnamese with UniKey into the names of nodes.
