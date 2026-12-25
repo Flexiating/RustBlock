@@ -13,7 +13,7 @@ Built from this branch as [packaging.md](packaging.md) says. Mac is macOS 27 on 
 
 **Worked on Mac:** starting from the `.dmg`, compiling, running and debugging. The Intel part works through Rosetta.
 
-**Fixed after the first try:** `Uninstall.exe` could stay behind when removing right after installing, removing one of two copies took away the shortcuts of the other, long compiler paths ran out of the Settings page, the window had no icon on Windows, and GDB showed the compiler's own variables inside `for (int x : v)`.
+**Fixed after the first try:** `Uninstall.exe` could stay behind when removing right after installing, removing one of two copies took away the shortcuts of the other, long compiler paths ran out of the Settings page, the window had no icon on Windows, and GDB showed the compiler's own variables inside `for (int x : v)`. The Windows installer with these fixes was tried only in Wine, with two copies and with removing right after installing.
 
 ## Known gaps
 
