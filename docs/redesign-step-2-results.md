@@ -18,7 +18,13 @@ Single starts took between 66 and 85 ms, so the difference in starting is within
 
 All 121 tests, the debugger's with GDB and LLDB. By hand, in both themes and down to 900x560: every page of the settings, a debugged program with watches that work and one that does not, finding in files.
 
+## Checked on Windows
+
+Windows 11 for Arm in Parallels, at 200%, running the x64 program with the compiler of Code::Blocks: the menu bar, the settings, running, F4, stepping and Watches. Two faults showed only there, and are mended in `1eec34f`: the menu bar vanished whenever it was rebuilt, and Alt with a letter also typed the letter. After that, changing the theme and the language, the recent files, Alt with letters, running and debugging were tried again and work.
+
+Left as they are: the menus that open are white in the dark theme, and Alt+S only marks Search, because Settings has the same letter.
+
 ## Not checked
 
-- Windows and Mac. The Windows program is built on Linux and was not started, and this step was not built on a Mac.
+- This step on a Mac, a screen at 100%, AltGr, and a Windows computer with an Intel or AMD processor.
 - A real slow computer.
