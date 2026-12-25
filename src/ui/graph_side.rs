@@ -23,6 +23,9 @@ use crate::editor::small_editor;
 use crate::texts::{self, Text, fill};
 
 const WIDTH: f64 = 280.0;
+/// In a small window, to leave more for the drawing.
+const NARROW: f64 = 240.0;
+const SMALL: f64 = 900.0;
 const PADDING: f64 = 12.0;
 const LIST: f64 = 220.0;
 /// Of the menu with the tests, where the message that there are none has to fit.
@@ -64,7 +67,8 @@ pub fn graph_side(app: App) -> impl IntoView {
         .scroll_to_view(move || app.graph.said.with(Option::is_some).then_some(said_id))
         .style(move |s| {
             let c = app.colours();
-            s.width(WIDTH)
+            let small = app.window_width.get() < SMALL;
+            s.width(if small { NARROW } else { WIDTH })
                 .flex_shrink(0.0)
                 .height_full()
                 .background(c.sidebar)

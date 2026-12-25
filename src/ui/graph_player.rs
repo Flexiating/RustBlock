@@ -3,6 +3,7 @@
 use floem::kurbo::Point;
 use floem::prelude::*;
 use floem::style::{CursorStyle, Style};
+use floem::taffy::FlexWrap;
 use rustblock_core::graph::algorithms::{Algorithm, Line, Note, Run, Step};
 
 use super::drop_down::{Item, Owner, choice_box};
@@ -21,6 +22,7 @@ const TEXT: f64 = 18.0;
 const BESIDE: f64 = 20.0;
 /// Below this, some words are left out.
 const NARROW: f64 = 570.0;
+const SMALL: f64 = 380.0;
 /// How many nodes of a queue or stack are named.
 const NAMED: usize = 12;
 /// How wide a letter is, a little more than on average.
@@ -120,8 +122,10 @@ pub fn graph_player(app: App) -> impl IntoView {
         run.steps.iter().map(|step| room(app, &run, step)).reduce(f64::max)
     });
     let two_lines = move || longest.get().is_some_and(|room| room > width.get() - 2.0 * PADDING);
+    // In a small window the drawing needs the room more.
+    let legend = legend_row(app).style(move |s| s.apply_if(width.get() < SMALL, |s| s.hide()));
     let steps = Stack::vertical()
-        .children((said(app, two_lines), track(app), legend_row(app)))
+        .children((said(app, two_lines), track(app), legend))
         .style(move |s| s.width_full().gap(8.0).apply_if(!runs.get(), |s| s.hide()));
     Stack::vertical()
         .children((controls(app, narrow), fault(app), steps))
@@ -266,11 +270,15 @@ fn controls(app: App, narrow: Memo<bool>) -> impl IntoView {
             s.items_center()
                 .gap(if narrow.get() { 0.0 } else { 6.0 })
                 .flex_grow(1.0)
+                .flex_shrink(0.0)
                 .apply_if(!plays.get(), |s| s.hide())
         });
     Stack::horizontal()
         .children((hint(app, algorithm, move || app.t(texts::G_ALGORITHM)), start, moves))
-        .style(move |s| s.width_full().height(28.0).items_center().gap(8.0))
+        // The buttons go on under it when there is no room beside it.
+        .style(|s| {
+            s.width_full().min_height(28.0).flex_wrap(FlexWrap::Wrap).items_center().gap(8.0)
+        })
 }
 
 fn step_text(app: App, narrow: bool) -> String {
@@ -387,7 +395,7 @@ fn track(app: App) -> impl IntoView {
         })
 }
 
-fn legend_row(app: App) -> impl IntoView {
+fn legend_row(app: App) -> Stack {
     let graph = app.graph;
     let cost = move || {
         let cost = graph.answer.with(|answer| match answer {
@@ -410,7 +418,7 @@ fn legend_row(app: App) -> impl IntoView {
     // One row for all of them, which goes on under itself when it is narrow.
     Stack::horizontal().children(parts).style(move |s| {
         s.width_full()
-            .flex_wrap(floem::taffy::FlexWrap::Wrap)
+            .flex_wrap(FlexWrap::Wrap)
             .column_gap(16.0)
             .row_gap(4.0)
             .items_center()

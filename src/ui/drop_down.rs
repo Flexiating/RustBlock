@@ -299,6 +299,9 @@ impl Menus {
                     chosen = now.get_untracked().and_then(|at| items.get(at).cloned());
                 });
                 if let Some(item) = chosen {
+                    if matches!(item, Item::Row(_)) {
+                        self.leave(app);
+                    }
                     self.choose(&item);
                 }
             }

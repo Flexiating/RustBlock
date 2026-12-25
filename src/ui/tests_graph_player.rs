@@ -112,6 +112,8 @@ fn graph_player_runs_an_algorithm_step_by_step() {
     }
     settle(&mut page);
     assert_eq!(graph.algorithm.get_untracked(), Some(Algorithm::Bfs));
+    // So that the arrow keys go through the steps at once.
+    assert!(has_keyboard(&page));
     let height = drawing(&page).height();
 
     // The start: its box is between the words and the buttons.
