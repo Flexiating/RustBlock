@@ -6,6 +6,7 @@ pub mod debug;
 pub mod diagnostics;
 pub mod edit;
 pub mod files;
+pub mod graph;
 pub mod highlight;
 pub mod process;
 pub mod quick_open;
