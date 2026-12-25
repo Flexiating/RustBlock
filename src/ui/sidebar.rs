@@ -69,9 +69,7 @@ pub fn sidebar(app: App) -> impl IntoView {
     let content = Stack::vertical()
         .children((header, list, nothing))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
-    let edge = divider(app, true, move |by| {
-        app.sidebar_width.update(|width| *width = (*width + by).clamp(144.0, 480.0));
-    });
+    let edge = divider(app, true, app.sidebar_width, 144.0..=480.0);
     Stack::horizontal().children((content, edge)).style(move |s| {
         let c = app.colours();
         s.width(app.sidebar_width.get())
@@ -122,7 +120,7 @@ fn row_view(app: App, row: Row) -> impl IntoView {
                 .padding_right(8.0)
                 .cursor(CursorStyle::Pointer)
                 .hover(|s| s.background(c.hover))
-                .apply_if(is_now(), |s| s.background(c.surface_2))
+                .apply_if(is_now(), |s| s.background(c.chosen))
         })
         .on_click(move |_| {
             if folder {

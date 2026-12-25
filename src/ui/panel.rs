@@ -85,9 +85,7 @@ pub fn panel(app: App) -> impl IntoView {
         .style(|s| s.padding_left(16.0))
         .style(shown(Panel::Output));
     let problems = Stack::new().children(problems(app)).style(shown(Panel::Problems));
-    let edge = divider(app, false, move |by| {
-        app.panel_height.update(|height| *height = (*height - by).clamp(96.0, 640.0));
-    });
+    let edge = divider(app, false, app.panel_height, 96.0..=640.0);
     Stack::vertical().children((edge, header, output, problems)).style(move |s| {
         let c = app.colours();
         s.width_full()

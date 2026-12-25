@@ -6,6 +6,7 @@ use std::rc::Rc;
 use floem::FileDialog;
 use floem::prelude::*;
 use floem::style::CursorStyle;
+use rustblock_core::Language;
 use rustblock_core::compile::{self, System};
 use rustblock_core::settings::{CompilerSettings, Optimisation, Standard, UiLanguage};
 use rustblock_core::toolchain::{Compiler, Family};
@@ -212,7 +213,7 @@ fn compiler_list(app: App) -> impl IntoView {
                     .border_radius(6.0)
                     .cursor(CursorStyle::Pointer)
                     .hover(|s| s.background(c.hover))
-                    .apply_if(on(), |s| s.background(c.surface_2).color(c.primary))
+                    .apply_if(on(), |s| s.background(c.chosen).color(c.primary))
             })
             .on_click(move |_| app.change_settings(|s| s.compiler.compiler.clone_from(&value)))
     };
@@ -259,6 +260,7 @@ fn command(app: App) -> impl IntoView {
                 version: String::new(),
             });
         let source = app.follow_active_tab().and_then(|tab| tab.path.get());
+        let source = source.filter(|path| Language::of(path) == Language::Cpp);
         let source = source.as_deref().and_then(Path::file_name).unwrap_or("bai1.cpp".as_ref());
         let output = if cfg!(windows) { "program.exe" } else { "program" };
         let headers = app.folders().cache.join("include");

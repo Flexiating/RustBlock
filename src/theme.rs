@@ -25,6 +25,8 @@ pub struct Palette {
     pub found_now: Color,
     /// Behind a row that the pointer is on.
     pub hover: Color,
+    /// Behind the row or option that is chosen.
+    pub chosen: Color,
     /// Over the window, behind a dialog.
     pub shade: Color,
 }
@@ -56,6 +58,7 @@ pub static DARK: Palette = Palette {
     found: faint(0xe3b341, 0x40),
     found_now: faint(0xff751f, 0x80),
     hover: faint(0xffffff, 0x0d),
+    chosen: rgb(0x232325),
     shade: faint(0x000000, 0x80),
 };
 
@@ -78,6 +81,7 @@ pub static LIGHT: Palette = Palette {
     found: faint(0xe3b341, 0x59),
     found_now: faint(0xff751f, 0x80),
     hover: faint(0x000000, 0x0a),
+    chosen: rgb(0xe6e6e8),
     shade: faint(0x000000, 0x40),
 };
 

@@ -1,11 +1,10 @@
 //! Find and replace, above the code.
 
-use floem::event::EventPropagation;
 use floem::prelude::*;
 use floem::style::CursorStyle;
 
 use super::icons;
-use super::widgets::{field, hint, small_button, text_button};
+use super::widgets::{field, hint, keys_first, small_button, text_button};
 use crate::app::App;
 use crate::commands::Command;
 use crate::texts::{self, fill};
@@ -27,23 +26,7 @@ pub fn find_bar(app: App) -> impl IntoView {
         }
         now
     });
-    let wanted = wanted.on_event(listener::KeyDown, move |_, press| match press.key {
-        Key::Named(NamedKey::Enter) => {
-            find.step(app, !press.modifiers.shift());
-            EventPropagation::Stop
-        }
-        _ => EventPropagation::Continue,
-    });
-    let with = field(app, TextInput::new(find.with)).style(|s| s.width(240.0)).on_event(
-        listener::KeyDown,
-        move |_, press| match press.key {
-            Key::Named(NamedKey::Enter) => {
-                find.replace(app);
-                EventPropagation::Stop
-            }
-            _ => EventPropagation::Continue,
-        },
-    );
+    let with = field(app, TextInput::new(find.with)).style(|s| s.width(240.0));
     let count = Label::new(move || {
         let all = find.matches.with(Vec::len);
         if find.wanted.with(String::is_empty) {
@@ -66,7 +49,7 @@ pub fn find_bar(app: App) -> impl IntoView {
                 .border_radius(6.0)
                 .cursor(CursorStyle::Pointer)
                 .color(if on { c.primary } else { c.muted })
-                .apply_if(on, |s| s.background(c.surface_2))
+                .apply_if(on, |s| s.background(c.chosen))
                 .hover(|s| s.background(c.hover))
         })
         .on_click(move |_| find.match_case.update(|on| *on = !*on));
@@ -75,7 +58,7 @@ pub fn find_bar(app: App) -> impl IntoView {
     };
     let first = Stack::horizontal().children((
         label(texts::FIND),
-        wanted,
+        on_enter(wanted, move |shift| find.step(app, !shift)),
         hint(app, match_case, move || app.t(texts::MATCH_CASE)),
         small_button(app, icons::UP, texts::FIND_PREVIOUS, move || app.run(Command::FindPrevious)),
         small_button(app, icons::DOWN, texts::FIND_NEXT, move || app.run(Command::FindNext)),
@@ -85,12 +68,12 @@ pub fn find_bar(app: App) -> impl IntoView {
     ));
     let second = Stack::horizontal().children((
         label(texts::REPLACE_WITH),
-        with,
+        on_enter(with, move |_| find.replace(app)),
         text_button(app, texts::REPLACE_ONE, false, move || find.replace(app)),
         text_button(app, texts::REPLACE_ALL, false, move || find.replace_all(app)),
     ));
     let row = |s: floem::style::Style| s.width_full().items_center().gap(8.0);
-    Stack::vertical()
+    let bar = Stack::vertical()
         .children((
             first.style(row),
             second.style(move |s| row(s).apply_if(!find.replacing.get(), |s| s.hide())),
@@ -106,12 +89,23 @@ pub fn find_bar(app: App) -> impl IntoView {
                 .border_bottom(1.0)
                 .border_color(c.border)
                 .apply_if(!find.open.get() || app.active.get().is_none(), |s| s.hide())
-        })
-        .on_event(listener::KeyDown, move |_, press| match press.key {
-            Key::Named(NamedKey::Escape) => {
-                find.close(app);
-                EventPropagation::Stop
-            }
-            _ => EventPropagation::Continue,
-        })
+        });
+    keys_first(bar, move |key, _| {
+        let escape = *key == Key::Named(NamedKey::Escape);
+        if escape {
+            find.close(app);
+        }
+        escape
+    })
+}
+
+/// On the field alone, so that Enter still presses a button that has the keyboard.
+fn on_enter(input: TextInput, action: impl Fn(bool) + 'static) -> Stack {
+    keys_first(Stack::new().children(input), move |key, modifiers| {
+        let enter = *key == Key::Named(NamedKey::Enter);
+        if enter {
+            action(modifiers.shift());
+        }
+        enter
+    })
 }

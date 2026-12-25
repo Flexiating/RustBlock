@@ -2,12 +2,11 @@
 
 use std::path::PathBuf;
 
-use floem::event::EventPropagation;
 use floem::prelude::*;
 use floem::style::CursorStyle;
 use rustblock_core::quick_open as core;
 
-use super::widgets::{box_look, field, over_window};
+use super::widgets::{box_look, field, keys_first, over_window};
 use crate::app::App;
 use crate::texts;
 
@@ -43,21 +42,7 @@ pub fn quick_open(app: App) -> impl IntoView {
     };
 
     let input = field(app, TextInput::new(typed).placeholder(app.t(texts::QUICK_OPEN_HINT)))
-        .style(|s| s.width_full().height(36.0))
-        .on_event(listener::KeyDown, move |_, press| {
-            let count = found.with_untracked(Vec::len);
-            match press.key {
-                Key::Named(NamedKey::Enter) => accept(chosen.get_untracked()),
-                Key::Named(NamedKey::ArrowDown) if count > 0 => {
-                    chosen.update(|at| *at = (*at + 1) % count)
-                }
-                Key::Named(NamedKey::ArrowUp) if count > 0 => {
-                    chosen.update(|at| *at = (*at + count - 1) % count)
-                }
-                _ => return EventPropagation::Continue,
-            }
-            EventPropagation::Stop
-        });
+        .style(|s| s.width_full().height(36.0));
     let id = input.view_id();
     Timer::next_frame(move || id.request_focus());
 
@@ -90,7 +75,7 @@ pub fn quick_open(app: App) -> impl IntoView {
                         .border_radius(6.0)
                         .cursor(CursorStyle::Pointer)
                         .hover(|s| s.background(c.hover))
-                        .apply_if(chosen.get() == i, |s| s.background(c.surface_2))
+                        .apply_if(chosen.get() == i, |s| s.background(c.chosen))
                 })
                 .on_click(move |_| accept(i))
         });
@@ -104,5 +89,19 @@ pub fn quick_open(app: App) -> impl IntoView {
     let content = Stack::vertical()
         .children((input, rows.style(|s| s.width_full()), none))
         .style(move |s| box_look(s, app.colours()).width(560.0).padding(8.0).gap(4.0));
+    let content = keys_first(content, move |key, _| {
+        let count = found.with_untracked(Vec::len);
+        match key {
+            Key::Named(NamedKey::Enter) => accept(chosen.get_untracked()),
+            Key::Named(NamedKey::ArrowDown) if count > 0 => {
+                chosen.update(|at| *at = (*at + 1) % count)
+            }
+            Key::Named(NamedKey::ArrowUp) if count > 0 => {
+                chosen.update(|at| *at = (*at + count - 1) % count);
+            }
+            _ => return false,
+        }
+        true
+    });
     over_window(app, content, true)
 }

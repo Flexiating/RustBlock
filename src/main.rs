@@ -13,8 +13,11 @@ mod texts;
 mod theme;
 mod ui;
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
+use floem::AppEvent;
 use floem::kurbo::Size;
 use floem::prelude::*;
 use floem::text::{FONT_CONTEXT, GenericFamily};
@@ -40,6 +43,8 @@ fn main() {
     let folders = Folders::system();
     let store = Store::open(&folders.data).ok();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let shown = Rc::new(Cell::new(None));
+    let last = shown.clone();
     Application::new()
         .open_window(
             move |window| {
@@ -47,9 +52,16 @@ fn main() {
                 for path in &files {
                     app.open(path);
                 }
+                shown.set(Some(app));
                 ui::window_view(app, window)
             },
             WindowConfig::default().size(Size::new(1200.0, 760.0)).title("RustBlock"),
         )
+        .on_event(move |event| {
+            // Quitting from the Dock or at shutdown does not ask the window.
+            if matches!(event, AppEvent::WillTerminate) {
+                last.get().map(app::App::may_leave);
+            }
+        })
         .run();
 }

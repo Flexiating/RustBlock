@@ -8,6 +8,8 @@ mod settings_page;
 mod sidebar;
 mod status_bar;
 mod tab_bar;
+#[cfg(test)]
+mod tests;
 mod widgets;
 
 use floem::event::EventPropagation;
@@ -103,7 +105,11 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
             }
         })
         .on_event_cont(listener::WindowGainedFocus, move |_, _| app.look_at_disk())
-        .on_event_cont(listener::WindowCloseRequested, move |_, _| app.leave())
+        .on_event_cont(listener::WindowCloseRequested, move |cx, _| {
+            if !app.may_leave() {
+                cx.prevent_default();
+            }
+        })
         .on_event_stop(listener::FileDragDrop, move |_, dropped| {
             for path in dropped.paths.iter() {
                 app.open(path);

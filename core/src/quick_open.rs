@@ -54,7 +54,7 @@ fn score(path: &str, typed: &[char]) -> Option<i32> {
     let name = letters.iter().rposition(|c| matches!(c, '/' | '\\')).map_or(0, |at| at + 1);
     // In the name alone if it fits there, else in the whole path.
     let from = |start: usize, bonus: i32| {
-        let mut total = bonus - i32::try_from(letters.len()).unwrap_or(i32::MAX / 2) / 4;
+        let mut total = bonus - i32::try_from(letters.len()).unwrap_or(i32::MAX / 2) / 8;
         let mut at = start;
         let mut last = None;
         for wanted in typed {

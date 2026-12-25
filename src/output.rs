@@ -113,8 +113,11 @@ pub fn output(app: App) -> impl IntoView {
     })
     .use_doc(Rc::new(OutputDocument { text: app.jobs.output.get_untracked(), app }))
     .read_only();
-    let editor = look(editor, app, WrapMethod::EditorWidth)
-        .editor_style(|s| s.hide_gutter(true).scroll_beyond_last_line(false));
+    let editor = look(editor, app, WrapMethod::EditorWidth).editor_style(|s| {
+        s.hide_gutter(true)
+            .current_line_color(floem::peniko::Color::TRANSPARENT)
+            .scroll_beyond_last_line(false)
+    });
     let ed = editor.editor().clone();
     calm_cursor(&ed);
     app.jobs.output_editor.set(Some(ed.clone()));

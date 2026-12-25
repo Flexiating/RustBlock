@@ -86,7 +86,7 @@ struct Inner {
 }
 
 /// A session to write, and whom to tell when that is done.
-struct Request(Session, Option<Sender<()>>);
+struct Request(Session, Option<Sender<bool>>);
 
 #[derive(Clone, Copy)]
 pub struct App {
@@ -556,14 +556,12 @@ impl App {
         }
     }
 
-    /// Writes the recovery file now, because the window closes.
-    pub fn keep_unsaved_now(self) {
-        if let Some(recovery) = &self.inner().recovery {
-            let (sender, done) = channel();
-            if recovery.send(Request(self.snapshot(), Some(sender))).is_ok() {
-                let _ = done.recv_timeout(Duration::from_secs(10));
-            }
-        }
+    /// Writes the recovery file now, because the window closes. Says whether that worked.
+    fn keep_unsaved_now(self) -> bool {
+        let Some(recovery) = &self.inner().recovery else { return false };
+        let (sender, done) = channel();
+        recovery.send(Request(self.snapshot(), Some(sender))).is_ok()
+            && done.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
     }
 
     fn restore(self, session: Session) {
@@ -675,16 +673,28 @@ impl App {
             Command::ZoomIn => self.zoom(1),
             Command::ZoomOut => self.zoom(-1),
             Command::Quit => {
-                self.leave();
-                Application::quit();
+                if self.may_leave() {
+                    Application::quit();
+                }
             }
         }
     }
 
-    /// What has to happen before the window goes.
-    pub fn leave(self) {
+    /// What has to happen before the window goes. Unsaved work is there again at the next start; if
+    /// it could not be kept, this asks and the window has to stay.
+    pub fn may_leave(self) -> bool {
+        let unsaved = self
+            .tabs
+            .with_untracked(|tabs| tabs.iter().find(|t| t.dirty.get_untracked()).map(|t| t.id));
+        if !self.keep_unsaved_now()
+            && let Some(id) = unsaved
+        {
+            self.overlay.set(None);
+            self.close(id);
+            return false;
+        }
         self.stop();
-        self.keep_unsaved_now();
+        true
     }
 
     pub fn zoom(self, step: isize) {
@@ -699,9 +709,9 @@ fn write_sessions(store: Store) -> Sender<Request> {
     let (sender, requests) = channel::<Request>();
     std::thread::spawn(move || {
         for Request(session, done) in requests {
-            let _ = store.save(&session);
+            let kept = store.save(&session).is_ok();
             if let Some(done) = done {
-                let _ = done.send(());
+                let _ = done.send(kept);
             }
         }
     });

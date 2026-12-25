@@ -70,7 +70,12 @@ pub fn compilers() -> impl Iterator<Item = Compiler> {
     let mut seen = std::collections::HashSet::new();
     places
         .into_iter()
-        .filter(move |p| p.is_file() && seen.insert(p.clone()))
+        .filter(move |p| {
+            // `/bin` is often another name of `/usr/bin`. The file itself may be a link on purpose.
+            let folder =
+                p.parent().and_then(|folder| folder.canonicalize().ok()).unwrap_or_default();
+            p.is_file() && seen.insert(folder.join(p.file_name().unwrap_or_default()))
+        })
         .filter_map(|p| probe(&p))
 }
 

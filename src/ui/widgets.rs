@@ -1,7 +1,10 @@
 //! Small pieces that several parts of the window use.
 
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 
+use floem::event::{EventCallbackConfig, EventPropagation, Phases};
+use floem::kurbo::Point;
 use floem::prelude::*;
 use floem::style::{CursorStyle, Style};
 
@@ -66,7 +69,7 @@ pub fn icon_button(
             s.color(if icon_on() { c.foreground } else { c.muted })
         }))
         .style(move |s| {
-            square(s, app.colours(), 32.0).apply_if(on(), |s| s.background(app.colours().surface_2))
+            square(s, app.colours(), 32.0).apply_if(on(), |s| s.background(app.colours().chosen))
         })
         .on_click(move |_| app.run(command));
     hint(app, button, move || format!("{}  {}", app.t(command.text()), command.keys()))
@@ -169,7 +172,7 @@ pub fn choices<T: PartialEq + Copy + 'static>(
                     .border_radius(4.0)
                     .cursor(CursorStyle::Pointer);
                 if chosen() == value {
-                    s.background(c.surface_2).color(c.primary)
+                    s.background(c.chosen).color(c.primary)
                 } else {
                     s.color(c.muted).hover(|s| s.color(c.foreground))
                 }
@@ -214,24 +217,39 @@ pub fn tick_box(
         .on_click(move |_| change(!on()))
 }
 
+/// Lets `take` see each key before the views inside `view` do: a text field keeps Enter and Escape
+/// for itself. The key goes no further when `take` says that it used it.
+pub fn keys_first(view: Stack, take: impl Fn(&Key, Modifiers) -> bool + 'static) -> Stack {
+    let config = EventCallbackConfig { phases: Phases::CAPTURE };
+    view.on_event_with_config(listener::KeyDown, config, move |_, press| {
+        if take(&press.key, press.modifiers) {
+            EventPropagation::Stop
+        } else {
+            EventPropagation::Continue
+        }
+    })
+}
+
 /// The dark layer over the window, with `content` on it. A click beside it closes it.
 pub fn over_window(app: App, content: impl IntoView + 'static, from_top: bool) -> impl IntoView {
     let shade = Empty::new()
         .style(move |s| s.absolute().inset(0.0).background(app.colours().shade))
         .on_click(move |_| app.close_overlay());
-    Stack::vertical()
+    let layer = Stack::vertical()
         .children((shade, content))
         .style(move |s| {
             let s = s.fixed().inset(0.0).size_full().items_center();
             if from_top { s.padding_top(64.0) } else { s.justify_center() }
         })
-        .on_event(listener::KeyDown, move |_, press| {
-            if press.key == Key::Named(NamedKey::Escape) {
-                app.close_overlay();
-            }
-            // Nothing reaches the window behind.
-            floem::event::EventPropagation::Stop
-        })
+        // Nothing reaches the window behind.
+        .on_event_stop(listener::KeyDown, |_, _| {});
+    keys_first(layer, move |key, _| {
+        let escape = *key == Key::Named(NamedKey::Escape);
+        if escape {
+            app.close_overlay();
+        }
+        escape
+    })
 }
 
 /// The look of a box that lies over the window.
@@ -239,32 +257,44 @@ pub fn box_look(s: Style, c: &'static Palette) -> Style {
     s.background(c.surface).border(1.0).border_color(c.border).border_radius(12.0)
 }
 
-/// A line between two parts that can be dragged. `drag` gets how far, to the right or down.
-pub fn divider(app: App, vertical: bool, drag: impl Fn(f64) + 'static) -> impl IntoView {
-    let held = RwSignal::new(false);
-    Empty::new()
-        .style(move |s| {
-            let c = app.colours();
-            let s = if vertical {
-                s.width(4.0).height_full().cursor(CursorStyle::ColResize)
-            } else {
-                s.height(4.0).width_full().cursor(CursorStyle::RowResize)
-            };
-            s.flex_shrink(0.0)
-                .hover(|s| s.background(c.border))
-                .apply_if(held.get(), |s| s.background(c.border))
-        })
-        .on_event_stop(listener::PointerDown, move |cx, press| {
-            if let Some(id) = press.pointer.pointer_id {
-                cx.request_pointer_capture(id);
-            }
-            held.set(true);
-        })
-        .on_event_stop(listener::PointerMove, move |_, moved| {
-            if held.get_untracked() {
-                let at = moved.current.logical_point();
-                drag(if vertical { at.x - 2.0 } else { at.y - 2.0 });
-            }
-        })
-        .on_event_stop(listener::PointerUp, move |_, _| held.set(false))
+/// A line between two parts that can be dragged to change `size`, which grows to the right, or up.
+pub fn divider(
+    app: App,
+    vertical: bool,
+    size: RwSignal<f64>,
+    limits: RangeInclusive<f64>,
+) -> impl IntoView {
+    // Where the pointer and the size were when the drag began.
+    let held = RwSignal::new(None::<(f64, f64)>);
+    let line = Empty::new();
+    let id = line.view_id();
+    // In the window, because the line itself moves.
+    let place = move |local: Point| {
+        let at = id.visual_transform() * local;
+        if vertical { at.x } else { -at.y }
+    };
+    line.style(move |s| {
+        let c = app.colours();
+        let s = if vertical {
+            s.width(4.0).height_full().cursor(CursorStyle::ColResize)
+        } else {
+            s.height(4.0).width_full().cursor(CursorStyle::RowResize)
+        };
+        s.flex_shrink(0.0)
+            .hover(|s| s.background(c.border))
+            .apply_if(held.get().is_some(), |s| s.background(c.border))
+    })
+    .on_event_stop(listener::PointerDown, move |cx, press| {
+        if let Some(id) = press.pointer.pointer_id {
+            cx.request_pointer_capture(id);
+        }
+        held.set(Some((place(press.state.logical_point()), size.get_untracked())));
+    })
+    .on_event_stop(listener::PointerMove, move |_, moved| {
+        if let Some((from, was)) = held.get_untracked() {
+            let by = place(moved.current.logical_point()) - from;
+            size.set((was + by).clamp(*limits.start(), *limits.end()));
+        }
+    })
+    .on_event_stop(listener::PointerUp, move |_, _| held.set(None))
 }
