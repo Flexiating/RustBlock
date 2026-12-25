@@ -266,6 +266,39 @@ pub fn opens(
     })
 }
 
+/// A box that shows what is chosen and opens a menu to choose something else.
+pub fn choice_box(
+    app: App,
+    owner: Owner,
+    width: f64,
+    text: impl Fn() -> String + 'static,
+    items: impl Fn() -> Vec<Item> + 'static,
+) -> Stack {
+    let text =
+        Label::new(text).style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).text_ellipsis());
+    let view = Stack::horizontal()
+        .children((
+            text,
+            icon(icons::CHEVRON_DOWN, 14.0).style(move |s| s.color(app.colours().muted)),
+        ))
+        .style(move |s| {
+            let c = app.colours();
+            s.width(width)
+                .height(26.0)
+                .flex_shrink(0.0)
+                .items_center()
+                .gap(4.0)
+                .padding_horiz(8.0)
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(c.border)
+                .background(c.background)
+                .cursor(CursorStyle::Pointer)
+                .hover(|s| s.border_color(c.muted))
+        });
+    opens(app, view, owner, width, items)
+}
+
 /// The open menu, over everything else.
 pub fn drop_down(app: App) -> impl IntoView {
     let menus = app.menus;
