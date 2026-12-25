@@ -26,13 +26,14 @@ pub fn dialog(app: App, content: Dialog) -> impl IntoView {
             Stack::horizontal().children(buttons).style(|s| s.gap(8.0).margin_top(24.0)),
         ))
         .style(move |s| box_look(s, app.colours()).width(448.0).padding(24.0).keyboard_navigable())
-        .on_event_stop(listener::KeyDown, move |_, press| match press.key {
-            Key::Named(NamedKey::Enter) => {
-                if let Some(action) = &first {
-                    choose(&**action);
-                }
+        .on_event_stop(listener::KeyDown, move |cx, press| {
+            // A button that has the keyboard takes Enter itself.
+            if cx.phase.is_target()
+                && press.key == Key::Named(NamedKey::Enter)
+                && let Some(action) = &first
+            {
+                choose(&**action);
             }
-            _ => {}
         });
     let id = content.id();
     Timer::next_frame(move || id.request_focus());
