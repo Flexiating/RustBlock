@@ -23,6 +23,15 @@ The same file and window size. Mac is macOS 27 on an M5. Windows is Windows 11 f
 
 On a Mac without a graphics card the resident memory is above the 150 MB target; macOS itself counts 107 MB for the app there.
 
+## A program that prints without end
+
+One run each at commit `8988a79`, 35 seconds of a loop that prints a number per line. Before it, memory grew by about 1.1 MB per second.
+
+| | Linux | Mac |
+|---|---|---|
+| Memory, level all the time | 39 MB | about 118 MB |
+| Processor, of one core | not measured | 76% |
+
 ## Not checked yet
 
 - A real slow computer, and a real Windows PC.
