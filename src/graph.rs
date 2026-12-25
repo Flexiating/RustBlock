@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use floem::prelude::*;
 use floem::{FileDialog, FileSpec, ViewId};
@@ -80,12 +80,21 @@ struct Inner {
     loaded: Cell<bool>,
     heat: Cell<f64>,
     runs: Cell<bool>,
+    /// When the layout last moved.
+    moved_at: Cell<Option<Instant>>,
     held: Cell<Option<usize>>,
     save_waits: Cell<bool>,
     /// While it runs, the next letter belongs to the same step to undo.
     burst: Cell<Option<Timer>>,
     playing: Cell<Option<Timer>>,
     saying: Cell<Option<Timer>>,
+}
+
+/// How far the layout goes for the next picture. Where drawing takes long, there are fewer pictures
+/// and not a longer wait.
+fn steps(since_last: Option<Duration>) -> usize {
+    let pictures = since_last.unwrap_or(PICTURE).div_duration_f64(PICTURE);
+    (pictures.round() as usize).clamp(1, 5) * 2
 }
 
 /// A timer goes on when it is only forgotten.
@@ -581,6 +590,7 @@ impl GraphTab {
         }
         inner.heat.set(inner.heat.get().max(heat));
         if !inner.runs.replace(true) {
+            inner.moved_at.set(None);
             Timer::after(PICTURE, move || self.move_on());
         }
     }
@@ -593,8 +603,10 @@ impl GraphTab {
         let inner = self.inner();
         let held = inner.held.get();
         let mut moved = 0.0;
+        let last = inner.moved_at.replace(Some(Instant::now()));
         // Closed while it ran, it finishes at once.
-        let steps = if self.open.get_untracked() { 2 } else { 300 };
+        let open = self.open.get_untracked();
+        let steps = if open { steps(last.map(|at| at.elapsed())) } else { 300 };
         self.graph.update(|graph| {
             for _ in 0..steps {
                 let least = if held.is_some() { 0.15 } else { 0.0 };
@@ -608,7 +620,7 @@ impl GraphTab {
                 }
             }
         });
-        if moved < STILL || inner.heat.get() < COLD || steps > 2 {
+        if moved < STILL || inner.heat.get() < COLD || !open {
             inner.heat.set(0.0);
             inner.runs.set(false);
         } else {
@@ -957,6 +969,15 @@ pub fn fault_text(app: App, fault: &Fault) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_drawing_makes_fewer_pictures_and_no_longer_wait() {
+        assert_eq!(steps(None), 2);
+        assert_eq!(steps(Some(Duration::ZERO)), 2);
+        assert_eq!(steps(Some(Duration::from_millis(40))), 2);
+        assert_eq!(steps(Some(Duration::from_millis(100))), 6);
+        assert_eq!(steps(Some(Duration::from_secs(60))), 10);
+    }
 
     #[test]
     fn a_picture_has_the_names_in_it() {
