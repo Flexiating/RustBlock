@@ -7,6 +7,7 @@ use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::Point;
 use floem::prelude::*;
 use floem::style::{CursorStyle, SelectionColor, Style};
+use floem::unit::LengthAuto;
 
 use super::icons;
 use crate::app::App;
@@ -142,7 +143,7 @@ pub fn button_look(s: Style, c: &'static Palette, main: bool) -> Style {
     let (back, front, over) = if main {
         (c.primary, c.on_primary, c.primary.multiply_alpha(0.85))
     } else {
-        (c.surface_2, c.foreground, c.border)
+        (c.bar, c.foreground, c.chosen)
     };
     s.height(28.0)
         .padding_horiz(12.0)
@@ -228,7 +229,17 @@ pub fn tick_box<T: std::fmt::Display + 'static>(
     text: impl Fn() -> T + 'static,
     on: impl Fn() -> bool + Copy + 'static,
     change: impl Fn(bool) + 'static,
-) -> impl IntoView {
+) -> Stack {
+    tick_row(app, Label::new(text), on, change)
+}
+
+/// A box to tick, with anything beside it.
+pub fn tick_row(
+    app: App,
+    content: impl IntoView + 'static,
+    on: impl Fn() -> bool + Copy + 'static,
+    change: impl Fn(bool) + 'static,
+) -> Stack {
     let mark = Stack::new()
         .children(
             icon(icons::CHECK, 12.0)
@@ -245,7 +256,7 @@ pub fn tick_box<T: std::fmt::Display + 'static>(
             }
         });
     Stack::horizontal()
-        .children((mark, Label::new(text)))
+        .children((mark, content))
         .style(|s| s.items_center().gap(8.0).height(28.0).cursor(CursorStyle::Pointer))
         .on_click(move |_| change(!on()))
 }
@@ -320,12 +331,16 @@ pub fn divider(
     };
     line.style(move |s| {
         let c = app.colours();
-        let s = if edge != Edge::Top {
-            s.width(4.0).height_full().cursor(CursorStyle::ColResize)
-        } else {
-            s.height(4.0).width_full().cursor(CursorStyle::RowResize)
+        // Over the edge of the part, whose content goes on under it.
+        let s = s.absolute().inset(0.0).z_index(1);
+        let s = match edge {
+            Edge::Left => s.width(4.0).inset_right(LengthAuto::Auto),
+            Edge::Right => s.width(4.0).inset_left(LengthAuto::Auto),
+            Edge::Top => s.height(4.0).inset_bottom(LengthAuto::Auto),
         };
-        s.flex_shrink(0.0)
+        let across =
+            if edge == Edge::Top { CursorStyle::RowResize } else { CursorStyle::ColResize };
+        s.cursor(across)
             .hover(|s| s.background(c.border))
             .apply_if(held.get().is_some(), |s| s.background(c.border))
     })

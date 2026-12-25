@@ -13,14 +13,16 @@ use rustblock_core::compile::{self, System};
 use rustblock_core::settings::{CompilerSettings, Optimisation, Settings, Standard, UiLanguage};
 use rustblock_core::toolchain::{Compiler, Family};
 
-use super::icons;
+use super::drop_down::{Item, Owner, opens};
 use super::status_bar::language_name;
 use super::widgets::{
-    Name, box_look, choices, field, over_window, pane_tab, pane_tabs, small_button, text_button,
-    tick_box,
+    Name, box_look, choices, field, icon, over_window, pane_tab, pane_tabs, small_button,
+    text_button, tick_row,
 };
+use super::{LOGO_SMALL, icons};
 use crate::app::{App, Section};
 use crate::editor::CODE_FONT;
+use crate::jobs::compiler_name;
 use crate::texts::{self, Text, fill};
 
 /// The tabs of the compiler's page.
@@ -37,37 +39,44 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
     let tab = if first == Section::Toolchain { Tab::Toolchain } else { Tab::Flags };
     let tab = RwSignal::new(tab);
     let now = RwSignal::new(if first == Section::Toolchain { Section::Compiler } else { first });
+    // In the order and the look of Code::Blocks.
     let sections = [
-        (Section::Environment, texts::S_ENVIRONMENT),
-        (Section::Editor, texts::S_EDITOR),
-        (Section::Compiler, texts::S_COMPILER),
-        (Section::Debugger, texts::S_DEBUGGER),
-        (Section::Tests, texts::TESTS),
+        (Section::Compiler, texts::S_COMPILER, icons::SETTINGS),
+        (Section::Editor, texts::S_EDITOR, icons::CODE),
+        (Section::Debugger, texts::S_DEBUGGER, icons::BUG),
+        (Section::Tests, texts::TESTS, icons::TESTS),
+        (Section::Environment, texts::S_ENVIRONMENT, icons::MONITOR),
     ];
-    let list = sections.map(|(section, text)| {
-        Label::new(move || app.t(text))
+    let list = sections.map(|(section, text, svg)| {
+        let on = move || now.get() == section;
+        let mark = icon(svg, 26.0).style(move |s| {
+            let c = app.colours();
+            s.color(if on() { c.primary } else { c.muted })
+        });
+        Stack::vertical()
+            .children((mark, Label::new(move || app.t(text))))
             .style(move |s| {
                 let c = app.colours();
                 s.width_full()
-                    .height(32.0)
                     .items_center()
-                    .padding_horiz(12.0)
-                    .border_radius(6.0)
+                    .gap(6.0)
+                    .padding_vert(12.0)
                     .cursor(CursorStyle::Pointer)
                     .hover(|s| s.background(c.hover))
-                    .apply_if(now.get() == section, |s| s.background(c.chosen).color(c.primary))
+                    .apply_if(on(), |s| s.background(c.chosen))
             })
             .on_click(move |_| now.set(section))
     });
-    let list = Stack::vertical().children(list).style(move |s| {
-        s.width(160.0)
-            .height_full()
-            .flex_shrink(0.0)
-            .gap(2.0)
-            .padding(8.0)
-            .border_right(1.0)
-            .border_color(app.colours().border)
-    });
+    let list =
+        Scroll::new(Stack::vertical().children(list).style(|s| s.width_full())).style(move |s| {
+            let c = app.colours();
+            s.width(116.0)
+                .height_full()
+                .flex_shrink(0.0)
+                .background(c.background)
+                .border_right(1.0)
+                .border_color(c.border)
+        });
     let page = Stack::new()
         .children(move || {
             vec![match now.get() {
@@ -79,35 +88,49 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
             }]
         })
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
+    let name = move || {
+        app.t(match now.get() {
+            Section::Compiler | Section::Toolchain => texts::T_COMPILER,
+            Section::Editor => texts::T_EDITOR,
+            Section::Debugger => texts::T_DEBUGGER,
+            Section::Tests => texts::TESTS,
+            Section::Environment => texts::T_ENVIRONMENT,
+        })
+    };
     let title = Stack::horizontal()
         .children((
-            Label::new(move || app.t(texts::SETTINGS)).style(|s| s.font_size(16.0).flex_grow(1.0)),
+            Svg::new(LOGO_SMALL)
+                .style(move |s| s.size(16.0, 15.0).flex_shrink(0.0).color(app.colours().logo)),
+            Label::new(name).style(|s| s.flex_grow(1.0)),
             small_button(app, icons::CLOSE, texts::CLOSE, move || app.close_overlay()),
         ))
         .style(move |s| {
+            let c = app.colours();
             s.width_full()
-                .flex_shrink(0.0)
-                .items_center()
-                .padding_horiz(20.0)
-                .height(48.0)
-                .border_bottom(1.0)
-                .border_color(app.colours().border)
-        });
-    let buttons = Stack::horizontal()
-        .children((
-            text_button(app, texts::SET_DEFAULTS, false, move || restore(app))
-                .style(move |s| s.apply_if(now.get() != Section::Compiler, |s| s.hide())),
-            Empty::new().style(|s| s.flex_grow(1.0)),
-            text_button(app, texts::OK, true, move || app.accept_settings()),
-            text_button(app, texts::CANCEL, false, move || app.close_overlay()),
-        ))
-        .style(move |s| {
-            s.width_full()
+                .height(34.0)
                 .flex_shrink(0.0)
                 .items_center()
                 .gap(8.0)
-                .padding_horiz(20.0)
-                .height(56.0)
+                .padding_left(12.0)
+                .padding_right(6.0)
+                .background(c.bar)
+                .border_bottom(1.0)
+                .border_color(c.border)
+        });
+    let wide = |s: Style| s.height(30.0).min_width(84.0);
+    let buttons = Stack::horizontal()
+        .children((
+            text_button(app, texts::OK, true, move || app.accept_settings()).style(wide),
+            text_button(app, texts::S_CANCEL, false, move || app.close_overlay()).style(wide),
+        ))
+        .style(move |s| {
+            s.width_full()
+                .height(50.0)
+                .flex_shrink(0.0)
+                .items_center()
+                .justify_end()
+                .gap(8.0)
+                .padding_horiz(16.0)
                 .border_top(1.0)
                 .border_color(app.colours().border)
         });
@@ -118,9 +141,11 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
         .children((title, middle, buttons))
         .style(move |s| {
             box_look(s, app.colours())
-                .width(760.0)
+                .background(app.colours().sidebar)
+                .border_radius(6.0)
+                .width(820.0)
                 .max_width(96.pct())
-                .height(560.0)
+                .height(704.0)
                 .max_height(96.pct())
                 .keyboard_navigable()
         })
@@ -228,28 +253,52 @@ fn compiler(app: App, now: RwSignal<Tab>) -> impl IntoView {
     let title = move |tab: Tab, text: Text| {
         pane_tab(app, move || app.t(text).into(), move || now.get() == tab, move || now.set(tab))
     };
-    let tabs = pane_tabs(
+    // The first of the outer tabs has tabs of its own.
+    let has_flags = move || matches!(now.get(), Tab::Flags | Tab::Other | Tab::Defines);
+    let flag_tab = pane_tab(
+        app,
+        move || app.t(texts::T_COMPILER).into(),
+        has_flags,
+        move || {
+            if !Effect::untrack(has_flags) {
+                now.set(Tab::Flags);
+            }
+        },
+    );
+    let outer = pane_tabs(
         app,
         Stack::horizontal().children((
-            title(Tab::Flags, texts::FLAGS),
-            title(Tab::Other, texts::OTHER_OPTIONS),
-            title(Tab::Defines, texts::DEFINES),
+            flag_tab,
             title(Tab::Linker, texts::LINKER),
             title(Tab::Toolchain, texts::TOOLCHAIN),
         )),
     );
+    let inner = Stack::new()
+        .children(pane_tabs(
+            app,
+            Stack::horizontal().children((
+                title(Tab::Flags, texts::FLAGS),
+                title(Tab::Other, texts::OTHER_OPTIONS),
+                title(Tab::Defines, texts::DEFINES),
+            )),
+        ))
+        .style(move |s| {
+            s.width_full()
+                .flex_shrink(0.0)
+                .padding_horiz(8.0)
+                .padding_top(8.0)
+                .apply_if(!has_flags(), |s| s.hide())
+        });
     let content = Stack::new()
         .children(move || {
             vec![match now.get() {
                 Tab::Flags => flags(app).into_any(),
                 Tab::Other => page((
-                    Label::new(move || app.t(texts::SET_OTHER)),
                     options(app, "-march=native", |s| &s.extra, |s| &mut s.extra),
                     hint(app, texts::SET_OTHER_HINT),
                 ))
                 .into_any(),
                 Tab::Defines => page((
-                    Label::new(move || app.t(texts::DEFINES)),
                     options(app, "LOCAL DEBUG=1", |s| &s.defines, |s| &mut s.defines),
                     hint(app, texts::SET_DEFINES_HINT),
                 ))
@@ -259,35 +308,102 @@ fn compiler(app: App, now: RwSignal<Tab>) -> impl IntoView {
             }]
         })
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0));
-    let command = Stack::vertical()
+    let tabs = Stack::vertical().children((outer, inner, content)).style(move |s| {
+        let c = app.colours();
+        s.width_full()
+            .flex_grow(1.0)
+            .flex_basis(0.0)
+            .min_height(0.0)
+            .background(c.background)
+            .border(1.0)
+            .border_color(c.border)
+    });
+    let selected = Stack::horizontal()
         .children((
-            Label::new(move || app.t(texts::SET_COMMAND))
-                .style(move |s| s.color(app.colours().muted)),
+            Label::new(move || app.t(texts::SELECTED_COMPILER)).style(|s| s.flex_shrink(0.0)),
+            selected_compiler(app),
+            text_button(app, texts::SET_DEFAULTS, false, move || restore(app)),
+        ))
+        .style(|s| s.width_full().flex_shrink(0.0).items_center().gap(8.0));
+    Stack::vertical()
+        .children((
+            Label::new(move || app.t(texts::GLOBAL_COMPILER)).style(|s| s.font_size(16.0)),
+            selected,
+            tabs,
             command(app),
         ))
+        .style(|s| s.size_full().padding_vert(14.0).padding_horiz(16.0).gap(10.0))
+}
+
+/// The compiler in one line, which opens the others.
+fn selected_compiler(app: App) -> impl IntoView {
+    const WIDTH: f64 = 300.0;
+    let name = Label::new(move || match app.draft.with(|s| s.compiler.compiler.clone()) {
+        Some(path) => shortened(&path),
+        None => {
+            let version = app.tools.get().unwrap_or_default().compilers.into_iter().next();
+            automatic(app, version)
+        }
+    });
+    let view = Stack::horizontal()
+        .children((
+            name.style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).text_ellipsis()),
+            icon(icons::CHEVRON_DOWN, 14.0).style(move |s| s.color(app.colours().muted)),
+        ))
         .style(move |s| {
-            s.width_full()
-                .flex_shrink(0.0)
+            let c = app.colours();
+            s.width(WIDTH)
+                .height(28.0)
+                .min_width(0.0)
+                .items_center()
                 .gap(8.0)
-                .padding_horiz(20.0)
-                .padding_vert(12.0)
-                .border_top(1.0)
-                .border_color(app.colours().border)
+                .padding_horiz(8.0)
+                .background(c.background)
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(c.border)
+                .cursor(CursorStyle::Pointer)
+                .hover(|s| s.border_color(c.muted))
         });
-    Stack::vertical().children((tabs, content, command)).style(|s| s.size_full())
+    opens(app, view, Owner::Compiler, WIDTH, move || {
+        let compilers = app.tools.get().unwrap_or_default().compilers;
+        let chosen = app.draft.with(|s| s.compiler.compiler.clone());
+        let first = automatic(app, compilers.first().cloned());
+        let mut items = vec![Item::choice(first, chosen.is_none(), move || {
+            app.draft.update(|s| s.compiler.compiler = None);
+        })];
+        items.extend(compilers.into_iter().map(|compiler| {
+            let path = compiler.path;
+            Item::choice(shortened(&path), chosen.as_ref() == Some(&path), move || {
+                app.draft.update(|s| s.compiler.compiler = Some(path.clone()));
+            })
+        }));
+        items
+    })
+}
+
+fn automatic(app: App, compiler: Option<Compiler>) -> String {
+    let name = app.t(texts::SET_COMPILER_DEFAULT);
+    match compiler {
+        Some(compiler) => {
+            format!(
+                "{} {} ({})",
+                compiler_name(compiler.family),
+                compiler.major,
+                name.to_lowercase()
+            )
+        }
+        None => name.into(),
+    }
 }
 
 fn flags(app: App) -> impl IntoView {
-    let group = move |text: Text| {
-        Label::new(move || app.t(text)).style(move |s| {
-            s.height(28.0).items_center().margin_top(4.0).color(app.colours().muted)
-        })
-    };
     let standard = |v: Standard| {
         // Another choice takes this one back, so a click on it does nothing.
         tick(
             app,
-            move || fill(app.t(texts::F_FOLLOW), &[v.name(), v.flag()]),
+            move || fill(app.t(texts::F_FOLLOW), &[v.name()]),
+            v.flag(),
             move |s| s.standard == v,
             move |s, _| s.standard = v,
         )
@@ -300,41 +416,81 @@ fn flags(app: App) -> impl IntoView {
             Optimisation::O3 => texts::F_O3,
             Optimisation::Ofast => texts::F_OFAST,
         };
+        let name = move || app.t(text).into();
+        tick(app, name, v.flag(), move |s| s.optimisation == v, move |s, _| s.optimisation = v)
+    };
+    let warnings = Stack::vertical().children((
+        tick(app, move || app.t(texts::F_WALL).into(), "-Wall", |s| s.wall, |s, on| s.wall = on),
         tick(
             app,
-            move || app.t(text).into(),
-            move |s| s.optimisation == v,
-            move |s, _| s.optimisation = v,
-        )
+            move || app.t(texts::F_WEXTRA).into(),
+            "-Wextra",
+            |s| s.wextra,
+            |s, on| s.wextra = on,
+        ),
+        tick(
+            app,
+            move || app.t(texts::F_WSHADOW).into(),
+            "-Wshadow",
+            |s| s.wshadow,
+            |s, on| s.wshadow = on,
+        ),
+    ));
+    let all = Stack::vertical().children((
+        group(app, texts::F_GENERAL, Stack::vertical().children(Standard::ALL.map(standard))),
+        group(app, texts::F_WARNINGS, warnings),
+        group(
+            app,
+            texts::F_OPTIMISATION,
+            Stack::vertical().children(Optimisation::ALL.map(optimisation)),
+        ),
+    ));
+    Scroll::new(all.style(|s| s.width_full().padding_horiz(8.0))).style(|s| s.size_full())
+}
+
+/// Options under a name that folds them.
+fn group(app: App, text: Text, content: Stack) -> impl IntoView {
+    let open = RwSignal::new(true);
+    let arrow = move |svg, when_open: bool| {
+        icon(svg, 13.0).style(move |s| {
+            s.color(app.colours().muted).apply_if(open.get() != when_open, |s| s.hide())
+        })
     };
-    page((
-        group(texts::F_STANDARD),
-        Stack::vertical().children(Standard::ALL.map(standard)),
-        group(texts::F_WARNINGS),
-        Stack::vertical().children((
-            tick(app, move || app.t(texts::F_WALL).into(), |s| s.wall, |s, on| s.wall = on),
-            tick(app, move || app.t(texts::F_WEXTRA).into(), |s| s.wextra, |s, on| s.wextra = on),
-            tick(
-                app,
-                move || app.t(texts::F_WSHADOW).into(),
-                |s| s.wshadow,
-                |s, on| s.wshadow = on,
-            ),
-        )),
-        group(texts::F_OPTIMISATION),
-        Stack::vertical().children(Optimisation::ALL.map(optimisation)),
-    ))
-    .style(|s| s.padding_vert(0.0))
+    let head = Stack::horizontal()
+        .children((
+            arrow(icons::CHEVRON_RIGHT, false),
+            arrow(icons::CHEVRON_DOWN, true),
+            Label::new(move || app.t(text)),
+        ))
+        .style(move |s| {
+            s.width_full()
+                .height(26.0)
+                .items_center()
+                .gap(6.0)
+                .padding_horiz(8.0)
+                .background(app.colours().bar)
+                .cursor(CursorStyle::Pointer)
+        })
+        .on_click(move |_| open.update(|open| *open = !*open));
+    let content = content
+        .style(move |s| s.width_full().padding_left(24.0).apply_if(!open.get(), |s| s.hide()));
+    Stack::vertical().children((head, content)).style(|s| s.width_full())
 }
 
 fn tick(
     app: App,
     text: impl Fn() -> String + 'static,
+    flag: &'static str,
     on: impl Fn(&CompilerSettings) -> bool + Copy + 'static,
     change: impl Fn(&mut CompilerSettings, bool) + 'static,
 ) -> impl IntoView {
     let on = move || app.draft.with(|s| on(&s.compiler));
-    tick_box(app, text, on, move |on| app.draft.update(|s| change(&mut s.compiler, on)))
+    let flag = Label::new(format!("[{flag}]"))
+        .style(move |s| s.font_family(CODE_FONT.to_string()).color(app.colours().muted));
+    let text =
+        Stack::horizontal().children((Label::new(text), flag)).style(|s| s.items_center().gap(8.0));
+    tick_row(app, text, on, move |on| app.draft.update(|s| change(&mut s.compiler, on)))
+        .style(|s| s.height(25.0))
 }
 
 fn linker(app: App) -> impl IntoView {
@@ -551,7 +707,8 @@ fn code_box(s: Style, app: App) -> Style {
     let c = app.colours();
     s.width_full()
         .font_family(CODE_FONT.to_string())
-        .padding(8.0)
+        .padding_vert(8.0)
+        .padding_horiz(10.0)
         .border_radius(6.0)
         .background(c.background)
         .border(1.0)
@@ -594,9 +751,12 @@ fn command(app: App) -> impl IntoView {
         });
         compile::display(&compiler.path, &arguments)
     };
-    Label::new(text).style(move |s| {
-        code_box(s, app)
-            .font_size(12.0)
+    let title = Label::new(move || app.t(texts::SET_COMMAND))
+        .style(move |s| s.flex_shrink(0.0).line_height(1.5).color(app.colours().muted));
+    let text = Label::new(text).style(|s| {
+        s.flex_grow(1.0)
+            .flex_basis(0.0)
+            .min_width(0.0)
             .line_height(1.5)
             .text_overflow(TextOverflow::Wrap {
                 // A path can be longer than the line.
@@ -604,5 +764,8 @@ fn command(app: App) -> impl IntoView {
                 word_break: WordBreak::Normal,
             })
             .selectable(true)
-    })
+    });
+    Stack::horizontal()
+        .children((title, text))
+        .style(move |s| code_box(s, app).flex_shrink(0.0).gap(8.0))
 }

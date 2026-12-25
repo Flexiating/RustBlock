@@ -12,7 +12,8 @@ use rustblock_core::samples::Verdict;
 use rustblock_core::session::Store;
 use tempfile::TempDir;
 
-use super::window_view;
+use super::drop_down::Owner;
+use super::{menu_bar, window_view};
 use crate::app::{App, Overlay, Panel, Section};
 use crate::commands::Command;
 use crate::jobs::Status;
@@ -21,6 +22,9 @@ use crate::tab::Tab;
 
 const MAIN: Modifiers =
     if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL };
+
+/// Where the toolbar begins, under the menu bar.
+const TOP: f64 = if menu_bar::HERE { menu_bar::HEIGHT } else { 0.0 };
 
 struct Page {
     window: HeadlessHarness,
@@ -846,12 +850,12 @@ fn the_toolbar_stays_in_the_window() {
         page.window.set_size(width, 700.0);
         page.step();
         let light = page.app.settings.with_untracked(|s| s.light);
-        page.window.click(width - 20.0, 19.0);
+        page.window.click(width - 20.0, TOP + 19.0);
         page.step();
         assert_ne!(page.app.settings.with_untracked(|s| s.light), light, "{width}");
     }
     // The first button.
-    page.window.click(20.0, 19.0);
+    page.window.click(20.0, TOP + 19.0);
     page.step();
     assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
 }
@@ -860,7 +864,7 @@ fn the_toolbar_stays_in_the_window() {
 fn the_open_files_are_in_the_management() {
     let (mut page, one) = Page::with("a.cpp", "");
     let two = page.open("b.cpp", "");
-    let (tabs, first) = (38.0 + 26.0 + 14.0, 38.0 + 26.0 + 28.0 + 14.0);
+    let (tabs, first) = (TOP + 38.0 + 26.0 + 14.0, TOP + 38.0 + 26.0 + 28.0 + 14.0);
     page.window.click(90.0, tabs);
     page.step();
     page.window.click(60.0, first);
@@ -991,7 +995,7 @@ fn an_unfinished_number_keeps_the_old_one() {
         }
     };
     // In the only field, which is in the first row of the page.
-    page.window.click(620.0, 176.0);
+    page.window.click(520.0, 90.0);
     clear(&mut page);
     page.write("2,5");
     assert_eq!(limit(&page), 2500);
@@ -1014,4 +1018,96 @@ fn an_unfinished_number_keeps_the_old_one() {
     page.step();
     assert!(page.overlay().is_none());
     assert_eq!(page.app.settings.with_untracked(|s| s.time_limit_ms), 1000);
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "the menus are at the top of the screen")]
+fn the_menus_of_the_window_work_with_the_pointer_and_the_keys() {
+    let (mut page, tab) = Page::with("bai1.cpp", "int main() {}");
+    let open = |page: &Page| Effect::untrack(|| page.app.menus.owner());
+
+    // File, New file.
+    page.window.click(24.0, 13.0);
+    page.step();
+    assert_eq!(open(&page), Some(Owner::Bar(0)));
+    page.window.click(60.0, 26.0 + 4.0 + 13.0);
+    page.step();
+    assert_eq!(open(&page), None);
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
+    page.app.activate(tab.id);
+    page.step();
+
+    // The code has the keyboard again.
+    page.window.click(24.0, 13.0);
+    page.window.click(700.0, 300.0);
+    page.step();
+    page.write("x");
+    assert_eq!(tab.text().to_string(), "xint main() {}");
+    page.app.run(Command::Undo);
+    page.step();
+
+    // Unless the command gives it to something else: Search, Find.
+    page.window.click(162.0, 13.0);
+    page.window.click(200.0, 26.0 + 4.0 + 13.0);
+    page.step();
+    page.write("main");
+    assert_eq!(page.app.find.wanted.get_untracked(), "main");
+    page.key(NamedKey::Escape, Modifiers::empty());
+
+    // With one open, pointing at the next opens that. A click beside it closes it.
+    page.window.click(24.0, 13.0);
+    page.window.pointer_move(60.0, 13.0);
+    page.step();
+    assert_eq!(open(&page), Some(Owner::Bar(1)));
+    page.window.click(700.0, 300.0);
+    page.step();
+    assert_eq!(open(&page), None);
+
+    // Alt with a letter opens it and types nothing. The arrows go to the next menu and its rows.
+    let letter = |page: &mut Page, letter: &str, held| {
+        page.window.key_press(Key::Character(letter.into()), Code::Unidentified, held);
+        page.step();
+    };
+    let none = Modifiers::empty();
+    letter(&mut page, "v", Modifiers::ALT);
+    assert_eq!(open(&page), Some(Owner::Bar(2)));
+    page.key(NamedKey::ArrowRight, none);
+    assert_eq!(open(&page), Some(Owner::Bar(3)));
+    page.key(NamedKey::Escape, none);
+    assert_eq!(open(&page), None);
+    letter(&mut page, "v", Modifiers::ALT);
+    page.key(NamedKey::ArrowDown, none);
+    page.key(NamedKey::Enter, none);
+    assert!(!page.app.logs.get_untracked());
+    assert_eq!(tab.text().to_string(), "int main() {}");
+
+    // R is Search, S the settings. Then a letter goes to the row that starts with it.
+    letter(&mut page, "s", Modifiers::ALT);
+    letter(&mut page, "d", none);
+    assert!(matches!(page.app.overlay.get_untracked(), Some(Overlay::Settings(Section::Debugger))));
+    letter(&mut page, "r", Modifiers::ALT);
+    assert_eq!(open(&page), None, "not over a dialog");
+    page.key(NamedKey::Escape, none);
+
+    // Another command closes the menu and still works.
+    letter(&mut page, "f", Modifiers::ALT);
+    page.command("n");
+    assert_eq!(open(&page), None);
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 3);
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "the menus are at the top of the screen")]
+fn a_recent_file_opens_from_the_menu_beside() {
+    let (mut page, tab) = Page::with("bai1.cpp", "int main() {}");
+    let path = tab.path.get_untracked();
+    page.app.run(Command::CloseTab);
+    page.step();
+    assert!(page.app.tabs.with_untracked(Vec::is_empty));
+    page.key(NamedKey::F10, Modifiers::empty());
+    // From the first row up to Quit, then up to the recent files, past what does nothing now.
+    for key in [NamedKey::ArrowUp, NamedKey::ArrowUp, NamedKey::ArrowRight, NamedKey::Enter] {
+        page.key(key, Modifiers::empty());
+    }
+    assert_eq!(page.app.active_tab().unwrap().path.get_untracked(), path);
 }

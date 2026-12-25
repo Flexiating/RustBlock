@@ -1,15 +1,14 @@
 //! The bar with a button for each thing one does all the time, in the order of Code::Blocks.
 
-use floem::menu::Menu;
 use floem::prelude::*;
 use floem::style::CursorStyle;
-use rustblock_core::Language;
 use rustblock_core::settings::{Optimisation, Standard};
 
+use super::drop_down::{Item, Owner, opens};
 use super::icons;
 use super::widgets::{hint, icon};
 use crate::app::App;
-use crate::commands::Command;
+use crate::commands::{Command, can};
 use crate::theme::Palette;
 
 const BUTTON: f64 = 28.0;
@@ -17,6 +16,8 @@ const GAP: f64 = 1.0;
 const LINE: f64 = 9.0;
 const CHOICE: f64 = 120.0;
 const PADDING: f64 = 6.0;
+/// How wide the menu is with what does not fit.
+const MORE: f64 = 290.0;
 
 #[derive(Clone, Copy)]
 enum Colour {
@@ -63,10 +64,11 @@ const TOOLS: &[Tool] = &[
     Choice,
     Line,
     Button(icons::BUG_PLAY, Command::Debug, Red),
-    Button(icons::RUN_TO_CURSOR, Command::RunToCursor, Blue),
+    Button(icons::RUN_TO_CURSOR, Command::RunToCursor, Red),
     Button(icons::STEP_OVER, Command::StepOver, Blue),
     Button(icons::STEP_INTO, Command::StepInto, Blue),
     Button(icons::STEP_OUT, Command::StepOut, Blue),
+    Button(icons::STOP_DEBUGGER, Command::StopDebugger, Red),
     Line,
     Button(icons::TESTS, Command::Tests, Green),
 ];
@@ -130,13 +132,11 @@ pub fn toolbar(app: App) -> impl IntoView {
             .style(move |s| s.flex_shrink(0.0).apply_if(i >= count.get(), |s| s.hide()))
             .into_any()
     });
-    let more = square(app, icons::MORE, move |c| c.foreground, || true)
-        .popout_menu(move || {
-            rest(count.get_untracked()).fold(Menu::new(), |menu, command| {
-                menu.item(app.t(command.name()), |item| item.action(move || app.run(command)))
-            })
-        })
-        .style(move |s| s.apply_if(count.get() == TOOLS.len(), |s| s.hide()));
+    let more = square(app, icons::MORE, |c| c.foreground, || true);
+    let more = opens(app, more, Owner::More, MORE, move || {
+        rest(count.get_untracked()).map(|command| Item::command(app, command)).collect()
+    })
+    .style(move |s| s.apply_if(count.get() == TOOLS.len(), |s| s.hide()));
     let theme = hint(
         app,
         Stack::new()
@@ -170,36 +170,12 @@ pub fn toolbar(app: App) -> impl IntoView {
                 .border_color(c.border)
         })
         .on_event_cont(listener::LayoutChanged, move |_, layout| {
+            app.window_width.set(layout.new_box.width());
             let now = shown(layout.new_box.width());
             if now != count.get_untracked() {
                 count.set(now);
             }
         })
-}
-
-/// Whether the command does something now. Read in a view, it follows that.
-fn can(app: App, command: Command) -> bool {
-    let language = || {
-        let tab = app.follow_active_tab()?;
-        tab.path.track();
-        Some(tab.language())
-    };
-    match command {
-        Command::NewFile | Command::OpenFile => true,
-        Command::Build | Command::Rebuild | Command::Debug | Command::RunToCursor => {
-            language() == Some(Language::Cpp)
-        }
-        Command::Run | Command::RunLast => language().is_some_and(|l| l != Language::Other),
-        Command::Stop => app.jobs.is_busy(),
-        Command::StepOver | Command::StepInto | Command::StepOut => {
-            app.debug.pause.with(Option::is_some)
-        }
-        Command::SaveAll => app.tabs.with(|tabs| tabs.iter().any(|tab| tab.dirty.get())),
-        Command::Save => app
-            .follow_active_tab()
-            .is_some_and(|tab| tab.path.with(Option::is_none) || tab.dirty.get()),
-        _ => app.active.get().is_some(),
-    }
 }
 
 fn colour(c: &Palette, colour: Colour) -> Color {
@@ -217,7 +193,10 @@ fn button(app: App, svg: &'static str, command: Command, tint: Colour) -> impl I
     let view = if command == Command::Run {
         // Building and running, both on one button.
         let part = move |svg, tint| {
-            icon(svg, 13.0).style(move |s| s.color(shade(colour(app.colours(), tint), can())))
+            icon(svg, 13.0).style(move |s| {
+                let c = app.colours();
+                s.color(shade(c, colour(c, tint), can()))
+            })
         };
         let both = Stack::horizontal().children((part(svg, tint), part(icons::PLAY, Green)));
         frame(app, both, can)
@@ -227,7 +206,7 @@ fn button(app: App, svg: &'static str, command: Command, tint: Colour) -> impl I
     let on = move || match command {
         Command::Run => can() && !app.jobs.is_busy(),
         Command::Debug => app.is_debugging(),
-        Command::Tests => app.tests.get() && app.active.get().is_some(),
+        Command::Tests => app.tests.get() && app.active.get().is_some() && !app.shows_watches(),
         _ => false,
     };
     let view = view
@@ -250,8 +229,9 @@ fn about(app: App, command: Command) -> String {
     format!("{what}  {}", command.keys()).trim_end().to_string()
 }
 
-fn shade(colour: Color, can: bool) -> Color {
-    if can { colour } else { colour.multiply_alpha(0.4) }
+/// Grey says better than a pale colour that a button does nothing now.
+fn shade(c: &Palette, colour: Color, can: bool) -> Color {
+    if can { colour } else { c.muted.multiply_alpha(0.5) }
 }
 
 fn square(
@@ -260,7 +240,10 @@ fn square(
     colour: impl Fn(&Palette) -> Color + 'static,
     can: impl Fn() -> bool + Copy + 'static,
 ) -> Stack {
-    let svg = icon(svg, 16.0).style(move |s| s.color(shade(colour(app.colours()), can())));
+    let svg = icon(svg, 16.0).style(move |s| {
+        let c = app.colours();
+        s.color(shade(c, colour(c), can()))
+    });
     frame(app, svg, can)
 }
 
@@ -303,27 +286,24 @@ fn choice(app: App) -> impl IntoView {
                 .background(c.background)
                 .cursor(CursorStyle::Pointer)
                 .hover(|s| s.border_color(c.muted))
-        })
-        .popout_menu(move || choice_menu(app));
+        });
+    let view = opens(app, view, Owner::Choice, CHOICE, move || choice_menu(app));
     hint(app, view, move || app.t(Command::Compiler.text()))
 }
 
-fn choice_menu(app: App) -> Menu {
-    let now = app.settings.with_untracked(|s| s.compiler.clone());
-    let versions = Standard::ALL.into_iter().fold(Menu::new(), |menu, standard| {
-        menu.item(standard.name(), |item| {
-            item.checked(now.standard == standard).action(move || {
-                app.change_settings(|s| s.compiler.standard = standard);
-            })
+fn choice_menu(app: App) -> Vec<Item> {
+    let now = app.settings.with(|s| s.compiler.clone());
+    let versions = Standard::ALL.into_iter().map(|standard| {
+        Item::choice(standard.name(), now.standard == standard, move || {
+            app.change_settings(|s| s.compiler.standard = standard);
         })
     });
-    Optimisation::ALL.into_iter().fold(versions.separator(), |menu, level| {
-        menu.item(level.flag(), |item| {
-            item.checked(now.optimisation == level).action(move || {
-                app.change_settings(|s| s.compiler.optimisation = level);
-            })
+    let levels = Optimisation::ALL.into_iter().map(|level| {
+        Item::choice(level.flag(), now.optimisation == level, move || {
+            app.change_settings(|s| s.compiler.optimisation = level);
         })
-    })
+    });
+    versions.chain([Item::Line]).chain(levels).collect()
 }
 
 #[cfg(test)]
@@ -342,9 +322,9 @@ mod tests {
     #[test]
     fn all_is_visible_on_a_small_laptop() {
         assert_eq!(shown(1366.0), TOOLS.len());
-        // Also with what is still to come: stopping, and the graph editor.
+        // Also with what is still to come: the graph editor.
         let all: f64 = TOOLS.iter().map(|tool| tool.width()).sum();
-        assert!(all + 2.0 * (BUTTON + GAP) + 2.0 * BUTTON < 1366.0);
+        assert!(all + 2.0 * (BUTTON + GAP) + BUTTON + GAP < 1366.0);
     }
 
     #[test]

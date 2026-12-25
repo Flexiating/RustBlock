@@ -48,6 +48,8 @@ pub fn status_bar(app: App) -> impl IntoView {
             part(ends_text),
             part(encoding_text),
             part(place_text),
+            part(|_| "Insert".into()),
+            part(|_| "Read/Write".into()),
             brand,
         ))
         .style(move |s| {

@@ -13,6 +13,7 @@ mod samples;
 mod tab;
 mod texts;
 mod theme;
+mod title_bar;
 mod ui;
 
 use std::cell::Cell;

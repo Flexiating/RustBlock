@@ -2,7 +2,8 @@
 //! share.
 
 use floem::menu::{Accelerator, Menu, Submenu};
-use floem::prelude::{Code, Key, Modifiers, NamedKey, SignalGet};
+use floem::prelude::{Code, Key, Modifiers, NamedKey, SignalGet, SignalTrack, SignalWith};
+use rustblock_core::Language;
 
 use crate::app::App;
 use crate::texts::{self, Text};
@@ -51,6 +52,8 @@ pub enum Command {
     Breakpoint,
     Watches,
     Stop,
+    /// The same as `Stop`, under the name that it has while debugging.
+    StopDebugger,
     Sidebar,
     Panel,
     Theme,
@@ -197,7 +200,14 @@ const TABLE: &[Entry] = &[
         Named(NamedKey::F5),
     ),
     entry(Command::Watches, texts::WATCHES, texts::SHOW_WATCHES, false, false, Press::None),
-    entry(Command::Stop, texts::M_ABORT, texts::STOP, false, true, Named(NamedKey::F8)),
+    entry(
+        Command::StopDebugger,
+        texts::M_STOP_DEBUGGER,
+        texts::STOP,
+        false,
+        true,
+        Named(NamedKey::F8),
+    ),
     // The key of RustBlock 0.1.0. On Mac, Shift+F9 also switches on Apple's drawing statistics.
     entry(
         Command::Stop,
@@ -239,10 +249,36 @@ pub fn find(key: &Key, held: Modifiers) -> Option<Command> {
     TABLE.iter().find(|entry| entry.modifiers() == held && entry.is_key(key)).map(|e| e.command)
 }
 
-/// Alt with a letter, which opens a menu on Windows. AltGr, which types letters, is Ctrl and Alt.
-pub fn opens_menu(key: &Key, held: Modifiers) -> bool {
+/// Alt with a letter, which belongs to the menus. AltGr, which types letters, is Ctrl and Alt.
+pub fn alt_letter(key: &Key, held: Modifiers) -> Option<char> {
     let held = held & (Modifiers::CONTROL | Modifiers::META | Modifiers::ALT);
-    held == Modifiers::ALT && matches!(key, Key::Character(_))
+    match key {
+        Key::Character(typed) if held == Modifiers::ALT => typed.to_lowercase().chars().next(),
+        _ => None,
+    }
+}
+
+/// Whether the command does something now. Read in a view, it follows that.
+pub fn can(app: App, command: Command) -> bool {
+    use Command::*;
+    let language = || {
+        let tab = app.follow_active_tab()?;
+        tab.path.track();
+        Some(tab.language())
+    };
+    match command {
+        Build | Rebuild | Debug | RunToCursor | Breakpoint => language() == Some(Language::Cpp),
+        Run | RunLast | Test => language().is_some_and(|l| l != Language::Other),
+        Stop => app.jobs.is_busy(),
+        StopDebugger => app.is_debugging(),
+        StepOver | StepInto | StepOut => app.debug.pause.with(Option::is_some),
+        Save | SaveAll | SaveAs | CloseTab | NextTab | PreviousTab | GoToLine | Undo | Redo
+        | Cut | Copy | Paste | SelectAll | Find | Replace | FindNext | FindPrevious | Comment
+        | CommentLines | Uncomment | Duplicate | Tests => app.active.get().is_some(),
+        NewFile | OpenFile | OpenFolder | QuickOpen | FindInFiles | Watches | Sidebar | Panel
+        | Theme | Compiler | Environment | EditorSettings | DebuggerSettings | ZoomIn | ZoomOut
+        | About | Quit => true,
+    }
 }
 
 impl Entry {
@@ -329,14 +365,25 @@ impl Command {
     }
 }
 
-/// The menu bar: at the top of the screen on Mac, of the window on Windows. Linux has none.
-pub fn menu_bar(app: App) -> Menu {
+/// A menu of the menu bar.
+pub struct Group {
+    pub title: Text,
+    /// Opens it with Alt, except on Mac.
+    pub letter: char,
+    /// With a line between the parts.
+    pub parts: Vec<&'static [Command]>,
+}
+
+/// The menus, in the order of Code::Blocks.
+pub fn groups() -> Vec<Group> {
     use Command::*;
+    // A Mac has these in the menu with the name of the app.
     let quit: &[Command] = if MAC { &[] } else { &[Quit] };
     let about: &[Command] = if MAC { &[] } else { &[About] };
-    let groups: [(Text, &[&[Command]]); 9] = [
+    let all: [(Text, char, &[&'static [Command]]); 9] = [
         (
             texts::MENU_FILE,
+            'f',
             &[
                 &[NewFile, OpenFile, OpenFolder, QuickOpen],
                 &[Save, SaveAs, SaveAll],
@@ -346,6 +393,7 @@ pub fn menu_bar(app: App) -> Menu {
         ),
         (
             texts::MENU_EDIT,
+            'e',
             &[
                 &[Undo, Redo],
                 &[Cut, Copy, Paste, SelectAll],
@@ -353,51 +401,57 @@ pub fn menu_bar(app: App) -> Menu {
                 &[Duplicate],
             ],
         ),
-        (texts::MENU_VIEW, &[&[Sidebar, Panel, Tests], &[ZoomIn, ZoomOut], &[Theme]]),
+        (texts::MENU_VIEW, 'v', &[&[Sidebar, Panel, Tests], &[ZoomIn, ZoomOut], &[Theme]]),
         (
             texts::MENU_SEARCH,
+            // As in Code::Blocks, because S opens the settings.
+            'r',
             &[&[Find, Replace, FindNext, FindPrevious], &[FindInFiles], &[GoToLine]],
         ),
-        (texts::MENU_BUILD, &[&[Build, RunLast, Run, Rebuild], &[Stop]]),
+        (texts::MENU_BUILD, 'b', &[&[Build, RunLast, Run, Rebuild], &[Stop]]),
         (
             texts::MENU_DEBUG,
-            &[&[Debug, RunToCursor, StepOver, StepInto, StepOut], &[Breakpoint, Watches], &[Stop]],
+            'd',
+            &[
+                &[Debug, RunToCursor, StepOver, StepInto, StepOut],
+                &[Breakpoint, Watches],
+                &[StopDebugger],
+            ],
         ),
-        (texts::MENU_TOOLS, &[&[Tests, Test]]),
-        (texts::MENU_SETTINGS, &[&[Environment, EditorSettings, Compiler, DebuggerSettings]]),
-        (texts::MENU_HELP, &[about]),
+        (texts::MENU_TOOLS, 't', &[&[Tests, Test]]),
+        (texts::MENU_SETTINGS, 's', &[&[Environment, EditorSettings, Compiler, DebuggerSettings]]),
+        (texts::MENU_HELP, 'h', &[about]),
     ];
-    let app_group: (Text, &[&[Command]]) = (texts::MENU_APP, &[&[About], &[Compiler], &[Quit]]);
-    let all = MAC.then_some(app_group).into_iter().chain(groups);
-    all.filter(|(_, parts)| parts.iter().any(|part| !part.is_empty())).fold(
-        Menu::new(),
-        |menu, (title, parts)| {
-            // The letter after `&` opens it with Alt on Windows.
-            menu.submenu(format!("&{}", app.t(title)), |mut submenu| {
-                for (i, part) in parts.iter().filter(|part| !part.is_empty()).enumerate() {
-                    if i > 0 {
-                        submenu = submenu.separator();
-                    }
-                    for &command in *part {
-                        submenu = add(app, submenu, command, title == texts::MENU_DEBUG);
-                    }
-                    if title == texts::MENU_FILE && i == 0 {
-                        submenu = recent(app, submenu);
-                    }
-                }
-                submenu
-            })
-        },
-    )
+    let filled = all.into_iter().map(|(title, letter, parts)| Group {
+        title,
+        letter,
+        parts: parts.iter().copied().filter(|part| !part.is_empty()).collect(),
+    });
+    filled.filter(|group| !group.parts.is_empty()).collect()
 }
 
-/// Puts `command` on a menu. Stopping has another name while debugging.
-fn add(app: App, menu: Submenu, command: Command, debugs: bool) -> Submenu {
-    let name = match command {
-        Command::Stop if debugs => texts::M_STOP_DEBUGGER,
-        _ => command.name(),
-    };
-    menu.item(app.t(name), |item| {
+/// The menu bar of a Mac, at the top of the screen. The other systems have `ui::menu_bar`.
+pub fn mac_menus(app: App) -> Menu {
+    let own: [&'static [Command]; 3] = [&[Command::About], &[Command::Compiler], &[Command::Quit]];
+    let own = Group { title: texts::MENU_APP, letter: 'm', parts: own.to_vec() };
+    std::iter::once(own).chain(groups()).fold(Menu::new(), |menu, group| {
+        menu.submenu(app.t(group.title), |mut submenu| {
+            for (i, part) in group.parts.iter().enumerate() {
+                if i > 0 {
+                    submenu = submenu.separator();
+                }
+                submenu = part.iter().fold(submenu, |submenu, command| add(app, submenu, *command));
+                if group.title == texts::MENU_FILE && i == 0 {
+                    submenu = recent(app, submenu);
+                }
+            }
+            submenu
+        })
+    })
+}
+
+fn add(app: App, menu: Submenu, command: Command) -> Submenu {
+    menu.item(app.t(command.name()), |item| {
         let item = item.action(move || app.run(command));
         match command.entry().and_then(Entry::accelerator) {
             Some(key) => item.accelerator(key),
@@ -422,16 +476,30 @@ fn recent(app: App, menu: Submenu) -> Submenu {
 
 #[cfg(test)]
 mod tests {
+    use rustblock_core::settings::UiLanguage;
+
     use super::*;
 
     #[test]
-    fn alt_with_a_letter_opens_a_menu() {
-        let letter = Key::Character("d".into());
-        assert!(opens_menu(&letter, Modifiers::ALT));
-        assert!(opens_menu(&letter, Modifiers::ALT | Modifiers::SHIFT));
-        assert!(!opens_menu(&letter, Modifiers::empty()));
-        assert!(!opens_menu(&letter, Modifiers::CONTROL | Modifiers::ALT));
-        assert!(!opens_menu(&Key::Named(NamedKey::ArrowUp), Modifiers::ALT));
+    fn alt_with_a_letter_is_for_the_menus() {
+        let letter = Key::Character("D".into());
+        assert_eq!(alt_letter(&letter, Modifiers::ALT), Some('d'));
+        assert_eq!(alt_letter(&letter, Modifiers::ALT | Modifiers::SHIFT), Some('d'));
+        assert_eq!(alt_letter(&letter, Modifiers::empty()), None);
+        assert_eq!(alt_letter(&letter, Modifiers::CONTROL | Modifiers::ALT), None);
+        assert_eq!(alt_letter(&Key::Named(NamedKey::ArrowUp), Modifiers::ALT), None);
+    }
+
+    #[test]
+    fn every_menu_has_a_letter_of_its_own_and_no_empty_part() {
+        let groups = groups();
+        assert_eq!(groups.len(), if MAC { 8 } else { 9 });
+        for (i, group) in groups.iter().enumerate() {
+            let title = group.title.get(UiLanguage::English).to_lowercase();
+            assert!(title.contains(group.letter), "{title}");
+            assert!(groups[..i].iter().all(|other| other.letter != group.letter));
+            assert!(group.parts.iter().all(|part| !part.is_empty()));
+        }
     }
 
     #[test]
@@ -466,7 +534,7 @@ mod tests {
             (NamedKey::F7, shift, StepInto),
             (NamedKey::F7, main | shift, StepOut),
             (NamedKey::F5, none, Breakpoint),
-            (NamedKey::F8, shift, Stop),
+            (NamedKey::F8, shift, StopDebugger),
             (NamedKey::F2, none, Panel),
             (NamedKey::F2, shift, Sidebar),
             (NamedKey::F3, none, FindNext),

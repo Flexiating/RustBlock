@@ -2,8 +2,10 @@
 
 mod debug_panel;
 mod dialog;
+mod drop_down;
 mod find_bar;
 mod find_in_files;
+mod menu_bar;
 mod panel;
 mod quick_open;
 mod settings_page;
@@ -28,6 +30,12 @@ use floem::window::Theme;
 use crate::app::{App, Overlay};
 use crate::commands;
 use crate::editor::code_editor;
+use crate::title_bar;
+
+pub use drop_down::Menus;
+
+/// In the title of the window, after the name of the file.
+const NAME: &str = "RustBlock - Minhfxb CP";
 
 const LOGO: &str = include_str!("../../assets/logo.svg");
 const LOGO_SMALL: &str = include_str!("../../assets/logo-small.svg");
@@ -65,7 +73,10 @@ mod icons {
         TESTS: "list-checks";
         TRASH: "trash-2";
         BUG: "bug";
-        RUN_TO_CURSOR: "text-cursor";
+        RUN_TO_CURSOR: "text-cursor-input";
+        STOP_DEBUGGER: "square";
+        CODE: "code";
+        MONITOR: "monitor";
         STEP_OVER: "redo-dot";
         STEP_INTO: "arrow-down-to-dot";
         STEP_OUT: "arrow-up-from-dot";
@@ -95,19 +106,19 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
     Effect::new(move |_| {
         let light = app.settings.with(|s| s.light);
         window.set_theme(Some(if light { Theme::Light } else { Theme::Dark }));
+        // After Windows has changed it for the theme.
+        Timer::next_frame(move || title_bar::paint(app.colours()));
     });
     Effect::new(move |_| {
         let name = app.follow_active_tab().map(|tab| app.name(&tab));
-        window.set_title(
-            name.map_or_else(|| "RustBlock".into(), |name| format!("{name} - RustBlock")),
-        );
+        window.set_title(name.map_or_else(|| NAME.into(), |name| format!("{name} - {NAME}")));
     });
-    if cfg!(any(windows, target_os = "macos")) {
+    if !menu_bar::HERE {
         // Only for what the menus show, and not for each change of the settings.
         let shown = Memo::new(move |_| (app.settings.with(|s| s.language), app.recent.get()));
         Effect::new(move |_| {
             shown.track();
-            window.set_menu(Effect::untrack(|| commands::menu_bar(app)));
+            window.set_menu(Effect::untrack(|| commands::mac_menus(app)));
         });
     }
 
@@ -124,13 +135,15 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full());
 
     let all = Stack::vertical().children((
+        menu_bar::menu_bar(app),
         toolbar::toolbar(app),
         main,
         status_bar::status_bar(app),
         overlay(app),
+        drop_down::drop_down(app),
     ));
-    // Windows opens the menu by itself, but the letter would be typed as well.
-    widgets::keys_first(all, |key, held| cfg!(windows) && commands::opens_menu(key, held))
+    app.menus.window.set(Some(all.view_id()));
+    widgets::keys_first(all, move |key, held| menu_bar::key(app, key, held))
         .style(move |s| {
             let c = app.colours();
             s.size_full()
@@ -138,8 +151,14 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
                 .color(c.foreground)
                 .background(c.background)
                 .selectable(false)
+                .keyboard_navigable()
+                .focus_visible(|s| s.outline(0.0))
         })
-        .on_event(listener::KeyDown, move |_, press| {
+        .on_event(listener::KeyDown, move |cx, press| {
+            // Nothing in the window has the keyboard, so nothing was asked before.
+            if cx.phase.is_target() && menu_bar::key(app, &press.key, press.modifiers) {
+                return EventPropagation::Stop;
+            }
             // What the focused view did not use.
             match commands::find(&press.key, press.modifiers) {
                 Some(command) => {
@@ -150,6 +169,7 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
             }
         })
         .on_event_cont(listener::WindowGainedFocus, move |_, _| app.look_at_disk())
+        .on_event_cont(listener::WindowLostFocus, move |_, _| app.menus.close())
         .on_event_cont(listener::WindowCloseRequested, move |cx, _| {
             if !app.may_leave() {
                 cx.prevent_default();

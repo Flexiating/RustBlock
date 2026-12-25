@@ -60,10 +60,19 @@ fn tests_of(app: App, tab: Tab) -> impl IntoView {
     let add = tab.clone();
     // Orange is on what comes next: adding the first test, then running them.
     let head_button = move |text: Text, main: bool, action: Rc<dyn Fn()>| {
+        let orange = move || all.with(Vec::is_empty) != main;
+        let mark = icon(icons::TESTS, 15.0).style(move |s| {
+            let c = app.colours();
+            s.color(if orange() { c.on_primary } else { c.foreground })
+                .apply_if(!main, |s| s.hide())
+        });
+        let words = Label::new(move || app.t(text));
         Button::new()
-            .children(Label::new(move || app.t(text)))
+            .children(
+                Stack::horizontal().children((mark, words)).style(|s| s.items_center().gap(6.0)),
+            )
             .on_click(move |_| action())
-            .style(move |s| button_look(s, app.colours(), all.with(Vec::is_empty) != main))
+            .style(move |s| button_look(s, app.colours(), orange()).padding_horiz(10.0))
     };
     let header = pane_head(app, texts::TESTS, move || {
         app.tests.set(false);
@@ -71,10 +80,10 @@ fn tests_of(app: App, tab: Tab) -> impl IntoView {
     });
     let buttons = Stack::horizontal()
         .children((
-            head_button(texts::TEST_ALL, true, Rc::new(move || app.run(Command::Test))),
+            head_button(texts::TEST_ALL_SHORT, true, Rc::new(move || app.run(Command::Test))),
             head_button(texts::ADD_TEST, false, Rc::new(move || app.add_test(&add))),
         ))
-        .style(|s| s.width_full().flex_shrink(0.0).gap(8.0).padding(12.0));
+        .style(|s| s.width_full().flex_shrink(0.0).gap(8.0).padding_horiz(10.0).padding_vert(8.0));
     let nothing = Label::new(move || app.t(texts::NO_TESTS)).style(move |s| {
         s.width_full()
             .padding(12.0)
@@ -138,23 +147,56 @@ fn way(app: App, tab: Tab) -> impl IntoView {
     let names = Stack::horizontal()
         .children((name(input), name(output)))
         .style(move |s| s.width_full().gap(8.0).apply_if(!use_files.get(), |s| s.hide()));
-    let bad = Label::new(move || app.t(texts::BAD_NAMES)).style(move |s| {
+    let are_valid = move || {
         let names = rustblock_core::samples::FileNames {
             input: input.get().trim().into(),
             output: output.get().trim().into(),
         };
-        s.width_full()
-            .text_wrap()
-            .color(app.colours().danger)
-            .apply_if(!use_files.get() || names.are_valid(), |s| s.hide())
+        !use_files.get() || names.are_valid()
+    };
+    let bad = Label::new(move || app.t(texts::BAD_NAMES)).style(move |s| {
+        s.width_full().text_wrap().color(app.colours().danger).apply_if(are_valid(), |s| s.hide())
     });
-    Stack::vertical().children((choice, names, bad)).style(|s| {
+    // One line says it, and opens what changes it.
+    let changes = RwSignal::new(false);
+    let says = Label::new(move || {
+        if use_files.get() {
+            fill(app.t(texts::READS_FILES), &[input.get().trim(), output.get().trim()])
+        } else {
+            app.t(texts::READS_KEYBOARD).into()
+        }
+    });
+    let arrow = move |svg, when_open: bool| {
+        icon(svg, 14.0).style(move |s| {
+            s.color(app.colours().muted).apply_if(changes.get() != when_open, |s| s.hide())
+        })
+    };
+    let line = Stack::horizontal()
+        .children((
+            says.style(|s| s.flex_shrink(1.0).min_width(0.0).text_ellipsis()),
+            arrow(icons::CHEVRON_RIGHT, false),
+            arrow(icons::CHEVRON_DOWN, true),
+        ))
+        .style(move |s| {
+            let c = app.colours();
+            s.max_width_full()
+                .items_center()
+                .gap(4.0)
+                .color(c.muted)
+                .cursor(CursorStyle::Pointer)
+                .hover(|s| s.color(c.foreground))
+        })
+        .on_click(move |_| changes.update(|open| *open = !*open));
+    let change = Stack::vertical().children((choice, names, bad)).style(move |s| {
+        s.width_full().items_start().gap(8.0).apply_if(!changes.get() && are_valid(), |s| s.hide())
+    });
+    Stack::vertical().children((line, change)).style(|s| {
         s.width_full()
             .flex_shrink(0.0)
             .items_start()
             .gap(8.0)
-            .padding_horiz(12.0)
-            .padding_bottom(12.0)
+            .padding_horiz(10.0)
+            .padding_bottom(8.0)
     })
 }
 
@@ -192,7 +234,7 @@ fn test_view(app: App, tab: Tab, test: Test) -> impl IntoView {
             _ => String::new(),
         })
     })
-    .style(move |s| s.flex_shrink(0.0).font_size(12.0).color(app.colours().muted));
+    .style(move |s| s.flex_shrink(0.0).color(app.colours().muted));
     let debug_tab = tab.clone();
     let can_debug = tab.clone();
     let tab_id = tab.id;
@@ -227,7 +269,7 @@ fn test_view(app: App, tab: Tab, test: Test) -> impl IntoView {
                 .height(32.0)
                 .items_center()
                 .gap(8.0)
-                .padding_left(12.0)
+                .padding_left(10.0)
                 .padding_right(8.0)
                 .cursor(CursorStyle::Pointer)
                 .hover(|s| s.background(app.colours().hover))
@@ -248,8 +290,7 @@ fn test_view(app: App, tab: Tab, test: Test) -> impl IntoView {
 
 fn test_body(app: App, tab: Tab, test: Test) -> impl IntoView {
     let title = move |text: Text| {
-        Label::new(move || app.t(text))
-            .style(move |s| s.font_size(12.0).color(app.colours().muted).margin_top(4.0))
+        Label::new(move || app.t(text)).style(move |s| s.color(app.colours().muted).margin_top(4.0))
     };
     // Tab goes from one to the other.
     let (input_view, answer_view) = (RwSignal::new(None::<ViewId>), RwSignal::new(None::<ViewId>));
@@ -303,13 +344,14 @@ fn test_body(app: App, tab: Tab, test: Test) -> impl IntoView {
             edit(test.answer, false),
             result,
         ))
-        .style(|s| s.width_full().gap(4.0).padding_horiz(12.0).padding_bottom(12.0))
+        .style(|s| s.width_full().gap(4.0).padding_horiz(10.0).padding_bottom(12.0))
 }
 
 /// Why it is wrong, then what the program said.
 fn result_view(app: App, outcome: &Outcome) -> impl IntoView {
     let mut parts = Vec::new();
     let bad = crate::samples::is_bad(&outcome.verdict);
+    let wrong = matches!(outcome.verdict, Verdict::Wrong(_));
     if let Some(why) = reason(&outcome.verdict) {
         let why = Label::new(move || why(app)).style(move |s| {
             s.width_full().text_wrap().margin_vert(4.0).color(if bad {
@@ -332,11 +374,19 @@ fn result_view(app: App, outcome: &Outcome) -> impl IntoView {
             let cut = if end.is_some() { app.t(texts::SHOWN_CUT) } else { "" };
             format!("{} {cut}", app.t(name)).trim_end().to_string()
         })
-        .style(move |s| s.font_size(12.0).color(app.colours().muted).margin_top(4.0));
+        .style(move |s| s.color(app.colours().muted).margin_top(4.0));
         let text = Label::new(shown).style(move |s| code_text(s, app).width_full().text_wrap());
         let text = Scroll::new(text).style(move |s| {
             let c = app.colours();
-            s.width_full().max_height(160.0).padding(8.0).border_radius(6.0).background(c.surface_2)
+            s.width_full()
+                .max_height(160.0)
+                .padding_horiz(8.0)
+                .padding_vert(6.0)
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(c.border)
+                .background(c.background)
+                .apply_if(wrong && name == texts::TEST_OUTPUT, |s| s.color(c.danger))
         });
         parts.push(title.into_any());
         parts.push(text.into_any());

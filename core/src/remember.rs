@@ -17,6 +17,7 @@ pub struct Window {
     pub logs_height: f64,
     pub tests: bool,
     pub tests_width: f64,
+    pub watches_width: f64,
     /// The note about debugging in Code::Blocks was shown.
     pub told_project: bool,
 }
@@ -31,6 +32,7 @@ impl Default for Window {
             logs_height: 200.0,
             tests: true,
             tests_width: 264.0,
+            watches_width: 330.0,
             told_project: false,
         }
     }
@@ -52,6 +54,7 @@ impl Window {
         fit(&mut window.management_width, Self::MANAGEMENT_WIDTH);
         fit(&mut window.logs_height, Self::LOGS_HEIGHT);
         fit(&mut window.tests_width, Self::TESTS_WIDTH);
+        fit(&mut window.watches_width, Self::TESTS_WIDTH);
         window
     }
 

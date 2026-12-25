@@ -16,7 +16,7 @@ use crate::output;
 use crate::texts::{self, Text, fill};
 
 pub const ROW: f64 = 24.0;
-const LINE: f64 = 20.0;
+pub const LINE: f64 = 20.0;
 /// How wide the columns of the messages are.
 const FILE: f64 = 144.0;
 const NUMBER: f64 = 48.0;
@@ -52,7 +52,15 @@ pub fn panel(app: App) -> impl IntoView {
         title(Panel::Messages, texts::BUILD_MESSAGES, |app| app.jobs.problems.with(Vec::len)),
         title(Panel::Program, texts::PROGRAM, |_| 0),
         title(Panel::Search, texts::SEARCH_RESULTS, |_| 0),
-        title(Panel::Debugger, texts::DEBUGGER, |_| 0),
+        pane_tab(
+            app,
+            move || {
+                let paused = app.debug.pause.with(Option::is_some);
+                app.t(if paused { texts::CALL_STACK } else { texts::DEBUGGER }).into()
+            },
+            move || app.panel.get() == Panel::Debugger,
+            move || app.panel.set(Panel::Debugger),
+        ),
         Empty::new().style(|s| s.flex_grow(1.0)),
         status,
         copy,
@@ -123,7 +131,7 @@ fn build_log(app: App) -> impl IntoView {
         },
     )
     .item_size_fixed(|| LINE)
-    .style(|s| s.flex_col().padding_vert(6.0));
+    .style(|s| s.flex_col().padding_vert(8.0));
     Scroll::new(rows).style(|s| s.size_full())
 }
 

@@ -29,6 +29,7 @@ use crate::jobs::{JobMessage, Jobs, What};
 use crate::tab::{Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
 use crate::theme::{DARK, LIGHT, Palette};
+use crate::ui::Menus;
 
 /// Unsaved text is written to the recovery file this long after an edit, so a crash loses no more.
 const RECOVERY_DELAY: Duration = Duration::from_secs(3);
@@ -136,6 +137,9 @@ pub struct App {
     /// The files that were open lately, the last one first.
     pub recent: RwSignal<Vec<PathBuf>>,
     pub overlay: RwSignal<Option<Overlay>>,
+    /// The width of the window.
+    pub window_width: RwSignal<f64>,
+    pub menus: Menus,
     /// What quick open starts with.
     pub quick_open_text: RwSignal<String>,
     /// A short message in the status bar.
@@ -150,6 +154,8 @@ pub struct App {
     /// The tests on the right.
     pub tests: RwSignal<bool>,
     pub tests_width: RwSignal<f64>,
+    /// The watches take the place of the tests while debugging.
+    pub watches_width: RwSignal<f64>,
     inner: RwSignal<Rc<Inner>>,
 }
 
@@ -185,6 +191,8 @@ impl App {
             panel_height: RwSignal::new(window.logs_height),
             recent: RwSignal::new(window.recent),
             overlay: RwSignal::new(None),
+            window_width: RwSignal::new(0.0),
+            menus: Menus::new(),
             quick_open_text: RwSignal::new(String::new()),
             notice: RwSignal::new(None),
             tools: RwSignal::new(None),
@@ -195,6 +203,7 @@ impl App {
             debug: Debug::new(),
             tests: RwSignal::new(window.tests),
             tests_width: RwSignal::new(window.tests_width),
+            watches_width: RwSignal::new(window.watches_width),
             inner: RwSignal::new(Rc::new(inner)),
         };
         app.restore(session);
@@ -228,7 +237,8 @@ impl App {
             for open in [self.sidebar, self.logs, self.tests] {
                 open.track();
             }
-            for size in [self.sidebar_width, self.panel_height, self.tests_width] {
+            let widths = [self.sidebar_width, self.tests_width, self.watches_width];
+            for size in widths.into_iter().chain([self.panel_height]) {
                 size.track();
             }
             if before.is_some() && !self.inner().window_waits.replace(true) {
@@ -247,6 +257,7 @@ impl App {
             window.logs_height = self.panel_height.get_untracked();
             window.tests = self.tests.get_untracked();
             window.tests_width = self.tests_width.get_untracked();
+            window.watches_width = self.watches_width.get_untracked();
         });
     }
 
@@ -856,7 +867,7 @@ impl App {
                     self.toggle_breakpoint(tab, tab.text().line_of_offset(tab.offset()));
                 }
             }
-            Command::Stop => self.stop(),
+            Command::Stop | Command::StopDebugger => self.stop(),
             Command::Sidebar => self.sidebar.update(|open| *open = !*open),
             Command::Panel => {
                 self.logs.update(|open| *open = !*open);
