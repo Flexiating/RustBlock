@@ -8,6 +8,8 @@
 
 What each needs is at the top of its script. The version comes from `Cargo.toml`. Neither result is signed, so both systems warn at the first start. Both scripts take the folders of the computer out of the program (`--remap-path-prefix`), so that no account name is shared.
 
+**False virus alarms.** An unsigned program that few people have started is judged by guesses, and two scanners on VirusTotal took 0.2.0 for malware (`Wacatac.C!ml` of Microsoft; `ml` stands for machine learning). What the build does about it: the program and the installer say who made them and which version they are (`build.rs`, `installer.nsi`), the manifest `assets/app-icon/rustblock.manifest` says that no administrator rights are asked for, and nothing is packed. Before a release, scan the installer with an up-to-date Windows Defender. To check that a program came from this source, build its commit again with the same Rust: only the time, the checksum, the build folder and the order of the import table may differ. Only a signature gives the program a known publisher.
+
 ## The C++ compiler for Windows
 
 `packaging/windows/compiler.txt` lists the MSYS2 packages (UCRT64) with their checksums, and `compiler.py` keeps only what compiling and debugging one C++ file needs: about 350 MB of 840 MB.

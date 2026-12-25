@@ -26,6 +26,7 @@ VIAddVersionKey ProductName "${APP}"
 VIAddVersionKey FileDescription "${APP}"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "GPL 3"
+VIAddVersionKey CompanyName "Minhfxb CP"
 
 !define MUI_ICON "${ROOT}/assets/app-icon/rustblock.ico"
 !define MUI_UNICON "${ROOT}/assets/app-icon/rustblock.ico"
