@@ -8,8 +8,7 @@ description: Use when writing or changing RustBlock's windows, panels, editor vi
 ## Check the Floem version first
 Floem 0.3 changed most of the API that 0.2 examples use, so examples from memory or old blog posts are often wrong. Look at the version in `Cargo.lock`, then read the source and docs of that version.
 
-- As of 24 December 2026, crates.io has only 0.2.0 (November 2024). The changelog on Floem's main branch lists 0.3.0, dated that day, which needs Rust 1.96. Lapce uses Floem from Git at a fixed commit.
-- Start on 0.3, not 0.2. While crates.io lacks it, use Git with a full `rev`, never a branch.
+- RustBlock uses 0.3 from Git at a fixed `rev`, never a branch. The source of that version is in `~/.cargo/git/checkouts/floem-*`.
 - Changing the version is a task of its own, never part of another change.
 - Differences are listed in [upgrading-to-0.3.md](https://github.com/lapce/floem/blob/main/docs/upgrading-to-0.3.md). The ones you meet first:
 
@@ -24,10 +23,21 @@ Floem 0.3 changed most of the API that 0.2 examples use, so examples from memory
 Signals and effects belong to the UI thread and are not `Send` in 0.3. Do slow work on another thread and bring the result back with a sender or `ChannelSignal` (both in `floem::reactive`).
 
 ## Drawing
-- Floem draws with the processor when setting up the graphics card fails. A weak card that starts successfully stays in use.
+- Floem draws with the processor when setting up the graphics card fails. A weak card that starts successfully stays in use. When only a software driver is found, it changes to the processor without any message, so a missing `[Floem]` line proves nothing.
 - `FLOEM_FORCE_TINY_SKIA=1` forces drawing with the processor. Check every visual change both ways.
+- Drawing with the processor repaints the whole window for every change, also for each blink of the cursor (see [the step 1 results](../../../docs/step-1-results.md)). Stop the blinking after a few seconds without typing.
 - Avoid blur, large shadows, and animation that never stops: they are costly without a graphics card.
 - Draw only the rows that are visible in lists and in the editor.
+
+## Surprises in Floem
+- A text field uses Enter and Escape before the views around it hear them. Listen in the capture phase: `keys_first` in `src/ui/widgets.rs`.
+- A pointer position is relative to the view. When the view itself moves, as a divider does, turn it into a window position with `visual_transform` first.
+- Long labels run out of their box unless they have `text_wrap()` or `text_ellipsis()`.
+- In tests, `HeadlessHarness` reports each signal that is freed before its reader. Closing an editor does that inside Floem and is harmless.
+- An editor whose text the app changes measures and draws itself again only when the lines in view change. After such a change call `doc_signal().update(|_| ())`, which also takes the view to the cursor: `show_output` in `src/jobs.rs`.
+- `TextDocument` keeps every edit for undo. Text that a program writes needs a document without a history: `OutputText` in `src/output.rs`.
+- A wheel's scroll glides, so the place right after the event is not where it ends.
+- UniKey sends letters without a key on Windows. `vendor/` has a changed copy of a small Floem crate that keeps them; do not drop it in an update without testing.
 
 ## Look
 Use the site's colours, through named theme values in one module. Never write a colour in a view.

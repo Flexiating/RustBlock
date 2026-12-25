@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>RustBlock</string>
+    <key>CFBundleDisplayName</key><string>RustBlock</string>
+    <key>CFBundleIdentifier</key><string>com.minhfxb.rustblock</string>
+    <key>CFBundleExecutable</key><string>RustBlock</string>
+    <key>CFBundleIconFile</key><string>rustblock</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>VERSION</string>
+    <key>CFBundleVersion</key><string>VERSION</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <!-- System windows, such as the one to open a file, follow the language of the Mac. -->
+    <key>CFBundleDevelopmentRegion</key><string>vi</string>
+    <key>CFBundleAllowMixedLocalizations</key><true/>
+    <key>LSMinimumSystemVersion</key><string>MINIMUM</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <!-- macOS asks before a program may read these folders. This is the reason it shows. -->
+    <key>NSDesktopFolderUsageDescription</key><string>RustBlock mở và chạy các tệp code của bạn trong thư mục này.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>RustBlock mở và chạy các tệp code của bạn trong thư mục này.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>RustBlock mở và chạy các tệp code của bạn trong thư mục này.</string>
+</dict>
+</plist>

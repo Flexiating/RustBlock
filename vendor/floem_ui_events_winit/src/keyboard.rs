@@ -1,0 +1,462 @@
+// Copyright 2025 the UI Events Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! Support routines for converting keyboard data from [`winit`]
+
+use alloc::string::ToString as _;
+
+use ui_events::keyboard::{Code, Key, KeyState, KeyboardEvent, Location, Modifiers, NamedKey};
+use winit::keyboard::{KeyLocation, ModifiersState};
+
+extern crate alloc;
+
+/// Convert a [`winit::event::KeyEvent`] and [`winit::keyboard::ModifiersState`] to a [`KeyboardEvent`].
+pub fn from_winit_keyboard_event(
+    winit_event: winit::event::KeyEvent,
+    mods: ModifiersState,
+) -> KeyboardEvent {
+    KeyboardEvent {
+        key: key_or_text(winit_event.logical_key, winit_event.text.as_deref()),
+        code: from_winit_code(winit_event.physical_key),
+        modifiers: from_winit_modifier_state(mods),
+        location: from_winit_location(winit_event.location),
+        is_composing: false,
+        repeat: winit_event.repeat,
+        state: match winit_event.state {
+            winit::event::ElementState::Pressed => KeyState::Down,
+            winit::event::ElementState::Released => KeyState::Up,
+        },
+    }
+}
+
+/// Changed by RustBlock: on Windows, UniKey and other programs send letters as `VK_PACKET`, which has
+/// text but no key of its own.
+fn key_or_text(key: winit::keyboard::Key, text: Option<&str>) -> Key {
+    match (&key, text) {
+        (winit::keyboard::Key::Unidentified(_), Some(text))
+            if !text.is_empty() && !text.chars().any(char::is_control) =>
+        {
+            Key::Character(text.into())
+        }
+        _ => from_winit_key(key),
+    }
+}
+
+/// Convert a [`winit::keyboard::KeyLocation`] to a [`ui_events::keyboard::Location`].
+pub fn from_winit_location(winit_location: KeyLocation) -> Location {
+    match winit_location {
+        KeyLocation::Standard => Location::Standard,
+        KeyLocation::Left => Location::Left,
+        KeyLocation::Right => Location::Right,
+        KeyLocation::Numpad => Location::Numpad,
+    }
+}
+
+/// Convert a [`winit::keyboard::ModifiersState`] to a [`ui_events::keyboard::Modifiers`].
+pub fn from_winit_modifier_state(modifiers_state: ModifiersState) -> Modifiers {
+    let mut modifiers = Modifiers::default();
+    if modifiers_state.control_key() {
+        modifiers.insert(Modifiers::CONTROL);
+    }
+    if modifiers_state.alt_key() {
+        modifiers.insert(Modifiers::ALT);
+    }
+    if modifiers_state.shift_key() {
+        modifiers.insert(Modifiers::SHIFT);
+    }
+    if modifiers_state.meta_key() {
+        modifiers.insert(Modifiers::META);
+    }
+    modifiers
+}
+
+/// Convert a [`winit::keyboard::Key`] to a [`ui_events::keyboard::Key`].
+pub fn from_winit_key(winit_key: winit::keyboard::Key) -> Key {
+    use winit::keyboard::Key as WK;
+    use winit::keyboard::NamedKey as WNK;
+    // TODO: I'm guessing I did something wrong here
+    match winit_key {
+        WK::Character(c) => Key::Character(c.to_string()),
+        WK::Unidentified(_) => Key::Named(NamedKey::Unidentified),
+        WK::Dead(_) => Key::Named(NamedKey::Dead),
+        WK::Named(k) => Key::Named(match k {
+            WNK::Alt => NamedKey::Alt,
+            WNK::AltGraph => NamedKey::AltGraph,
+            WNK::CapsLock => NamedKey::CapsLock,
+            WNK::Control => NamedKey::Control,
+            WNK::Fn => NamedKey::Fn,
+            WNK::FnLock => NamedKey::FnLock,
+            WNK::NumLock => NamedKey::NumLock,
+            WNK::ScrollLock => NamedKey::ScrollLock,
+            WNK::Shift => NamedKey::Shift,
+            WNK::Symbol => NamedKey::Symbol,
+            WNK::SymbolLock => NamedKey::SymbolLock,
+            WNK::Meta => NamedKey::Meta,
+            #[allow(deprecated)]
+            WNK::Hyper => NamedKey::Hyper,
+            #[allow(deprecated)]
+            WNK::Super => NamedKey::Super,
+            WNK::Enter => NamedKey::Enter,
+            WNK::Tab => NamedKey::Tab,
+            WNK::ArrowDown => NamedKey::ArrowDown,
+            WNK::ArrowLeft => NamedKey::ArrowLeft,
+            WNK::ArrowRight => NamedKey::ArrowRight,
+            WNK::ArrowUp => NamedKey::ArrowUp,
+            WNK::End => NamedKey::End,
+            WNK::Home => NamedKey::Home,
+            WNK::PageDown => NamedKey::PageDown,
+            WNK::PageUp => NamedKey::PageUp,
+            WNK::Backspace => NamedKey::Backspace,
+            WNK::Clear => NamedKey::Clear,
+            WNK::Copy => NamedKey::Copy,
+            WNK::CrSel => NamedKey::CrSel,
+            WNK::Cut => NamedKey::Cut,
+            WNK::Delete => NamedKey::Delete,
+            WNK::EraseEof => NamedKey::EraseEof,
+            WNK::ExSel => NamedKey::ExSel,
+            WNK::Insert => NamedKey::Insert,
+            WNK::Paste => NamedKey::Paste,
+            WNK::Redo => NamedKey::Redo,
+            WNK::Undo => NamedKey::Undo,
+            WNK::Accept => NamedKey::Accept,
+            WNK::Again => NamedKey::Again,
+            WNK::Attn => NamedKey::Attn,
+            WNK::Cancel => NamedKey::Cancel,
+            WNK::ContextMenu => NamedKey::ContextMenu,
+            WNK::Escape => NamedKey::Escape,
+            WNK::Execute => NamedKey::Execute,
+            WNK::Find => NamedKey::Find,
+            WNK::Help => NamedKey::Help,
+            WNK::Pause => NamedKey::Pause,
+            WNK::Play => NamedKey::Play,
+            WNK::Props => NamedKey::Props,
+            WNK::Select => NamedKey::Select,
+            WNK::ZoomIn => NamedKey::ZoomIn,
+            WNK::ZoomOut => NamedKey::ZoomOut,
+            WNK::BrightnessDown => NamedKey::BrightnessDown,
+            WNK::BrightnessUp => NamedKey::BrightnessUp,
+            WNK::Eject => NamedKey::Eject,
+            WNK::LogOff => NamedKey::LogOff,
+            WNK::Power => NamedKey::Power,
+            WNK::PowerOff => NamedKey::PowerOff,
+            WNK::PrintScreen => NamedKey::PrintScreen,
+            WNK::Hibernate => NamedKey::Hibernate,
+            WNK::Standby => NamedKey::Standby,
+            WNK::WakeUp => NamedKey::WakeUp,
+            WNK::AllCandidates => NamedKey::AllCandidates,
+            WNK::Alphanumeric => NamedKey::Alphanumeric,
+            WNK::CodeInput => NamedKey::CodeInput,
+            WNK::Compose => NamedKey::Compose,
+            WNK::Convert => NamedKey::Convert,
+            WNK::FinalMode => NamedKey::FinalMode,
+            WNK::GroupFirst => NamedKey::GroupFirst,
+            WNK::GroupLast => NamedKey::GroupLast,
+            WNK::GroupNext => NamedKey::GroupNext,
+            WNK::GroupPrevious => NamedKey::GroupPrevious,
+            WNK::ModeChange => NamedKey::ModeChange,
+            WNK::NextCandidate => NamedKey::NextCandidate,
+            WNK::NonConvert => NamedKey::NonConvert,
+            WNK::PreviousCandidate => NamedKey::PreviousCandidate,
+            WNK::Process => NamedKey::Process,
+            WNK::SingleCandidate => NamedKey::SingleCandidate,
+            WNK::HangulMode => NamedKey::HangulMode,
+            WNK::HanjaMode => NamedKey::HanjaMode,
+            WNK::JunjaMode => NamedKey::JunjaMode,
+            WNK::Eisu => NamedKey::Eisu,
+            WNK::Hankaku => NamedKey::Hankaku,
+            WNK::Hiragana => NamedKey::Hiragana,
+            WNK::HiraganaKatakana => NamedKey::HiraganaKatakana,
+            WNK::KanaMode => NamedKey::KanaMode,
+            WNK::KanjiMode => NamedKey::KanjiMode,
+            WNK::Katakana => NamedKey::Katakana,
+            WNK::Romaji => NamedKey::Romaji,
+            WNK::Zenkaku => NamedKey::Zenkaku,
+            WNK::ZenkakuHankaku => NamedKey::ZenkakuHankaku,
+            WNK::Soft1 => NamedKey::Soft1,
+            WNK::Soft2 => NamedKey::Soft2,
+            WNK::Soft3 => NamedKey::Soft3,
+            WNK::Soft4 => NamedKey::Soft4,
+            WNK::ChannelDown => NamedKey::ChannelDown,
+            WNK::ChannelUp => NamedKey::ChannelUp,
+            WNK::Close => NamedKey::Close,
+            WNK::MailForward => NamedKey::MailForward,
+            WNK::MailReply => NamedKey::MailReply,
+            WNK::MailSend => NamedKey::MailSend,
+            WNK::MediaClose => NamedKey::MediaClose,
+            WNK::MediaFastForward => NamedKey::MediaFastForward,
+            WNK::MediaPause => NamedKey::MediaPause,
+            WNK::MediaPlay => NamedKey::MediaPlay,
+            WNK::MediaPlayPause => NamedKey::MediaPlayPause,
+            WNK::MediaRecord => NamedKey::MediaRecord,
+            WNK::MediaRewind => NamedKey::MediaRewind,
+            WNK::MediaStop => NamedKey::MediaStop,
+            WNK::MediaTrackNext => NamedKey::MediaTrackNext,
+            WNK::MediaTrackPrevious => NamedKey::MediaTrackPrevious,
+            WNK::New => NamedKey::New,
+            WNK::Open => NamedKey::Open,
+            WNK::Print => NamedKey::Print,
+            WNK::Save => NamedKey::Save,
+            WNK::SpellCheck => NamedKey::SpellCheck,
+            WNK::Key11 => NamedKey::Key11,
+            WNK::Key12 => NamedKey::Key12,
+            WNK::AudioBalanceLeft => NamedKey::AudioBalanceLeft,
+            WNK::AudioBalanceRight => NamedKey::AudioBalanceRight,
+            WNK::AudioBassBoostDown => NamedKey::AudioBassBoostDown,
+            WNK::AudioBassBoostToggle => NamedKey::AudioBassBoostToggle,
+            WNK::AudioBassBoostUp => NamedKey::AudioBassBoostUp,
+            WNK::AudioFaderFront => NamedKey::AudioFaderFront,
+            WNK::AudioFaderRear => NamedKey::AudioFaderRear,
+            WNK::AudioSurroundModeNext => NamedKey::AudioSurroundModeNext,
+            WNK::AudioTrebleDown => NamedKey::AudioTrebleDown,
+            WNK::AudioTrebleUp => NamedKey::AudioTrebleUp,
+            WNK::AudioVolumeDown => NamedKey::AudioVolumeDown,
+            WNK::AudioVolumeUp => NamedKey::AudioVolumeUp,
+            WNK::AudioVolumeMute => NamedKey::AudioVolumeMute,
+            WNK::MicrophoneToggle => NamedKey::MicrophoneToggle,
+            WNK::MicrophoneVolumeDown => NamedKey::MicrophoneVolumeDown,
+            WNK::MicrophoneVolumeUp => NamedKey::MicrophoneVolumeUp,
+            WNK::MicrophoneVolumeMute => NamedKey::MicrophoneVolumeMute,
+            WNK::SpeechCorrectionList => NamedKey::SpeechCorrectionList,
+            WNK::SpeechInputToggle => NamedKey::SpeechInputToggle,
+            WNK::LaunchApplication1 => NamedKey::LaunchApplication1,
+            WNK::LaunchApplication2 => NamedKey::LaunchApplication2,
+            WNK::LaunchCalendar => NamedKey::LaunchCalendar,
+            WNK::LaunchContacts => NamedKey::LaunchContacts,
+            WNK::LaunchMail => NamedKey::LaunchMail,
+            WNK::LaunchMediaPlayer => NamedKey::LaunchMediaPlayer,
+            WNK::LaunchMusicPlayer => NamedKey::LaunchMusicPlayer,
+            WNK::LaunchPhone => NamedKey::LaunchPhone,
+            WNK::LaunchScreenSaver => NamedKey::LaunchScreenSaver,
+            WNK::LaunchSpreadsheet => NamedKey::LaunchSpreadsheet,
+            WNK::LaunchWebBrowser => NamedKey::LaunchWebBrowser,
+            WNK::LaunchWebCam => NamedKey::LaunchWebCam,
+            WNK::LaunchWordProcessor => NamedKey::LaunchWordProcessor,
+            WNK::BrowserBack => NamedKey::BrowserBack,
+            WNK::BrowserFavorites => NamedKey::BrowserFavorites,
+            WNK::BrowserForward => NamedKey::BrowserForward,
+            WNK::BrowserHome => NamedKey::BrowserHome,
+            WNK::BrowserRefresh => NamedKey::BrowserRefresh,
+            WNK::BrowserSearch => NamedKey::BrowserSearch,
+            WNK::BrowserStop => NamedKey::BrowserStop,
+            WNK::AppSwitch => NamedKey::AppSwitch,
+            WNK::Call => NamedKey::Call,
+            WNK::Camera => NamedKey::Camera,
+            WNK::CameraFocus => NamedKey::CameraFocus,
+            WNK::EndCall => NamedKey::EndCall,
+            WNK::GoBack => NamedKey::GoBack,
+            WNK::GoHome => NamedKey::GoHome,
+            WNK::HeadsetHook => NamedKey::HeadsetHook,
+            WNK::LastNumberRedial => NamedKey::LastNumberRedial,
+            WNK::Notification => NamedKey::Notification,
+            WNK::MannerMode => NamedKey::MannerMode,
+            WNK::VoiceDial => NamedKey::VoiceDial,
+            WNK::TV => NamedKey::TV,
+            WNK::TV3DMode => NamedKey::TV3DMode,
+            WNK::TVAntennaCable => NamedKey::TVAntennaCable,
+            WNK::TVAudioDescription => NamedKey::TVAudioDescription,
+            WNK::TVAudioDescriptionMixDown => NamedKey::TVAudioDescriptionMixDown,
+            WNK::TVAudioDescriptionMixUp => NamedKey::TVAudioDescriptionMixUp,
+            WNK::TVContentsMenu => NamedKey::TVContentsMenu,
+            WNK::TVDataService => NamedKey::TVDataService,
+            WNK::TVInput => NamedKey::TVInput,
+            WNK::TVInputComponent1 => NamedKey::TVInputComponent1,
+            WNK::TVInputComponent2 => NamedKey::TVInputComponent2,
+            WNK::TVInputComposite1 => NamedKey::TVInputComposite1,
+            WNK::TVInputComposite2 => NamedKey::TVInputComposite2,
+            WNK::TVInputHDMI1 => NamedKey::TVInputHDMI1,
+            WNK::TVInputHDMI2 => NamedKey::TVInputHDMI2,
+            WNK::TVInputHDMI3 => NamedKey::TVInputHDMI3,
+            WNK::TVInputHDMI4 => NamedKey::TVInputHDMI4,
+            WNK::TVInputVGA1 => NamedKey::TVInputVGA1,
+            WNK::TVMediaContext => NamedKey::TVMediaContext,
+            WNK::TVNetwork => NamedKey::TVNetwork,
+            WNK::TVNumberEntry => NamedKey::TVNumberEntry,
+            WNK::TVPower => NamedKey::TVPower,
+            WNK::TVRadioService => NamedKey::TVRadioService,
+            WNK::TVSatellite => NamedKey::TVSatellite,
+            WNK::TVSatelliteBS => NamedKey::TVSatelliteBS,
+            WNK::TVSatelliteCS => NamedKey::TVSatelliteCS,
+            WNK::TVSatelliteToggle => NamedKey::TVSatelliteToggle,
+            WNK::TVTerrestrialAnalog => NamedKey::TVTerrestrialAnalog,
+            WNK::TVTerrestrialDigital => NamedKey::TVTerrestrialDigital,
+            WNK::TVTimer => NamedKey::TVTimer,
+            WNK::AVRInput => NamedKey::AVRInput,
+            WNK::AVRPower => NamedKey::AVRPower,
+            WNK::ColorF0Red => NamedKey::ColorF0Red,
+            WNK::ColorF1Green => NamedKey::ColorF1Green,
+            WNK::ColorF2Yellow => NamedKey::ColorF2Yellow,
+            WNK::ColorF3Blue => NamedKey::ColorF3Blue,
+            WNK::ColorF4Grey => NamedKey::ColorF4Grey,
+            WNK::ColorF5Brown => NamedKey::ColorF5Brown,
+            WNK::ClosedCaptionToggle => NamedKey::ClosedCaptionToggle,
+            WNK::Dimmer => NamedKey::Dimmer,
+            WNK::DisplaySwap => NamedKey::DisplaySwap,
+            WNK::DVR => NamedKey::DVR,
+            WNK::Exit => NamedKey::Exit,
+            WNK::FavoriteClear0 => NamedKey::FavoriteClear0,
+            WNK::FavoriteClear1 => NamedKey::FavoriteClear1,
+            WNK::FavoriteClear2 => NamedKey::FavoriteClear2,
+            WNK::FavoriteClear3 => NamedKey::FavoriteClear3,
+            WNK::FavoriteRecall0 => NamedKey::FavoriteRecall0,
+            WNK::FavoriteRecall1 => NamedKey::FavoriteRecall1,
+            WNK::FavoriteRecall2 => NamedKey::FavoriteRecall2,
+            WNK::FavoriteRecall3 => NamedKey::FavoriteRecall3,
+            WNK::FavoriteStore0 => NamedKey::FavoriteStore0,
+            WNK::FavoriteStore1 => NamedKey::FavoriteStore1,
+            WNK::FavoriteStore2 => NamedKey::FavoriteStore2,
+            WNK::FavoriteStore3 => NamedKey::FavoriteStore3,
+            WNK::Guide => NamedKey::Guide,
+            WNK::GuideNextDay => NamedKey::GuideNextDay,
+            WNK::GuidePreviousDay => NamedKey::GuidePreviousDay,
+            WNK::Info => NamedKey::Info,
+            WNK::InstantReplay => NamedKey::InstantReplay,
+            WNK::Link => NamedKey::Link,
+            WNK::ListProgram => NamedKey::ListProgram,
+            WNK::LiveContent => NamedKey::LiveContent,
+            WNK::Lock => NamedKey::Lock,
+            WNK::MediaApps => NamedKey::MediaApps,
+            WNK::MediaAudioTrack => NamedKey::MediaAudioTrack,
+            WNK::MediaLast => NamedKey::MediaLast,
+            WNK::MediaSkipBackward => NamedKey::MediaSkipBackward,
+            WNK::MediaSkipForward => NamedKey::MediaSkipForward,
+            WNK::MediaStepBackward => NamedKey::MediaStepBackward,
+            WNK::MediaStepForward => NamedKey::MediaStepForward,
+            WNK::MediaTopMenu => NamedKey::MediaTopMenu,
+            WNK::NavigateIn => NamedKey::NavigateIn,
+            WNK::NavigateNext => NamedKey::NavigateNext,
+            WNK::NavigateOut => NamedKey::NavigateOut,
+            WNK::NavigatePrevious => NamedKey::NavigatePrevious,
+            WNK::NextFavoriteChannel => NamedKey::NextFavoriteChannel,
+            WNK::NextUserProfile => NamedKey::NextUserProfile,
+            WNK::OnDemand => NamedKey::OnDemand,
+            WNK::Pairing => NamedKey::Pairing,
+            WNK::PinPDown => NamedKey::PinPDown,
+            WNK::PinPMove => NamedKey::PinPMove,
+            WNK::PinPToggle => NamedKey::PinPToggle,
+            WNK::PinPUp => NamedKey::PinPUp,
+            WNK::PlaySpeedDown => NamedKey::PlaySpeedDown,
+            WNK::PlaySpeedReset => NamedKey::PlaySpeedReset,
+            WNK::PlaySpeedUp => NamedKey::PlaySpeedUp,
+            WNK::RandomToggle => NamedKey::RandomToggle,
+            WNK::RcLowBattery => NamedKey::RcLowBattery,
+            WNK::RecordSpeedNext => NamedKey::RecordSpeedNext,
+            WNK::RfBypass => NamedKey::RfBypass,
+            WNK::ScanChannelsToggle => NamedKey::ScanChannelsToggle,
+            WNK::ScreenModeNext => NamedKey::ScreenModeNext,
+            WNK::Settings => NamedKey::Settings,
+            WNK::SplitScreenToggle => NamedKey::SplitScreenToggle,
+            WNK::STBInput => NamedKey::STBInput,
+            WNK::STBPower => NamedKey::STBPower,
+            WNK::Subtitle => NamedKey::Subtitle,
+            WNK::Teletext => NamedKey::Teletext,
+            WNK::VideoModeNext => NamedKey::VideoModeNext,
+            WNK::Wink => NamedKey::Wink,
+            WNK::ZoomToggle => NamedKey::ZoomToggle,
+            WNK::F1 => NamedKey::F1,
+            WNK::F2 => NamedKey::F2,
+            WNK::F3 => NamedKey::F3,
+            WNK::F4 => NamedKey::F4,
+            WNK::F5 => NamedKey::F5,
+            WNK::F6 => NamedKey::F6,
+            WNK::F7 => NamedKey::F7,
+            WNK::F8 => NamedKey::F8,
+            WNK::F9 => NamedKey::F9,
+            WNK::F10 => NamedKey::F10,
+            WNK::F11 => NamedKey::F11,
+            WNK::F12 => NamedKey::F12,
+            WNK::F13 => NamedKey::F13,
+            WNK::F14 => NamedKey::F14,
+            WNK::F15 => NamedKey::F15,
+            WNK::F16 => NamedKey::F16,
+            WNK::F17 => NamedKey::F17,
+            WNK::F18 => NamedKey::F18,
+            WNK::F19 => NamedKey::F19,
+            WNK::F20 => NamedKey::F20,
+            WNK::F21 => NamedKey::F21,
+            WNK::F22 => NamedKey::F22,
+            WNK::F23 => NamedKey::F23,
+            WNK::F24 => NamedKey::F24,
+            WNK::F25 => NamedKey::F25,
+            WNK::F26 => NamedKey::F26,
+            WNK::F27 => NamedKey::F27,
+            WNK::F28 => NamedKey::F28,
+            WNK::F29 => NamedKey::F29,
+            WNK::F30 => NamedKey::F30,
+            WNK::F31 => NamedKey::F31,
+            WNK::F32 => NamedKey::F32,
+            WNK::F33 => NamedKey::F33,
+            WNK::F34 => NamedKey::F34,
+            WNK::F35 => NamedKey::F35,
+            _ => NamedKey::Unidentified,
+        }),
+    }
+}
+
+/// Convert a [`winit::keyboard::PhysicalKey`] to a [`ui_events::keyboard::Code`].
+pub fn from_winit_code(physical_key: winit::keyboard::PhysicalKey) -> Code {
+    match physical_key {
+        winit::keyboard::PhysicalKey::Unidentified(_) => Code::Unidentified,
+        winit::keyboard::PhysicalKey::Code(key_code) => key_code,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ui_events::keyboard::Code;
+    use winit::keyboard::{NativeKeyCode, PhysicalKey};
+
+    use super::from_winit_code;
+
+    #[test]
+    fn every_reported_code_is_kept() {
+        let codes = [
+            Code::MetaLeft,
+            Code::MetaRight,
+            Code::BrightnessDown,
+            Code::BrightnessUp,
+            Code::DisplayToggleIntExt,
+            Code::KeyboardBacklightToggle,
+            Code::KeyboardLayoutSelect,
+            Code::LaunchAssistant,
+            Code::LaunchControlPanel,
+            Code::LaunchScreenSaver,
+            Code::MailForward,
+            Code::MailReply,
+            Code::MailSend,
+            Code::MediaFastForward,
+            Code::MediaPause,
+            Code::MediaPlay,
+            Code::MediaRecord,
+            Code::MediaRewind,
+            Code::MicrophoneMuteToggle,
+            Code::PrivacyScreenToggle,
+            Code::SelectTask,
+            Code::ShowAllWindows,
+            Code::ZoomToggle,
+            Code::KeyA,
+            Code::KeyZ,
+            Code::Digit0,
+            Code::Digit9,
+            Code::F1,
+            Code::F35,
+            Code::ArrowUp,
+            Code::ArrowLeft,
+            Code::Numpad5,
+            Code::NumpadEnter,
+            Code::ShiftLeft,
+            Code::ControlRight,
+            Code::AltLeft,
+        ];
+        for code in codes {
+            assert_eq!(from_winit_code(PhysicalKey::Code(code)), code, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn an_unidentified_key_stays_unidentified() {
+        assert_eq!(
+            from_winit_code(PhysicalKey::Unidentified(NativeKeyCode::Xkb(0x1234))),
+            Code::Unidentified
+        );
+    }
+}

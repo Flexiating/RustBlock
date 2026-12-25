@@ -2,9 +2,9 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in a VS Code-style layout, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** there is no code yet. The design is in [docs/design.md](docs/design.md); its first lines say whether it is approved. Do not start building before it is.
+**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet.
 
-Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Floem misses the limits in step 1 of the plan, the fallback is Slint.
+Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 
 ## Read the guide for your task
 | Task | Read |
@@ -14,6 +14,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Flo
 | Designing or restyling a screen | [.claude/skills/unslop/SKILL.md](.claude/skills/unslop/SKILL.md), together with `floem-ui`, which wins where they differ |
 | A bug, crash, freeze or failing test in RustBlock | [.claude/skills/debugging/SKILL.md](.claude/skills/debugging/SKILL.md), with `engineering:debug` when it is installed |
 | Compiling, running, stopping, sample tests, `.INP`/`.OUT`, compiler settings, debugging | [.claude/skills/compile-and-run/SKILL.md](.claude/skills/compile-and-run/SKILL.md) |
+| The installers, the app icon, the included C++ compiler, a new version | [docs/packaging.md](docs/packaging.md) |
 | A new dependency, or a change to startup, typing, drawing or background work | [.claude/skills/performance-check/SKILL.md](.claude/skills/performance-check/SKILL.md) |
 
 ## Rules for every task
@@ -23,15 +24,34 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Flo
 4. **Stay within the design.** No connection to the site, plugins, Git, remote work or AI features in the first version. Ask the owner before adding something the design leaves out.
 5. **Windows and Mac both count.** Keep code for one system in its own module, and say which systems you tested on.
 6. **No hardcoded UI text.** Every text exists in Vietnamese (the default) and English.
-7. **Licences.** Lapce's code is Apache 2.0: keep its notices and credit it. Never copy code from Zed's editor, which is GPL. The `unslop` skill is CC BY 4.0: keep its credit and licence file. RustBlock has no licence yet; the owner chooses it.
+7. **Licences.** Lapce's code is Apache 2.0: keep its notices and credit it. Never copy code from Zed's editor, which is GPL. The `unslop` skill is CC BY 4.0: keep its credit and licence file. RustBlock itself is under GPL 3: whoever gets an installer must be able to get this source, and new code and packages must fit that licence.
 8. **Nothing invented.** Report only measurements and test results you really got.
 9. No secrets in the repo.
 
+## Where things are
+```
+core/           everything without a window, and most of the tests: highlight, compile, toolchain,
+                run (pseudo-terminal), terminal, diagnostics, files, session, settings, search,
+                samples (sample tests), debug/ (GDB, LLDB, and the values of variables)
+core/assets/    our own bits/stdc++.h, for Apple's compiler, and what debug builds start with
+src/app.rs      the state of the window and what commands do
+src/jobs.rs     compiling, running, testing and debugging, one job at a time
+src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
+src/editor.rs   the code editor; output.rs is the panel that the program prints to
+src/commands.rs every command and its key; src/texts.rs every text; src/theme.rs every colour
+src/ui/         the views, and tests.rs, which uses the whole window without a screen
+assets/         fonts, icons, logo and app icon, with their licences
+packaging/      the installers, and the C++ compiler that comes with the Windows one
+build.rs        the icon and version of the Windows program
+vendor/         a changed copy of one small Floem crate, see its README
+docs/           the design, and measurements
+```
+Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.
+
 ## Before pushing
-Once there is a Cargo project:
 ```bash
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
-If you change behaviour, update the matching guide in the same commit. When code first exists, replace "State" above and add a map of the folders.
+If you change behaviour, update the matching guide in the same commit.

@@ -1,0 +1,657 @@
+//! Uses the whole window the way a person does, without a screen.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use floem::headless::HeadlessHarness;
+use floem::prelude::*;
+use floem::reactive::{DiagnosticHook, DiagnosticKind, on_diagnostic};
+use rustblock_core::files::Folders;
+use rustblock_core::run::Ending;
+use rustblock_core::samples::Verdict;
+use rustblock_core::session::Store;
+use tempfile::TempDir;
+
+use super::window_view;
+use crate::app::{App, Overlay, Panel};
+use crate::commands::Command;
+use crate::jobs::Status;
+use crate::samples::State;
+use crate::tab::Tab;
+
+const MAIN: Modifiers =
+    if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL };
+
+struct Page {
+    window: HeadlessHarness,
+    app: App,
+    home: TempDir,
+    endless: std::rc::Rc<std::cell::Cell<bool>>,
+    _hook: DiagnosticHook,
+}
+
+impl Page {
+    fn new() -> Self {
+        Self::at(tempfile::tempdir().unwrap())
+    }
+
+    fn at(home: TempDir) -> Self {
+        let store = Store::open(&home.path().join("data")).ok();
+        Self::from(home, store)
+    }
+
+    fn from(home: TempDir, store: Option<Store>) -> Self {
+        let folders = Folders { data: home.path().join("data"), cache: home.path().join("cache") };
+        let app = std::rc::Rc::new(std::cell::Cell::new(None));
+        let keep = app.clone();
+        let mut window = HeadlessHarness::open(
+            move |window| {
+                let app = App::new(folders, store);
+                keep.set(Some(app));
+                window_view(app, window)
+            },
+            (1200.0, 760.0),
+        );
+        // Floem frees an editor's signals a moment before what reads them, and reports that. Only
+        // its report of effects that run without end matters here.
+        window.ignore_diagnostics();
+        let endless = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = endless.clone();
+        let hook =
+            on_diagnostic(move |d| seen.set(seen.get() || d.kind == DiagnosticKind::RunLimit));
+        let mut page = Self { window, app: app.get().unwrap(), home, endless, _hook: hook };
+        page.wait(|app| app.tools.with_untracked(Option::is_some));
+        page
+    }
+
+    /// A file with this text, open.
+    fn with(name: &str, text: &str) -> (Self, Tab) {
+        let mut page = Self::new();
+        let tab = page.open(name, text);
+        (page, tab)
+    }
+
+    fn file(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.home.path().join("bài tập").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn open(&mut self, name: &str, text: &str) -> Tab {
+        let path = self.file(name, text);
+        let tab = self.app.open(&path).unwrap();
+        self.step();
+        tab
+    }
+
+    /// Lets the window work through what is waiting.
+    fn step(&mut self) {
+        for _ in 0..3 {
+            self.window.advance_clock(Duration::from_millis(20));
+            self.window.rebuild();
+        }
+        assert!(!self.endless.get(), "an effect sets off itself");
+    }
+
+    #[track_caller]
+    fn wait(&mut self, done: impl Fn(App) -> bool) {
+        let start = Instant::now();
+        while !done(self.app) {
+            assert!(start.elapsed() < Duration::from_secs(60), "it did not happen");
+            std::thread::sleep(Duration::from_millis(5));
+            self.step();
+        }
+    }
+
+    fn key(&mut self, key: NamedKey, modifiers: Modifiers) {
+        self.window.key_press(Key::Named(key), Code::Unidentified, modifiers);
+        self.step();
+    }
+
+    fn command(&mut self, letter: &str) {
+        self.window.key_press(Key::Character(letter.into()), Code::Unidentified, MAIN);
+        self.step();
+    }
+
+    fn write(&mut self, text: &str) {
+        for (i, line) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.key(NamedKey::Enter, Modifiers::empty());
+            }
+            self.window.type_text(line);
+        }
+        self.step();
+    }
+
+    fn output(&self) -> String {
+        self.app.jobs.output.get_untracked().text().to_string()
+    }
+
+    fn overlay(&self) -> Option<Overlay> {
+        self.app.overlay.get_untracked()
+    }
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn types_with_indentation_and_saves() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    page.write("int main() {\nreturn 0;\n}");
+    assert_eq!(tab.text().to_string(), "int main() {\n    return 0;\n}");
+    assert!(tab.dirty.get_untracked());
+    page.command("s");
+    let path = tab.path.get_untracked().unwrap();
+    assert_eq!(read(&path), "int main() {\n    return 0;\n}");
+    assert!(!tab.dirty.get_untracked());
+
+    page.command("z");
+    assert!(tab.dirty.get_untracked());
+}
+
+#[test]
+fn a_program_asks_and_gets_an_answer() {
+    let code = "#include <bits/stdc++.h>\nint main() { int n; std::cout << \"Nhập n: \" << std::flush; std::cin >> n; std::cout << n * 2 << '\\n'; }";
+    let (mut page, tab) = Page::with("hỏi.cpp", code);
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| app.jobs.output.get_untracked().text().to_string().contains("Nhập n: "));
+    // The keyboard is already in the output.
+    page.write("21\n");
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(page.output().contains("42"), "{}", page.output());
+    // What is typed too much does not change the code, but after a pause the keyboard is back.
+    page.write("7\n");
+    assert_eq!(tab.text().to_string(), code);
+    std::thread::sleep(Duration::from_millis(1100));
+    for _ in 0..80 {
+        page.step();
+    }
+    page.write("x");
+    assert_eq!(tab.text().len(), code.len() + 1);
+    assert!(matches!(page.app.jobs.status.get_untracked(), Status::Ended(Ending::Finished(0), _)));
+}
+
+#[test]
+fn stops_an_endless_program_and_stays_usable() {
+    let (mut page, tab) =
+        Page::with("a.cpp", "#include <cstdio>\nint main() { for (;;) puts(\"again\"); }");
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| app.jobs.output.get_untracked().text().len() > 1000);
+    page.app.run(Command::Stop);
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(matches!(page.app.jobs.status.get_untracked(), Status::Ended(Ending::Stopped, _)));
+    tab.focus();
+    page.step();
+    page.write("x");
+    assert!(tab.text().to_string().contains('x'));
+}
+
+#[test]
+fn an_error_leads_to_its_line() {
+    let (mut page, tab) = Page::with("a.cpp", "int main() {\n    return y;\n}\n");
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Problems));
+    assert_eq!(page.app.jobs.problems.with_untracked(Vec::len), 1);
+    page.app.go_to_problem(0);
+    page.step();
+    assert_eq!(tab.offset(), "int main() {\n    return ".len());
+}
+
+#[test]
+fn runs_python_and_shows_its_error() {
+    let (mut page, _) = Page::with("a.py", "print('chào')\nprint(1 // 0)\n");
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(page.output().contains("chào"));
+    let line = page.app.jobs.problems.with_untracked(|all| all.first().map(|p| p.diagnostic.line));
+    assert_eq!(line, Some(2));
+}
+
+#[test]
+fn finds_and_replaces() {
+    let (mut page, tab) = Page::with("a.cpp", "int a, ab, b;\n");
+    page.command("f");
+    page.write("a");
+    assert_eq!(page.app.find.matches.with_untracked(Vec::len), 2);
+    assert_eq!(tab.selection(), 4..5);
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(tab.selection(), 7..8);
+    page.app.find.with.set("x".into());
+    page.app.find.replace_all(page.app);
+    page.step();
+    assert_eq!(tab.text().to_string(), "int x, xb, b;\n");
+    page.key(NamedKey::Escape, Modifiers::empty());
+    assert!(!page.app.find.open.get_untracked());
+    // The keyboard is back in the code.
+    page.write("y");
+    assert!(tab.text().to_string().contains('y'));
+}
+
+#[test]
+fn opens_a_file_by_name_and_goes_to_a_line() {
+    let mut page = Page::new();
+    page.file("một.cpp", "1\n2\n3\n");
+    let two = page.file("sâu/hai.cpp", "");
+    let folder = page.home.path().join("bài tập");
+    page.app.open_folder(folder);
+    page.wait(|app| app.rows.with_untracked(Vec::len) == 2);
+    page.command("p");
+    page.wait(|app| app.all_files.with_untracked(Vec::len) == 2);
+    page.write("hai");
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert!(page.overlay().is_none());
+    assert_eq!(page.app.active_tab().unwrap().path.get_untracked(), Some(two));
+
+    page.command("p");
+    page.write("mot");
+    page.key(NamedKey::Escape, Modifiers::empty());
+    assert!(page.overlay().is_none());
+    let tab = page.app.open(&page.home.path().join("bài tập/một.cpp")).unwrap();
+    page.step();
+    page.command("p");
+    page.write(":3");
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(tab.offset(), 4);
+}
+
+#[test]
+fn asks_before_it_closes_unsaved_work() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    page.write("x");
+    page.command("w");
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+    page.key(NamedKey::Escape, Modifiers::empty());
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 1);
+    page.command("w");
+    // Enter takes the first choice: save.
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 0);
+    assert_eq!(read(&tab.path.get_untracked().unwrap()), "x");
+}
+
+#[test]
+fn does_not_write_over_a_change_from_another_program() {
+    let (mut page, tab) = Page::with("a.cpp", "one");
+    page.write("x");
+    let path = tab.path.get_untracked().unwrap();
+    std::fs::write(&path, "from another program").unwrap();
+    page.command("s");
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+    assert_eq!(read(&path), "from another program");
+}
+
+#[test]
+fn unsaved_work_is_back_after_a_restart() {
+    let (mut page, _) = Page::with("a.cpp", "saved");
+    page.write("un");
+    page.app.run(Command::NewFile);
+    page.step();
+    page.write("never saved");
+    assert!(page.app.may_leave());
+    let Page { window, home, .. } = page;
+    drop(window);
+
+    // A program that another test starts can hold the lock of the closed window for a moment.
+    let store = (0..200).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        Store::open(&home.path().join("data")).ok().filter(|store| !store.load().tabs.is_empty())
+    });
+    let mut page = Page::from(home, store);
+    // The keyboard is in the code at once.
+    page.write("!");
+    let texts: Vec<_> =
+        page.app.tabs.with_untracked(|all| all.iter().map(|t| t.text().to_string()).collect());
+    assert_eq!(texts, ["unsaved", "never saved!"]);
+    assert_eq!(page.app.active_tab().unwrap().text().to_string(), "never saved!");
+}
+
+#[test]
+fn settings_open_change_and_close() {
+    let mut page = Page::new();
+    page.command(",");
+    assert!(matches!(page.overlay(), Some(Overlay::Settings)));
+    page.app.change_settings(|s| s.compiler.wextra = true);
+    page.app.change_settings(|s| s.light = true);
+    page.step();
+    page.key(NamedKey::Escape, Modifiers::empty());
+    assert!(page.overlay().is_none());
+    let kept = std::fs::metadata(page.home.path().join("data/settings.json")).is_ok();
+    assert!(kept);
+}
+
+#[test]
+fn without_a_place_for_recovery_it_asks_before_closing() {
+    let home = tempfile::tempdir().unwrap();
+    // A file where the folder should be.
+    std::fs::write(home.path().join("data"), "").unwrap();
+    let mut page = Page::at(home);
+    assert!(page.app.may_leave());
+    page.app.run(Command::NewFile);
+    page.step();
+    page.write("x");
+    assert!(!page.app.may_leave());
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+}
+
+#[test]
+fn the_file_list_follows_the_pointer() {
+    let mut page = Page::new();
+    let edge = 44.0 + page.app.sidebar_width.get_untracked() - 2.0;
+    page.window.pointer_down(edge, 400.0);
+    for x in [10.0, 30.0, 60.0] {
+        page.window.pointer_move(edge + x, 400.0);
+    }
+    page.step();
+    page.window.pointer_move(edge + 80.0, 400.0);
+    page.window.pointer_up(edge + 80.0, 400.0);
+    page.step();
+    assert_eq!(page.app.sidebar_width.get_untracked(), 288.0);
+}
+
+#[test]
+fn one_can_read_while_a_program_prints() {
+    let (mut page, _) = Page::with(
+        "a.cpp",
+        "#include <cstdio>\nint main() { for (long i = 0;; i++) printf(\"%ld\\n\", i); }",
+    );
+    let top = |page: &Page| {
+        page.app.jobs.output_editor.get_untracked().unwrap().viewport.get_untracked().y0
+    };
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| app.jobs.output_cut.get_untracked());
+    page.step();
+    let end = top(&page);
+    assert!(end > 1000.0);
+
+    page.window.scroll_up(600.0, 650.0, 400.0);
+    page.step();
+    let (reading, text) = (top(&page), page.output());
+    assert!(reading < end - 300.0, "{reading} {end}");
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        page.step();
+    }
+    assert_eq!(top(&page), reading);
+    assert!(page.output() == text);
+
+    page.window.scroll_down(600.0, 650.0, 900.0);
+    page.step();
+    page.wait(|app| app.jobs.follow.get_untracked());
+    let before = page.output();
+    page.wait(move |app| app.jobs.output.get_untracked().text().to_string() != before);
+    page.app.run(Command::Stop);
+    page.wait(|app| !app.jobs.is_busy());
+}
+
+/// A page whose Output panel is laid out, with no program.
+fn with_output() -> Page {
+    let (mut page, _) = Page::with("a.cpp", "");
+    page.app.panel.set(Some(Panel::Output));
+    page.wait(|app| {
+        let editor = app.jobs.output_editor.get_untracked();
+        editor.is_some_and(|editor| editor.viewport.get_untracked().height() > 0.0)
+    });
+    page
+}
+
+#[test]
+fn an_answer_below_the_view_scrolls_into_it() {
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    let mut text = String::new();
+    for i in 0..40 {
+        // What a person types ends its line only with the answer.
+        for part in [format!("b{i}"), format!("\ngot b{i}\n")] {
+            text += &part;
+            jobs.show_output(&text);
+            page.step();
+            page.step();
+            let editor = jobs.output_editor.get_untracked().unwrap();
+            let end = (editor.last_vline().get() + 1) as f64 * f64::from(editor.line_height(0));
+            let shown = editor.viewport.get_untracked().y1;
+            assert!(shown >= end - 1.0, "after {part:?}: {shown} of {end}");
+        }
+    }
+}
+
+#[test]
+fn new_output_leaves_a_reader_in_place() {
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    let mut text: String = (0..200).map(|i| format!("{i}\n")).collect();
+    jobs.show_output(&text);
+    page.step();
+    page.step();
+    page.window.scroll_up(600.0, 650.0, 400.0);
+    for _ in 0..10 {
+        page.step();
+    }
+    let top = || jobs.output_editor.get_untracked().unwrap().viewport.get_untracked().y0;
+    let reading = top();
+    assert!(!jobs.follow.get_untracked() && reading > 1000.0, "{reading}");
+    // The end of a program shows its last output, wherever the person reads. The cursor is at 0.
+    text += "the end\n";
+    jobs.show_output(&text);
+    for _ in 0..10 {
+        page.step();
+        assert_eq!(top(), reading);
+    }
+}
+
+#[test]
+fn as_many_lines_as_before_are_drawn_again() {
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    // A long output loses its first lines, so other text comes to the same places.
+    let text = |from: usize| -> String { (from..from + 200).map(|i| format!("{i}\n")).collect() };
+    jobs.show_output(&text(1000));
+    for _ in 0..100 {
+        page.step();
+    }
+    for i in 0..5 {
+        page.window.clear_paint_request();
+        jobs.show_output(&text(1200 + i));
+        page.window.process_update_no_paint();
+        assert!(page.window.paint_requested(), "{i}");
+        page.step();
+    }
+}
+
+#[test]
+fn a_selection_in_the_output_survives_new_output() {
+    use floem::views::editor::core::selection::Selection;
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    jobs.show_output("một\nhai\nba\n");
+    page.step();
+    let editor = jobs.output_editor.get_untracked().unwrap();
+    let select = |from, to| {
+        editor.cursor.update(|c| {
+            c.set_insert(Selection::region(
+                from,
+                to,
+                floem::views::editor::core::cursor::CursorAffinity::Backward,
+            ))
+        })
+    };
+    let selected = || editor.cursor.with_untracked(|c| c.get_selection());
+    select(0, 5);
+    jobs.show_output("một\nhai\nba\nbốn\n");
+    page.step();
+    assert_eq!(selected(), Some((0, 5)));
+    // A new run starts with less text than the cursor was in.
+    select(8, 12);
+    jobs.show_output("a");
+    page.step();
+    assert!(selected().is_none_or(|(a, b)| a.max(b) <= 1), "{:?}", selected());
+}
+
+const DOUBLES: &str = "#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    int n;\n    cin >> n;\n    int twice = n * 2;\n    cout << twice << '\\n';\n}\n";
+
+fn verdicts(tab: &Tab) -> Vec<Option<Verdict>> {
+    let all = tab.tests.list.get_untracked();
+    all.iter()
+        .map(|test| match test.state.get_untracked() {
+            State::Done(outcome) => Some(outcome.verdict.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn writes_tests_and_runs_them_all() {
+    let (mut page, tab) = Page::with("đôi.cpp", DOUBLES);
+    // Without tests, the keys show where to add one.
+    let all = MAIN | Modifiers::SHIFT;
+    page.window.key_press(Key::Character("T".into()), Code::Unidentified, all);
+    page.step();
+    assert!(page.app.tests.get_untracked() && !page.app.jobs.is_busy());
+    for (input, answer) in [("21", "42"), ("5", "11")] {
+        page.app.add_test(&tab);
+        page.step();
+        // The keyboard is in the new input at once.
+        page.write(input);
+        let test = tab.tests.opened().unwrap();
+        assert_eq!(test.input.get_untracked(), input);
+        test.answer.set(answer.into());
+        page.app.tests_changed(&tab);
+    }
+    assert_eq!(tab.text().to_string(), DOUBLES);
+    tab.tests.open.set(None);
+    page.app.run(Command::Test);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(page.app.jobs.status.get_untracked(), Status::Tested(1, 2));
+    let seen = verdicts(&tab);
+    assert_eq!(seen[0], Some(Verdict::Passed));
+    assert!(matches!(seen[1], Some(Verdict::Wrong(_))), "{seen:?}");
+    // The wrong one is shown.
+    let second = tab.tests.list.with_untracked(|all| all[1]);
+    assert_eq!(tab.tests.open.get_untracked(), Some(second.id));
+    page.step();
+
+    // They are still there after closing the file.
+    let path = tab.path.get_untracked().unwrap();
+    page.app.close(tab.id);
+    page.step();
+    let tab = page.app.open(&path).unwrap();
+    page.step();
+    let samples = tab.tests.snapshot(Some(&path));
+    assert_eq!(samples.tests.len(), 2);
+    assert_eq!(samples.tests[1].answer, "11");
+}
+
+#[test]
+fn a_changed_test_forgets_its_result_and_an_error_stops_all() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    page.app.add_test(&tab);
+    page.step();
+    page.write("1");
+    page.app.run(Command::Test);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(verdicts(&tab), [Some(Verdict::Ran)]);
+    page.key(NamedKey::Tab, Modifiers::empty());
+    page.write("2");
+    assert_eq!(verdicts(&tab), [None]);
+    let sample = tab.tests.opened().unwrap().sample();
+    assert_eq!((sample.input.as_str(), sample.answer.as_str()), ("1", "2"));
+
+    tab.select(0..0);
+    tab.focus();
+    page.step();
+    page.write("!");
+    page.app.run(Command::Test);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Problems));
+    assert_eq!(tab.tests.list.with_untracked(|all| all[0].state.get_untracked()), State::New);
+}
+
+#[test]
+fn tests_of_a_new_file_are_back_after_a_restart() {
+    let mut page = Page::new();
+    page.app.run(Command::NewFile);
+    page.step();
+    let tab = page.app.active_tab().unwrap();
+    page.app.run(Command::Tests);
+    page.app.add_test(&tab);
+    page.step();
+    page.write("7");
+    let kept = tab.tests.snapshot(None);
+    assert_eq!(kept.tests[0].input, "7");
+    assert!(page.app.may_leave());
+    let Page { window, home, .. } = page;
+    drop(window);
+    let store = (0..200).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        Store::open(&home.path().join("data")).ok().filter(|store| !store.load().tabs.is_empty())
+    });
+    let page = Page::from(home, store);
+    assert_eq!(page.app.active_tab().unwrap().tests.snapshot(None), kept);
+}
+
+#[test]
+fn debugs_from_a_breakpoint_line_by_line() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    tab.select(DOUBLES.find("int twice").unwrap()..DOUBLES.find("int twice").unwrap());
+    page.key(NamedKey::F5, Modifiers::empty());
+    // The breakpoint stays with its line.
+    tab.select(0..0);
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(crate::debug::lines(&tab).into_iter().collect::<Vec<_>>(), [7]);
+
+    page.key(NamedKey::F8, Modifiers::empty());
+    page.wait(|app| app.is_debugging());
+    page.write("21\n");
+    page.wait(|app| app.debug.pause.with_untracked(Option::is_some));
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Debug));
+    let pause = page.app.debug.pause.get_untracked().unwrap();
+    assert_eq!((pause.frames[0].line, pause.locals[0].value.as_str()), (7, "21"));
+    let now = tab.marks.borrow().now.unwrap();
+    assert_eq!(tab.text().to_string()[now..].lines().next(), Some("    int twice = n * 2;"));
+
+    page.key(NamedKey::F7, Modifiers::empty());
+    page.wait(|app| {
+        app.debug.pause.with_untracked(|p| p.as_ref().is_some_and(|p| p.frames[0].line == 8))
+    });
+    let pause = page.app.debug.pause.get_untracked().unwrap();
+    assert!(pause.locals.iter().any(|v| v.name == "twice" && v.value == "42"));
+    page.key(NamedKey::F8, Modifiers::empty());
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(page.output().contains("42"), "{}", page.output());
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Output));
+    assert_eq!(tab.marks.borrow().now, None);
+}
+
+#[test]
+fn debugs_with_the_open_test_and_stops() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    page.app.run(Command::Tests);
+    page.app.add_test(&tab);
+    page.step();
+    page.write("4");
+    // Without a breakpoint it stops at the start.
+    page.key(NamedKey::F8, Modifiers::empty());
+    let paused = |app: App| app.debug.pause.with_untracked(Option::is_some);
+    page.wait(paused);
+    for line in [5, 6, 7] {
+        page.key(NamedKey::F7, Modifiers::empty());
+        page.wait(move |app| {
+            app.debug.pause.with_untracked(|p| p.as_ref().is_some_and(|p| p.frames[0].line >= line))
+        });
+    }
+    let pause = page.app.debug.pause.get_untracked().unwrap();
+    assert!(pause.locals.iter().any(|v| v.name == "twice" && v.value == "8"), "{pause:?}");
+    page.app.run(Command::Stop);
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(!paused(page.app));
+}
+
+#[test]
+fn python_is_not_debugged() {
+    let (mut page, _) = Page::with("a.py", "print(1)\n");
+    page.key(NamedKey::F8, Modifiers::empty());
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+}

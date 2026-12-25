@@ -1,6 +1,6 @@
 # RustBlock design and plan
 
-> Draft of 24 December 2026, waiting for the owner's approval. Copied from the [shared document](https://claude.ai/artifact/VY2LN9tfaURaMmUdQUifQM), where it is edited until it is approved; after that, this file is the one to change.
+> Approved by the owner on 25 December 2026. This file is the one to change; ask the owner before changing what it promises.
 
 ## What RustBlock is
 
@@ -77,7 +77,9 @@ The window follows VS Code: files on the left, code in the middle, tests on the 
 | Run all tests | Ctrl+Shift+T |
 | Start or continue debugging | F8 |
 | Next line / step into | F7 / Shift+F7 |
+| Step out | Ctrl+F7 |
 | Breakpoint | F5 |
+| Show the sample tests | Ctrl+T |
 | Open file by name | Ctrl+P |
 | Comment line | Ctrl+/ |
 
@@ -125,4 +127,4 @@ RustBlock is a new Rust app on [Floem](https://github.com/lapce/floem), the tool
 - **Test storage.** Tests are saved in a `.rustblock` folder beside the code, so they move with it.
 - **Installer warnings.** The first version is not signed, so Windows and Mac warn before opening it. Removing the warning needs paid certificates.
 
-RustBlock’s own licence is still open and must be settled before the installers in step 4. The code structure, the libraries for code colouring and debugging, and the exact Mac version are left to the builder.
+RustBlock itself is under GPL 3, chosen by the owner on 2026-12-25. The code structure, the libraries for code colouring and debugging, and the exact Mac version are left to the builder.
