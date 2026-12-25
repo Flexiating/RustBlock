@@ -2,13 +2,11 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use floem::prelude::*;
 use floem::views::editor::Editor;
 use floem::views::editor::core::xi_rope::Rope;
-use floem::views::editor::text::Document;
-use floem::views::editor::text_document::TextDocument;
 use rustblock_core::compile::{self, Built, Stopper};
 use rustblock_core::diagnostics::{self, Diagnostic, Severity, column_to_byte};
 use rustblock_core::run::{self, Ending, Event, Running, Task};
@@ -16,6 +14,7 @@ use rustblock_core::toolchain::{self, Compiler, Family, Python};
 use rustblock_core::{Language, process};
 
 use crate::app::{App, Dialog, Message, Panel};
+use crate::output::OutputText;
 use crate::tab::{Tab, TabData};
 use crate::texts;
 
@@ -59,12 +58,13 @@ pub struct Jobs {
     pub status: RwSignal<Status>,
     pub problems: RwSignal<Vec<Problem>>,
     /// What the program printed.
-    pub output: RwSignal<Rc<TextDocument>>,
+    pub output: RwSignal<OutputText>,
     pub output_editor: RwSignal<Option<Editor>>,
     pub output_cut: RwSignal<bool>,
     /// The view stays at the end, until the person scrolls up to read. Then nothing new is shown, or
     /// the text would move under their eyes once old lines are dropped.
     pub follow: RwSignal<bool>,
+    last_key: RwSignal<Option<Instant>>,
     /// How often [`Jobs::chase_end`] still looks. 0 when it is not needed.
     chasing: RwSignal<u32>,
     /// How often [`App::output_moved`] still looks. 0 when it is not needed.
@@ -80,10 +80,11 @@ impl Jobs {
             job: RwSignal::new(Job::None),
             status: RwSignal::new(Status::None),
             problems: RwSignal::new(Vec::new()),
-            output: RwSignal::new(Rc::new(TextDocument::new(Scope::current(), ""))),
+            output: RwSignal::new(OutputText::new()),
             output_editor: RwSignal::new(None),
             output_cut: RwSignal::new(false),
             follow: RwSignal::new(true),
+            last_key: RwSignal::new(None),
             chasing: RwSignal::new(0),
             settling: RwSignal::new(0),
             source: RwSignal::new(None),
@@ -114,14 +115,7 @@ impl Jobs {
         if same == old_text.len() && same == text.len() {
             return;
         }
-        use floem::views::editor::core::{
-            cursor::CursorAffinity, editor::EditType, selection::Selection,
-        };
-        doc.edit_single(
-            Selection::region(same, old_text.len(), CursorAffinity::Backward),
-            &text[same..],
-            EditType::Other,
-        );
+        doc.replace_end(same, &text[same..], self.output_editor.get_untracked().as_ref());
         if let Some(editor) = self.output_editor.get_untracked() {
             let place = editor.viewport.get_untracked().origin().to_vec2();
             // Floem's editor measures itself again only when the lines in view change, so without
@@ -366,7 +360,7 @@ impl App {
                 }
                 // It may have written files.
                 self.refresh_rows();
-                self.focus_editor();
+                self.leave_output();
             }
         }
     }
@@ -421,6 +415,28 @@ impl App {
         self.jobs.show_output(&text);
         if self.jobs.output_cut.get_untracked() != cut {
             self.jobs.output_cut.set(cut);
+        }
+    }
+
+    /// A key was pressed in the Output panel.
+    pub fn typed_to_program(self) {
+        self.jobs.last_key.set(Some(Instant::now()));
+    }
+
+    /// Gives the keyboard back to the code after a program, but not while the person still types to
+    /// it: the rest of that would change the code.
+    fn leave_output(self) {
+        const PAUSE: Duration = Duration::from_secs(1);
+        let since = self.jobs.last_key.get_untracked().map(|key| key.elapsed());
+        match since.and_then(|since| PAUSE.checked_sub(since)) {
+            Some(left) if !left.is_zero() => {
+                Timer::after(left, move || {
+                    if !self.jobs.is_busy() {
+                        self.leave_output();
+                    }
+                });
+            }
+            _ => self.focus_editor(),
         }
     }
 

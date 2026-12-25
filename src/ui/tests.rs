@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use floem::headless::HeadlessHarness;
 use floem::prelude::*;
 use floem::reactive::{DiagnosticHook, DiagnosticKind, on_diagnostic};
-use floem::views::editor::text::Document;
 use rustblock_core::files::Folders;
 use rustblock_core::run::Ending;
 use rustblock_core::session::Store;
@@ -153,16 +152,23 @@ fn types_with_indentation_and_saves() {
 
 #[test]
 fn a_program_asks_and_gets_an_answer() {
-    let (mut page, _) = Page::with(
-        "hỏi.cpp",
-        "#include <bits/stdc++.h>\nint main() { int n; std::cout << \"Nhập n: \" << std::flush; std::cin >> n; std::cout << n * 2 << '\\n'; }",
-    );
+    let code = "#include <bits/stdc++.h>\nint main() { int n; std::cout << \"Nhập n: \" << std::flush; std::cin >> n; std::cout << n * 2 << '\\n'; }";
+    let (mut page, tab) = Page::with("hỏi.cpp", code);
     page.key(NamedKey::F9, Modifiers::empty());
     page.wait(|app| app.jobs.output.get_untracked().text().to_string().contains("Nhập n: "));
     // The keyboard is already in the output.
     page.write("21\n");
     page.wait(|app| !app.jobs.is_busy());
     assert!(page.output().contains("42"), "{}", page.output());
+    // What is typed too much does not change the code, but after a pause the keyboard is back.
+    page.write("7\n");
+    assert_eq!(tab.text().to_string(), code);
+    std::thread::sleep(Duration::from_millis(1100));
+    for _ in 0..80 {
+        page.step();
+    }
+    page.write("x");
+    assert_eq!(tab.text().len(), code.len() + 1);
     assert!(matches!(page.app.jobs.status.get_untracked(), Status::Ended(Ending::Finished(0), _)));
 }
 
@@ -451,4 +457,33 @@ fn as_many_lines_as_before_are_drawn_again() {
         assert!(page.window.paint_requested(), "{i}");
         page.step();
     }
+}
+
+#[test]
+fn a_selection_in_the_output_survives_new_output() {
+    use floem::views::editor::core::selection::Selection;
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    jobs.show_output("một\nhai\nba\n");
+    page.step();
+    let editor = jobs.output_editor.get_untracked().unwrap();
+    let select = |from, to| {
+        editor.cursor.update(|c| {
+            c.set_insert(Selection::region(
+                from,
+                to,
+                floem::views::editor::core::cursor::CursorAffinity::Backward,
+            ))
+        })
+    };
+    let selected = || editor.cursor.with_untracked(|c| c.get_selection());
+    select(0, 5);
+    jobs.show_output("một\nhai\nba\nbốn\n");
+    page.step();
+    assert_eq!(selected(), Some((0, 5)));
+    // A new run starts with less text than the cursor was in.
+    select(8, 12);
+    jobs.show_output("a");
+    page.step();
+    assert!(selected().is_none_or(|(a, b)| a.max(b) <= 1), "{:?}", selected());
 }

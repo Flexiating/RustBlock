@@ -9,7 +9,7 @@ use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::cursor::Cursor;
 use floem::views::editor::core::editor::EditType;
 use floem::views::editor::core::selection::Selection;
-use floem::views::editor::core::xi_rope::Rope;
+use floem::views::editor::core::xi_rope::{Interval, Rope, RopeDelta};
 use floem::views::editor::id::EditorId;
 use floem::views::editor::keypress::KeypressMap;
 use floem::views::editor::phantom_text::PhantomTextLine;
@@ -25,19 +25,58 @@ use crate::editor::{CODE_FONT, calm_cursor, clipboard_text, is_paste, look};
 
 const FIRST: EventCallbackConfig = EventCallbackConfig { phases: Phases::CAPTURE };
 
+/// What a program has printed. Floem's own document keeps every edit for undo, which would never
+/// stop growing under a program that prints without end.
+#[derive(Clone)]
+pub struct OutputText {
+    text: RwSignal<Rope>,
+    rev: RwSignal<u64>,
+    preedit: PreeditData,
+}
+
+impl OutputText {
+    pub fn new() -> Self {
+        Self {
+            text: RwSignal::new(Rope::default()),
+            rev: RwSignal::new(0),
+            preedit: PreeditData::new(Scope::current()),
+        }
+    }
+
+    pub fn text(&self) -> Rope {
+        self.text.get_untracked()
+    }
+
+    /// Puts `new` in the place of everything from the offset `from`.
+    pub fn replace_end(&self, from: usize, new: &str, editor: Option<&Editor>) {
+        let old = self.text();
+        let delta = RopeDelta::simple_edit(Interval::new(from, old.len()), new.into(), old.len());
+        Effect::batch(|| {
+            self.text.set(delta.apply(&old));
+            self.rev.update(|rev| *rev += 1);
+            if let Some(editor) = editor {
+                let mut cursor = editor.cursor.get_untracked();
+                cursor.apply_delta(&delta);
+                editor.cursor.set(cursor);
+            }
+        });
+    }
+}
+
 /// Sends what is typed to the program instead of putting it into the text.
 struct OutputDocument {
-    text: Rc<TextDocument>,
+    text: OutputText,
     app: App,
 }
 
 impl DocumentPhantom for OutputDocument {
-    fn phantom_text(&self, id: EditorId, style: &EditorStyle, line: usize) -> PhantomTextLine {
-        self.text.phantom_text(id, style, line)
+    fn phantom_text(&self, _: EditorId, style: &EditorStyle, line: usize) -> PhantomTextLine {
+        let typing = self.preedit_phantom(Some(style.preedit_underline_color()), line);
+        PhantomTextLine { text: typing.into_iter().collect() }
     }
 
-    fn has_multiline_phantom(&self, id: EditorId, style: &EditorStyle) -> bool {
-        self.text.has_multiline_phantom(id, style)
+    fn has_multiline_phantom(&self, _: EditorId, _: &EditorStyle) -> bool {
+        false
     }
 }
 
@@ -47,11 +86,11 @@ impl Document for OutputDocument {
     }
 
     fn cache_rev(&self) -> RwSignal<u64> {
-        self.text.cache_rev()
+        self.text.rev
     }
 
     fn preedit(&self) -> PreeditData {
-        self.text.preedit()
+        self.text.preedit.clone()
     }
 
     fn run_command(
@@ -61,23 +100,23 @@ impl Document for OutputDocument {
         count: Option<usize>,
         held: Modifiers,
     ) -> CommandExecuted {
-        self.text.run_command(ed, command, count, held)
+        // Moving, selecting and copying, as in a document of Floem.
+        let scope = Scope::new();
+        let done = TextDocument::new(scope, self.text.text()).run_command(ed, command, count, held);
+        scope.dispose();
+        done
     }
 
     fn receive_char(&self, _: &Editor, typed: &str) {
+        self.app.typed_to_program();
         if let Some(running) = self.app.jobs.running() {
             running.type_text(typed);
             self.app.follow_output();
         }
     }
 
-    fn edit(&self, edits: &mut dyn Iterator<Item = (Selection, &str)>, kind: EditType) {
-        self.text.edit(edits, kind);
-    }
-
-    fn text_document(&self) -> Option<&TextDocument> {
-        Some(&self.text)
-    }
+    /// Only [`OutputText::replace_end`] changes it.
+    fn edit(&self, _: &mut dyn Iterator<Item = (Selection, &str)>, _: EditType) {}
 }
 
 pub fn output(app: App) -> impl IntoView {
@@ -87,6 +126,7 @@ pub fn output(app: App) -> impl IntoView {
             app.run(command);
             return CommandExecuted::Yes;
         }
+        app.typed_to_program();
         if let Some(running) = app.jobs.running() {
             let control = press.modifiers == Modifiers::CONTROL;
             let nothing_selected = ed

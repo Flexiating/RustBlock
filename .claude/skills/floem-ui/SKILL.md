@@ -35,6 +35,7 @@ Signals and effects belong to the UI thread and are not `Send` in 0.3. Do slow w
 - Long labels run out of their box unless they have `text_wrap()` or `text_ellipsis()`.
 - In tests, `HeadlessHarness` reports each signal that is freed before its reader. Closing an editor does that inside Floem and is harmless.
 - An editor whose text the app changes measures and draws itself again only when the lines in view change. After such a change call `doc_signal().update(|_| ())`, which also takes the view to the cursor: `show_output` in `src/jobs.rs`.
+- `TextDocument` keeps every edit for undo. Text that a program writes needs a document without a history: `OutputText` in `src/output.rs`.
 - A wheel's scroll glides, so the place right after the event is not where it ends.
 - UniKey sends letters without a key on Windows. `vendor/` has a changed copy of a small Floem crate that keeps them; do not drop it in an update without testing.
 
