@@ -33,6 +33,22 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
+/// Programs that crash end at once, without the error window or the report of Windows, which can take
+/// many seconds. Everything started from here on follows this.
+pub fn quiet_crashes() {
+    #[cfg(windows)]
+    {
+        const FAIL_CRITICAL_ERRORS: u32 = 0x0001;
+        const NO_FAULT_ERROR_BOX: u32 = 0x0002;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        // SAFETY: it only sets a flag of this process.
+        unsafe { SetErrorMode(FAIL_CRITICAL_ERRORS | NO_FAULT_ERROR_BOX) };
+    }
+}
+
 /// `PATH` with `folder` in front, so that a program finds the libraries beside its compiler.
 pub fn path_with(folder: &Path) -> OsString {
     let old = std::env::var_os("PATH").unwrap_or_default();

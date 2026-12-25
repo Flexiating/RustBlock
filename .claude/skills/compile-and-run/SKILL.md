@@ -44,6 +44,7 @@ Test each on its own system with a recursion one million calls deep.
 ## Running
 - Run in the file's own folder, so programs that read `.INP` and write `.OUT` work.
 - Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Output panel needs a pseudo-terminal (ConPTY on Windows).
+- On Windows the program starts through `cmd` with `chcp 65001`, or its Vietnamese output is garbled. `process::quiet_crashes` keeps the crash report of Windows, which took over 20 seconds, out of the way.
 - **Stop ends the program and everything it started**: a job object on Windows, a process group on Mac.
 - Limit how much output is kept. An endless loop that prints must not fill the memory or freeze the window.
 - On Mac, a terminal cuts a typed or pasted line after 1024 bytes. This only concerns the Output panel: give sample tests their input through a pipe.

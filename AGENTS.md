@@ -38,6 +38,7 @@ src/editor.rs   the code editor; output.rs is the panel that the program prints 
 src/commands.rs every command and its key; src/texts.rs every text; src/theme.rs every colour
 src/ui/         the views, and tests.rs, which uses the whole window without a screen
 assets/         fonts, icons and logo, with their licences
+vendor/         a changed copy of one small Floem crate, see its README
 docs/           the design, and measurements
 ```
 Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.

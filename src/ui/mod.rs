@@ -15,6 +15,7 @@ mod widgets;
 use std::time::Duration;
 
 use floem::event::EventPropagation;
+use floem::kurbo::{Rect, Size};
 use floem::prelude::*;
 use floem::window::Theme;
 
@@ -67,6 +68,9 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
     app.start();
     // For a file from the last session.
     app.focus_editor();
+    if cfg!(windows) {
+        Timer::next_frame(move || fit_screen(window));
+    }
     Timer::after(Duration::from_secs(10), move || app.notice.set(None));
     Effect::new(move |_| {
         let light = app.settings.with(|s| s.light);
@@ -120,6 +124,21 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
                 app.open(path);
             }
         })
+}
+
+/// Windows can open the window partly under the taskbar, above all on small screens.
+fn fit_screen(window: Window) {
+    const TASKBAR: f64 = 56.0;
+    let (Some(screen), Some(now)) = (window.monitor_bounds(), window.outer_bounds()) else {
+        return;
+    };
+    let room = Rect::new(screen.x0, screen.y0, screen.x1, screen.y1 - TASKBAR);
+    if room.width() < 400.0 || room.height() < 300.0 || room.intersect(now) == now {
+        return;
+    }
+    let size = Size::new(now.width().min(room.width()), now.height().min(room.height()));
+    let corner = room.center() - size.to_vec2() / 2.0;
+    window.set_outer_bounds(Rect::from_origin_size(corner, size));
 }
 
 /// The narrow bar on the far left.

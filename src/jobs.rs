@@ -62,6 +62,8 @@ pub struct Jobs {
     pub output: RwSignal<Rc<TextDocument>>,
     pub output_editor: RwSignal<Option<Editor>>,
     pub output_cut: RwSignal<bool>,
+    /// The view stays at the end, until the person scrolls up to read.
+    pub follow: RwSignal<bool>,
     source: RwSignal<Option<PathBuf>>,
     /// Messages of earlier jobs are ignored.
     id: RwSignal<u64>,
@@ -76,6 +78,7 @@ impl Jobs {
             output: RwSignal::new(Rc::new(TextDocument::new(Scope::current(), ""))),
             output_editor: RwSignal::new(None),
             output_cut: RwSignal::new(false),
+            follow: RwSignal::new(true),
             source: RwSignal::new(None),
             id: RwSignal::new(0),
         }
@@ -107,24 +110,34 @@ impl Jobs {
         use floem::views::editor::core::{
             cursor::CursorAffinity, editor::EditType, selection::Selection,
         };
-        let editor = self.output_editor.get_untracked();
-        // Follow the end, unless the person scrolled up to read.
-        let follow = editor.as_ref().is_none_or(|editor| {
-            let line = f64::from(editor.line_height(0));
-            let end = editor.last_vline().get() as f64 * line;
-            editor.viewport.get_untracked().y1 + 2.0 * line >= end
-        });
         doc.edit_single(
             Selection::region(same, old_text.len(), CursorAffinity::Backward),
             &text[same..],
             EditType::Other,
         );
-        if let Some(editor) = editor
-            && follow
+        self.show_end();
+        // Again when the new lines have their places.
+        Timer::after(Duration::from_millis(30), move || self.show_end());
+    }
+
+    fn show_end(self) {
+        if let Some(editor) = self.output_editor.get_untracked()
+            && self.follow.get_untracked()
         {
             let x = editor.viewport.get_untracked().x0;
             editor.scroll_to.set(Some(floem::kurbo::Vec2::new(x, 1e9)));
         }
+    }
+
+    /// Whether the end is in view decides if the view goes on following it.
+    pub fn scrolled(self) {
+        Timer::after(Duration::from_millis(30), move || {
+            if let Some(editor) = self.output_editor.get_untracked() {
+                let line = f64::from(editor.line_height(0));
+                let end = (editor.last_vline().get() + 1) as f64 * line;
+                self.follow.set(editor.viewport.get_untracked().y1 + 2.0 * line >= end);
+            }
+        });
     }
 }
 
@@ -167,6 +180,7 @@ impl App {
         jobs.id.set(id);
         jobs.source.set(Some(source.clone()));
         self.set_problems(Vec::new(), true);
+        jobs.follow.set(true);
         jobs.show_output("");
         jobs.output_cut.set(false);
         let stopper = Stopper::default();

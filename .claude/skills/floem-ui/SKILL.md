@@ -34,6 +34,7 @@ Signals and effects belong to the UI thread and are not `Send` in 0.3. Do slow w
 - A pointer position is relative to the view. When the view itself moves, as a divider does, turn it into a window position with `visual_transform` first.
 - Long labels run out of their box unless they have `text_wrap()` or `text_ellipsis()`.
 - In tests, `HeadlessHarness` reports each signal that is freed before its reader. Closing an editor does that inside Floem and is harmless.
+- UniKey sends letters without a key on Windows. `vendor/` has a changed copy of a small Floem crate that keeps them; do not drop it in an update without testing.
 
 ## Look
 Use the site's colours, through named theme values in one module. Never write a colour in a view.

@@ -1,0 +1,1007 @@
+// Copyright 2025 the UI Events Authors
+// SPDX-License-Identifier: Apache-2.0 OR MIT
+
+//! This crate bridges [`winit`]'s native input events (mouse, touch, keyboard, etc.)
+//! into the [`ui-events`] model.
+//!
+//! The primary entry point is [`WindowEventReducer`].
+//!
+//! [`ui-events`]: https://docs.rs/ui-events/
+
+// LINEBENDER LINT SET - lib.rs - v3
+// See https://linebender.org/wiki/canonical-lints/
+// These lints shouldn't apply to examples or tests.
+#![cfg_attr(not(test), warn(unused_crate_dependencies))]
+// These lints shouldn't apply to examples.
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+// Targeting e.g. 32-bit means structs containing usize can give false positives for 64-bit.
+#![cfg_attr(target_pointer_width = "64", warn(clippy::trivially_copy_pass_by_ref))]
+// END LINEBENDER LINT SET
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![no_std]
+
+pub mod keyboard;
+pub mod pointer;
+
+extern crate alloc;
+use alloc::{vec, vec::Vec};
+use dpi::PhysicalPosition;
+
+#[cfg(not(target_arch = "wasm32"))]
+extern crate std;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::Instant;
+
+#[cfg(target_arch = "wasm32")]
+pub use web_time::Instant;
+
+use ui_events::{
+    ScrollDelta,
+    keyboard::KeyboardEvent,
+    pointer::{
+        PointerButton, PointerButtonEvent, PointerEvent, PointerGesture, PointerGestureEvent,
+        PointerId, PointerInfo, PointerScrollEvent, PointerState, PointerType, PointerUpdate,
+    },
+};
+use winit::{
+    event::{
+        ButtonSource, ElementState, Force, MouseScrollDelta, PointerKind, PointerSource,
+        WindowEvent,
+    },
+    keyboard::ModifiersState,
+};
+
+/// Manages stateful transformations of winit [`WindowEvent`].
+///
+/// Store a single instance of this per window, then call [`WindowEventReducer::reduce`]
+/// on each [`WindowEvent`] for that window.
+/// Use the [`WindowEventTranslation`] value to receive [`PointerEvent`]s and [`KeyboardEvent`]s.
+///
+/// This handles:
+///  - [`ModifiersChanged`][`WindowEvent::ModifiersChanged`]
+///  - [`KeyboardInput`][`WindowEvent::KeyboardInput`]
+///  - [`PointerButton`][`WindowEvent::PointerButton`]
+///  - [`MouseWheel`][`WindowEvent::MouseWheel`]
+///  - [`PointerMoved`][`WindowEvent::PointerMoved`]
+///  - [`PointerEntered`][`WindowEvent::PointerEntered`]
+///  - [`PointerLeft`][`WindowEvent::PointerLeft`]
+///  - [`PinchGesture`][`WindowEvent::PinchGesture`]
+///  - [`RotationGesture`][`WindowEvent::RotationGesture`]
+#[derive(Debug, Default)]
+pub struct WindowEventReducer {
+    /// State of modifiers.
+    modifiers: ModifiersState,
+    /// State of the primary mouse pointer.
+    primary_state: PointerState,
+    /// Click and tap counter.
+    counter: TapCounter,
+    /// First time an event was received..
+    first_instant: Option<Instant>,
+}
+
+#[allow(clippy::cast_possible_truncation)]
+impl WindowEventReducer {
+    /// Process a [`WindowEvent`] received now.
+    pub fn reduce(
+        &mut self,
+        scale_factor: f64,
+        we: &WindowEvent,
+    ) -> Option<WindowEventTranslation> {
+        self.reduce_at(scale_factor, we, Instant::now())
+    }
+
+    /// Process a [`WindowEvent`] received at `now`, the time click and tap counts are measured
+    /// on. Its callers give times that never go backwards.
+    pub fn reduce_at(
+        &mut self,
+        scale_factor: f64,
+        we: &WindowEvent,
+        now: Instant,
+    ) -> Option<WindowEventTranslation> {
+        const PRIMARY_MOUSE: PointerInfo = PointerInfo {
+            pointer_id: Some(PointerId::PRIMARY),
+            // TODO: Maybe transmute device.
+            persistent_device_id: None,
+            pointer_type: PointerType::Mouse,
+        };
+
+        self.primary_state.scale_factor = scale_factor;
+
+        let time = now
+            .duration_since(*self.first_instant.get_or_insert(now))
+            .as_nanos() as u64;
+
+        self.primary_state.time = time;
+
+        match we {
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
+                self.primary_state.modifiers = keyboard::from_winit_modifier_state(self.modifiers);
+                None
+            }
+            WindowEvent::KeyboardInput { event, .. } => Some(WindowEventTranslation::Keyboard(
+                keyboard::from_winit_keyboard_event(event.clone(), self.modifiers),
+            )),
+            WindowEvent::PointerEntered { position, kind, .. } => {
+                // A wheel or a button can come before the pointer moves.
+                if let PointerKind::Mouse = kind {
+                    self.primary_state.position = PhysicalPosition::new(position.x, position.y);
+                }
+                Some(WindowEventTranslation::Pointer(PointerEvent::Enter(
+                    PRIMARY_MOUSE,
+                )))
+            }
+            WindowEvent::PointerLeft { .. } => Some(WindowEventTranslation::Pointer(
+                PointerEvent::Leave(PRIMARY_MOUSE),
+            )),
+            WindowEvent::PointerMoved {
+                position,
+                source: PointerSource::Mouse,
+                ..
+            } => {
+                self.primary_state.position = PhysicalPosition::new(position.x, position.y);
+
+                let info = PRIMARY_MOUSE;
+
+                Some(WindowEventTranslation::Pointer(self.counter.attach_count(
+                    scale_factor,
+                    PointerEvent::Move(PointerUpdate {
+                        pointer: info,
+                        current: self.primary_state.clone(),
+                        coalesced: vec![],
+                        predicted: vec![],
+                    }),
+                )))
+            }
+
+            WindowEvent::PointerMoved {
+                position,
+                source: PointerSource::Touch { finger_id, force },
+                ..
+            } => {
+                self.primary_state.position = PhysicalPosition::new(position.x, position.y);
+
+                self.primary_state.pressure = {
+                    match force {
+                        Some(Force::Calibrated { force, .. }) => (force * 0.5) as f32,
+                        Some(Force::Normalized(q)) => *q as f32,
+                        _ => 0.5,
+                    }
+                };
+
+                let info = PointerInfo {
+                    pointer_id: PointerId::new(finger_id.into_raw() as u64),
+                    // TODO: Maybe transmute device.
+                    persistent_device_id: None,
+                    pointer_type: PointerType::Touch,
+                };
+
+                Some(WindowEventTranslation::Pointer(self.counter.attach_count(
+                    scale_factor,
+                    PointerEvent::Move(PointerUpdate {
+                        pointer: info,
+                        current: self.primary_state.clone(),
+                        coalesced: vec![],
+                        predicted: vec![],
+                    }),
+                )))
+            }
+
+            WindowEvent::PointerButton {
+                state,
+                button: ButtonSource::Touch { finger_id, force },
+                position,
+                ..
+            } => {
+                let info = PointerInfo {
+                    pointer_id: PointerId::new(finger_id.into_raw() as u64),
+                    // TODO: Maybe transmute device.
+                    persistent_device_id: None,
+                    pointer_type: PointerType::Touch,
+                };
+
+                let pointer_state = PointerState {
+                    time,
+                    position: PhysicalPosition::new(position.x, position.y),
+                    modifiers: self.primary_state.modifiers,
+                    pressure: {
+                        match force {
+                            Some(Force::Calibrated { force, .. }) => (force * 0.5) as f32,
+                            Some(Force::Normalized(q)) => *q as f32,
+                            _ => 0.5,
+                        }
+                    },
+                    ..Default::default()
+                };
+
+                Some(WindowEventTranslation::Pointer(self.counter.attach_count(
+                    scale_factor,
+                    match state {
+                        ElementState::Pressed => PointerEvent::Down(PointerButtonEvent {
+                            pointer: info,
+                            button: None,
+                            state: pointer_state,
+                        }),
+                        ElementState::Released => PointerEvent::Up(PointerButtonEvent {
+                            pointer: info,
+                            button: None,
+                            state: pointer_state,
+                        }),
+                    },
+                )))
+            }
+            WindowEvent::PointerButton {
+                state: ElementState::Pressed,
+                button: ButtonSource::Mouse(button),
+                ..
+            } => {
+                let button = pointer::try_from_winit_button(*button);
+                if let Some(button) = button {
+                    self.primary_state.buttons.insert(button);
+                }
+
+                Some(WindowEventTranslation::Pointer(self.counter.attach_count(
+                    scale_factor,
+                    PointerEvent::Down(PointerButtonEvent {
+                        pointer: PRIMARY_MOUSE,
+                        button,
+                        state: self.primary_state.clone(),
+                    }),
+                )))
+            }
+            WindowEvent::PointerButton {
+                state: ElementState::Released,
+                button: ButtonSource::Mouse(button),
+                ..
+            } => {
+                let button = pointer::try_from_winit_button(*button);
+                if let Some(button) = button {
+                    self.primary_state.buttons.remove(button);
+                }
+
+                Some(WindowEventTranslation::Pointer(self.counter.attach_count(
+                    scale_factor,
+                    PointerEvent::Up(PointerButtonEvent {
+                        pointer: PRIMARY_MOUSE,
+                        button,
+                        state: self.primary_state.clone(),
+                    }),
+                )))
+            }
+            WindowEvent::MouseWheel { delta, .. } => Some(WindowEventTranslation::Pointer(
+                PointerEvent::Scroll(PointerScrollEvent {
+                    pointer: PRIMARY_MOUSE,
+                    delta: match *delta {
+                        MouseScrollDelta::LineDelta(x, y) => ScrollDelta::LineDelta(x, y),
+                        MouseScrollDelta::PixelDelta(p) => {
+                            ScrollDelta::PixelDelta(PhysicalPosition::new(p.x, p.y))
+                        }
+                        _ => return None,
+                    },
+                    state: self.primary_state.clone(),
+                }),
+            )),
+            // Winit documentation says delta can be NaN; that is totally useless, so discard.
+            WindowEvent::PinchGesture { delta, .. } if delta.is_finite() => Some(
+                WindowEventTranslation::Pointer(PointerEvent::Gesture(PointerGestureEvent {
+                    pointer: PRIMARY_MOUSE,
+                    gesture: PointerGesture::Pinch(*delta as f32),
+                    state: self.primary_state.clone(),
+                })),
+            ),
+            // Winit documentation says delta can be NaN; that is totally useless, so discard.
+            WindowEvent::RotationGesture { delta, .. } if delta.is_finite() => {
+                Some(WindowEventTranslation::Pointer(PointerEvent::Gesture(
+                    PointerGestureEvent {
+                        pointer: PRIMARY_MOUSE,
+                        // Winit gives this in counterclockwise degrees.
+                        gesture: PointerGesture::Rotate((-*delta).to_radians()),
+                        state: self.primary_state.clone(),
+                    },
+                )))
+            }
+
+            _ => None,
+        }
+    }
+}
+
+/// Result of [`WindowEventReducer::reduce`].
+#[derive(Debug)]
+pub enum WindowEventTranslation {
+    /// Resulting [`KeyboardEvent`].
+    Keyboard(KeyboardEvent),
+    /// Resulting [`PointerEvent`].
+    Pointer(PointerEvent),
+}
+
+/// The longest time between the release of a click and the press of the next that counts up, in
+/// nanoseconds.
+const CLICK_INTERVAL: u64 = 500_000_000;
+
+/// A press, from when it goes down until no other can count up from it.
+#[derive(Clone, Debug)]
+struct Tap {
+    pointer_id: Option<PointerId>,
+    pointer_type: PointerType,
+    button: Option<PointerButton>,
+    held: bool,
+    /// Nanosecond timestamp of the release, or of the press while it is held.
+    time: u64,
+    count: u8,
+    position: PhysicalPosition<f64>,
+}
+
+impl Tap {
+    /// The ids of a finger and of the mouse can be the same.
+    fn is_of(&self, pointer: &PointerInfo) -> bool {
+        self.pointer_id == pointer.pointer_id && self.pointer_type == pointer.pointer_type
+    }
+
+    fn is_near(&self, event: &PointerButtonEvent, scale_factor: f64) -> bool {
+        let slop = match event.pointer.pointer_type {
+            // This is on the low side of double tap slop, validated
+            // experimentally to work on a few touchscreen laptops.
+            PointerType::Touch => 12.0,
+            PointerType::Pen => 6.0,
+            // This is slightly more forgiving than the default on Windows for mice.
+            // In order to make the slop calculation more similar between devices,
+            // this uses a slightly different method than Windows, which tests if the
+            // tap is in a box, rather than in a circle, centered on the anchor point.
+            _ => 2.0,
+        } * core::f64::consts::SQRT_2
+            * scale_factor;
+        let dx = self.position.x - event.state.position.x;
+        let dy = self.position.y - event.state.position.y;
+        (dx * dx + dy * dy).sqrt() < slop
+    }
+
+    fn is_recent(&self, now: u64) -> bool {
+        self.time + CLICK_INTERVAL > now
+    }
+}
+
+/// Counts the presses that follow each other at one place.
+#[derive(Debug, Default)]
+struct TapCounter {
+    /// The oldest press first. A mouse or a pen has its last press here and those it still holds,
+    /// one for each button.
+    taps: Vec<Tap>,
+}
+
+impl TapCounter {
+    /// Enhance a [`PointerEvent`] with a `count`.
+    fn attach_count(&mut self, scale_factor: f64, mut e: PointerEvent) -> PointerEvent {
+        match &mut e {
+            PointerEvent::Down(event) => event.state.count = self.press(event, scale_factor),
+            PointerEvent::Up(event) => {
+                if let Some(count) = self.release(event) {
+                    event.state.count = count;
+                }
+            }
+            PointerEvent::Move(update) => {
+                let mut held = self.taps.iter().rev().filter(|tap| tap.held);
+                if let Some(tap) = held.find(|tap| tap.is_of(&update.pointer)) {
+                    update.current.count = tap.count;
+                    for state in update.coalesced.iter_mut().chain(&mut update.predicted) {
+                        state.count = tap.count;
+                    }
+                }
+            }
+            PointerEvent::Cancel(pointer) => self.taps.retain(|tap| !tap.is_of(pointer)),
+            PointerEvent::Enter(..)
+            | PointerEvent::Leave(..)
+            | PointerEvent::Scroll(..)
+            | PointerEvent::Gesture(..) => {}
+        }
+        e
+    }
+
+    /// Notes a press, and returns its count.
+    fn press(&mut self, event: &PointerButtonEvent, scale_factor: f64) -> u8 {
+        let PointerButtonEvent {
+            button,
+            pointer,
+            state,
+        } = event;
+        self.taps
+            .retain(|tap| tap.held || tap.is_recent(state.time));
+
+        let carries_on = |tap: &Tap| tap.is_near(event, scale_factor) && tap.is_recent(state.time);
+        let is_touch = pointer.pointer_type == PointerType::Touch;
+        // Each tap is a new pointer, so it carries on from that of any other.
+        let before = if is_touch {
+            self.taps.iter().rposition(|tap| {
+                tap.pointer_type == PointerType::Touch && !tap.held && carries_on(tap)
+            })
+        } else {
+            let last = self.taps.iter().rposition(|tap| tap.is_of(pointer));
+            last.filter(|last| self.taps[*last].button == *button && carries_on(&self.taps[*last]))
+        };
+        let count = before.map_or(1, |at| self.taps.remove(at).count.saturating_add(1));
+
+        self.taps.retain(|tap| {
+            let is_over = if is_touch {
+                tap.held
+            } else {
+                !tap.held || tap.button == *button
+            };
+            !(tap.is_of(pointer) && is_over)
+        });
+        self.taps.push(Tap {
+            pointer_id: pointer.pointer_id,
+            pointer_type: pointer.pointer_type,
+            button: *button,
+            held: true,
+            time: state.time,
+            count,
+            position: state.position,
+        });
+        count
+    }
+
+    /// Lets the press go that `event` releases, and returns its count.
+    fn release(&mut self, event: &PointerButtonEvent) -> Option<u8> {
+        let pointer = &event.pointer;
+        let last = self.taps.iter().rposition(|tap| tap.is_of(pointer))?;
+        let released = |tap: &Tap| tap.held && tap.button == event.button && tap.is_of(pointer);
+        let at = self.taps.iter().rposition(released)?;
+        let tap = &mut self.taps[at];
+        tap.held = false;
+        tap.time = event.state.time;
+        let count = tap.count;
+        if at != last {
+            self.taps.remove(at);
+        }
+        Some(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::time::Duration;
+
+    use ui_events::pointer::{
+        PointerButton, PointerButtonEvent, PointerEvent, PointerId, PointerInfo, PointerState,
+        PointerType,
+    };
+    use winit::event::{
+        ButtonSource,
+        ElementState::{self, Pressed, Released},
+        FingerId,
+        MouseButton::{self, Left, Middle, Right},
+        PointerKind, PointerSource, WindowEvent,
+    };
+
+    use super::{Instant, TapCounter, WindowEventReducer, WindowEventTranslation};
+
+    fn button(state: ElementState) -> WindowEvent {
+        WindowEvent::PointerButton {
+            device_id: None,
+            state,
+            position: (10.0, 10.0).into(),
+            primary: true,
+            button: ButtonSource::Mouse(MouseButton::Left),
+            is_macos_activation_click: false,
+        }
+    }
+
+    fn press() -> WindowEvent {
+        button(ElementState::Pressed)
+    }
+
+    fn release() -> WindowEvent {
+        button(ElementState::Released)
+    }
+
+    fn move_to(x: f64) -> WindowEvent {
+        WindowEvent::PointerMoved {
+            device_id: None,
+            primary: true,
+            position: (x, 10.0).into(),
+            source: PointerSource::Mouse,
+        }
+    }
+
+    fn count(translation: Option<WindowEventTranslation>) -> u8 {
+        match translation {
+            Some(WindowEventTranslation::Pointer(PointerEvent::Down(down))) => down.state.count,
+            other => panic!("not a pointer down: {other:?}"),
+        }
+    }
+
+    fn up_count(translation: Option<WindowEventTranslation>) -> u8 {
+        match translation {
+            Some(WindowEventTranslation::Pointer(PointerEvent::Up(up))) => up.state.count,
+            other => panic!("not a pointer up: {other:?}"),
+        }
+    }
+
+    fn move_count(translation: Option<WindowEventTranslation>) -> u8 {
+        match translation {
+            Some(WindowEventTranslation::Pointer(PointerEvent::Move(update))) => {
+                update.current.count
+            }
+            other => panic!("not a pointer move: {other:?}"),
+        }
+    }
+
+    /// Presses and releases 300 times at one place and one time, checking each count.
+    fn a_run_of_300_presses(reducer: &mut WindowEventReducer, at: Instant) {
+        reducer.reduce_at(1.0, &move_to(10.0), at);
+        for press_number in 1..=300_u32 {
+            let expected = u8::try_from(press_number).unwrap_or(u8::MAX);
+            let down = count(reducer.reduce_at(1.0, &press(), at));
+            if press_number == 300 {
+                assert_eq!(
+                    move_count(reducer.reduce_at(1.0, &move_to(10.0), at)),
+                    u8::MAX,
+                    "a move while press 300 is held"
+                );
+            }
+            let up = up_count(reducer.reduce_at(1.0, &release(), at));
+            assert_eq!(
+                (down, up),
+                (expected, expected),
+                "press {press_number}: (down, up) counts"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_of_presses_stops_counting_at_255() {
+        a_run_of_300_presses(&mut WindowEventReducer::default(), Instant::now());
+    }
+
+    #[test]
+    fn a_press_after_the_window_ends_a_stopped_run() {
+        let start = Instant::now();
+        let mut reducer = WindowEventReducer::default();
+        a_run_of_300_presses(&mut reducer, start);
+        let later = start + Duration::from_millis(600);
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), later)), 1);
+    }
+
+    #[test]
+    fn a_press_outside_the_slop_ends_a_stopped_run() {
+        let start = Instant::now();
+        let mut reducer = WindowEventReducer::default();
+        a_run_of_300_presses(&mut reducer, start);
+        reducer.reduce_at(1.0, &move_to(20.0), start);
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), start)), 1);
+    }
+
+    #[test]
+    fn a_press_outside_the_slop_counts_one() {
+        let at = Instant::now();
+        let mut reducer = WindowEventReducer::default();
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), at)), 1);
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), at)), 2);
+        reducer.reduce_at(1.0, &move_to(20.0), at);
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), at)), 1);
+    }
+
+    #[test]
+    fn a_second_press_at_once_counts_as_a_double_click() {
+        let mut reducer = WindowEventReducer::default();
+        assert_eq!(count(reducer.reduce(1.0, &press())), 1);
+        assert_eq!(count(reducer.reduce(1.0, &press())), 2);
+    }
+
+    #[test]
+    fn presses_are_counted_on_the_time_reduce_at_is_given() {
+        let start = Instant::now();
+        let mut reducer = WindowEventReducer::default();
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), start)), 1);
+        let later = start + Duration::from_millis(600);
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), later)), 1);
+        assert_eq!(count(reducer.reduce_at(1.0, &press(), later)), 2);
+    }
+
+    /// What a person does with a window, each at a time in milliseconds, and the counts it gets.
+    struct Hand {
+        reducer: WindowEventReducer,
+        start: Instant,
+        scale: f64,
+    }
+
+    impl Hand {
+        fn new() -> Self {
+            Self {
+                reducer: WindowEventReducer::default(),
+                start: Instant::now(),
+                scale: 1.0,
+            }
+        }
+
+        fn does(&mut self, at: u64, event: &WindowEvent) -> u8 {
+            let at = self.start + Duration::from_millis(at);
+            match self.reducer.reduce_at(self.scale, event, at) {
+                Some(WindowEventTranslation::Pointer(event)) => match event {
+                    PointerEvent::Down(event) | PointerEvent::Up(event) => event.state.count,
+                    PointerEvent::Move(update) => update.current.count,
+                    _ => 0,
+                },
+                other => panic!("not of a pointer: {other:?}"),
+            }
+        }
+
+        fn mouse(&mut self, at: u64, state: ElementState, button: MouseButton) -> u8 {
+            let event = WindowEvent::PointerButton {
+                device_id: None,
+                state,
+                position: (0.0, 0.0).into(),
+                primary: true,
+                button: ButtonSource::Mouse(button),
+                is_macos_activation_click: false,
+            };
+            self.does(at, &event)
+        }
+
+        fn finger(&mut self, at: u64, state: ElementState, finger: usize, x: f64) -> u8 {
+            let event = WindowEvent::PointerButton {
+                device_id: None,
+                state,
+                position: (x, 10.0).into(),
+                primary: true,
+                button: ButtonSource::Touch {
+                    finger_id: FingerId::from_raw(finger),
+                    force: None,
+                },
+                is_macos_activation_click: false,
+            };
+            self.does(at, &event)
+        }
+
+        fn finger_moves(&mut self, at: u64, finger: usize, x: f64) -> u8 {
+            let event = WindowEvent::PointerMoved {
+                device_id: None,
+                position: (x, 10.0).into(),
+                primary: true,
+                source: PointerSource::Touch {
+                    finger_id: FingerId::from_raw(finger),
+                    force: None,
+                },
+            };
+            self.does(at, &event)
+        }
+
+        /// A click at `x`: the counts of the press, a move while it is held, the release and a
+        /// move after it.
+        fn clicks(&mut self, at: u64, x: f64, button: MouseButton) -> [u8; 4] {
+            self.does(at, &move_to(x));
+            [
+                self.mouse(at, Pressed, button),
+                self.does(at, &move_to(x)),
+                self.mouse(at, Released, button),
+                self.does(at, &move_to(x)),
+            ]
+        }
+    }
+
+    /// The counts of a click that is the `n`th.
+    fn nth(n: u8) -> [u8; 4] {
+        [n, n, n, 0]
+    }
+
+    #[test]
+    fn a_double_click_after_a_click_elsewhere_counts_two() {
+        for after in [0, 100, 499, 501] {
+            let mut hand = Hand::new();
+            assert_eq!(hand.clicks(0, 10.0, Left), nth(1));
+            assert_eq!(hand.clicks(after, 50.0, Left), nth(1), "after {after} ms");
+            assert_eq!(hand.clicks(after, 50.0, Left), nth(2), "after {after} ms");
+        }
+    }
+
+    #[test]
+    fn clicks_after_two_quick_ones_at_two_places_count_as_they_should() {
+        let mut hand = Hand::new();
+        let run = [
+            (0, 10.0, 1),
+            (100, 50.0, 1),
+            (5_100, 90.0, 1),
+            (5_200, 90.0, 2),
+            (10_200, 130.0, 1),
+            (10_300, 130.0, 2),
+            (15_300, 130.0, 1),
+            (15_400, 10.0, 1),
+        ];
+        for (at, x, count) in run {
+            assert_eq!(hand.clicks(at, x, Left), nth(count), "{x} at {at} ms");
+        }
+    }
+
+    #[test]
+    fn a_click_back_at_the_first_of_two_places_starts_again() {
+        let mut hand = Hand::new();
+        for (at, x) in [(0, 10.0), (50, 50.0), (100, 10.0), (150, 50.0)] {
+            assert_eq!(hand.clicks(at, x, Left), nth(1), "{x} at {at} ms");
+        }
+    }
+
+    #[test]
+    fn clicks_count_up_at_one_place_and_in_time() {
+        let mut hand = Hand::new();
+        for n in 1..=5 {
+            let at = u64::from(n) * 499;
+            assert_eq!(hand.clicks(at, 10.0, Left), nth(n));
+        }
+        let last = 5 * 499;
+        assert_eq!(hand.clicks(last + 500, 10.0, Left), nth(1), "too late");
+
+        // The limit is 2 by 2 pixels: 2.83.
+        for (x, count) in [(12.8, 2), (12.9, 1), (7.2, 2), (7.1, 1)] {
+            let mut hand = Hand::new();
+            hand.clicks(0, 10.0, Left);
+            assert_eq!(hand.clicks(10, x, Left), nth(count), "{x}");
+        }
+
+        for (x, y, count) in [(12.0, 11.9, 2), (12.5, 11.5, 1), (10.0, 12.9, 1)] {
+            let mut hand = Hand::new();
+            hand.clicks(0, 10.0, Left);
+            let mut to = move_to(x);
+            if let WindowEvent::PointerMoved { position, .. } = &mut to {
+                position.y = y;
+            }
+            hand.does(10, &to);
+            assert_eq!(hand.mouse(10, Pressed, Left), count, "{x}, {y}");
+        }
+    }
+
+    #[test]
+    fn the_room_for_a_double_click_grows_with_the_scale() {
+        // At scale 2 the limit is 5.66 pixels of the screen.
+        for (x, count) in [(15.6, 2), (15.7, 1)] {
+            let mut hand = Hand::new();
+            hand.scale = 2.0;
+            hand.clicks(0, 10.0, Left);
+            assert_eq!(hand.clicks(10, x, Left), nth(count), "{x}");
+        }
+    }
+
+    #[test]
+    fn the_time_between_two_clicks_is_from_the_release_of_the_first() {
+        let mut hand = Hand::new();
+        assert_eq!(hand.mouse(0, Pressed, Left), 1);
+        assert_eq!(hand.mouse(2_000, Released, Left), 1);
+        assert_eq!(hand.mouse(2_499, Pressed, Left), 2);
+        assert_eq!(hand.mouse(2_499, Released, Left), 2);
+    }
+
+    #[test]
+    fn a_drag_between_two_clicks_starts_the_count_again() {
+        let mut hand = Hand::new();
+        assert_eq!(hand.clicks(0, 10.0, Left), nth(1));
+        assert_eq!(hand.does(50, &move_to(50.0)), 0);
+        assert_eq!(hand.mouse(50, Pressed, Left), 1);
+        assert_eq!(hand.does(60, &move_to(10.0)), 1);
+        assert_eq!(hand.mouse(70, Released, Left), 1);
+        assert_eq!(hand.clicks(80, 10.0, Left), nth(1), "where the drag ended");
+    }
+
+    #[test]
+    fn clicks_of_two_buttons_do_not_count_up() {
+        let mut hand = Hand::new();
+        for (at, button) in [(0, Right), (50, Left), (100, Right), (150, Middle)] {
+            assert_eq!(hand.clicks(at, 10.0, button), nth(1), "{button:?} at {at}");
+        }
+        for button in [Left, Right, Middle] {
+            assert_eq!(hand.clicks(1_000, 10.0, button), nth(1));
+            assert_eq!(hand.clicks(1_010, 10.0, button), nth(2));
+        }
+    }
+
+    #[test]
+    fn two_buttons_held_at_once_release_with_their_own_counts() {
+        let mut hand = Hand::new();
+        hand.does(0, &move_to(10.0));
+        hand.mouse(0, Pressed, Left);
+        hand.mouse(10, Released, Left);
+        assert_eq!(hand.mouse(20, Pressed, Left), 2);
+        assert_eq!(hand.mouse(30, Pressed, Right), 1);
+        assert_eq!(hand.does(35, &move_to(10.0)), 1, "the last press");
+        assert_eq!(hand.mouse(40, Released, Left), 2);
+        assert_eq!(hand.does(45, &move_to(10.0)), 1);
+        assert_eq!(hand.mouse(50, Released, Right), 1);
+        assert_eq!(hand.clicks(60, 10.0, Left), nth(1), "right came between");
+
+        let mut hand = Hand::new();
+        assert_eq!(hand.mouse(0, Pressed, Left), 1);
+        assert_eq!(hand.mouse(10, Pressed, Right), 1);
+        assert_eq!(hand.mouse(20, Released, Right), 1);
+        assert_eq!(hand.mouse(30, Pressed, Right), 2);
+        assert_eq!(hand.mouse(40, Released, Left), 1);
+        assert_eq!(hand.mouse(50, Released, Right), 2);
+    }
+
+    #[test]
+    fn a_button_held_for_long_releases_with_its_count_after_another_is_pressed() {
+        let mut hand = Hand::new();
+        hand.clicks(0, 10.0, Left);
+        assert_eq!(hand.mouse(10, Pressed, Left), 2);
+        assert_eq!(hand.mouse(2_000, Pressed, Right), 1);
+        assert_eq!(hand.mouse(2_010, Released, Left), 2);
+        assert_eq!(hand.mouse(2_020, Released, Right), 1);
+    }
+
+    #[test]
+    fn a_press_whose_release_never_came_is_dropped_at_the_next() {
+        let mut hand = Hand::new();
+        hand.does(0, &move_to(10.0));
+        assert_eq!(hand.mouse(0, Pressed, Left), 1);
+        assert_eq!(hand.clicks(1_000, 10.0, Left), nth(1), "the mouse");
+
+        let mut hand = Hand::new();
+        assert_eq!(hand.finger(0, Pressed, 1, 10.0), 1);
+        assert_eq!(hand.finger(100, Pressed, 1, 10.0), 1);
+        assert_eq!(hand.finger(110, Released, 1, 10.0), 1);
+        assert_eq!(hand.finger_moves(120, 1, 10.0), 0, "a finger");
+    }
+
+    #[test]
+    fn a_press_keeps_its_count_out_of_the_window_and_back() {
+        let leaves = WindowEvent::PointerLeft {
+            device_id: None,
+            primary: true,
+            position: None,
+            kind: PointerKind::Mouse,
+        };
+        let mut hand = Hand::new();
+        hand.clicks(0, 10.0, Left);
+        hand.does(10, &move_to(10.0));
+        assert_eq!(hand.mouse(10, Pressed, Left), 2);
+        hand.does(20, &leaves);
+        assert_eq!(hand.does(30, &move_to(10.0)), 2);
+        assert_eq!(hand.mouse(40, Released, Left), 2);
+        hand.does(50, &leaves);
+        assert_eq!(hand.clicks(60, 10.0, Left), nth(3));
+    }
+
+    #[test]
+    fn taps_count_up_from_the_one_near_them_by_any_finger() {
+        let mut hand = Hand::new();
+        // Each tap is a finger of its own.
+        for (finger, count) in [(1, 1), (2, 2), (3, 3)] {
+            let at = finger as u64 * 100;
+            assert_eq!(hand.finger(at, Pressed, finger, 10.0), count);
+            assert_eq!(hand.finger_moves(at, finger, 10.0), count);
+            assert_eq!(hand.finger(at, Released, finger, 10.0), count);
+        }
+        assert_eq!(hand.finger(800, Pressed, 4, 10.0), 1, "too late");
+    }
+
+    #[test]
+    fn a_second_tap_has_more_room_than_a_click() {
+        // The limit is 12 by 12 pixels: 16.97.
+        for (x, count) in [(26.9, 2), (27.0, 1)] {
+            let mut hand = Hand::new();
+            hand.finger(0, Pressed, 1, 10.0);
+            hand.finger(10, Released, 1, 10.0);
+            assert_eq!(hand.finger(20, Pressed, 2, x), count, "{x}");
+        }
+    }
+
+    /// The reducer gives no cancelled pointer, so this tells the counter itself.
+    #[test]
+    fn a_cancelled_finger_loses_its_count_and_the_others_keep_theirs() {
+        let mut hand = Hand::new();
+        hand.finger(0, Pressed, 1, 10.0);
+        hand.finger(10, Released, 1, 10.0);
+        let at = hand.start + Duration::from_millis(20);
+        let press = WindowEvent::PointerButton {
+            device_id: None,
+            state: Pressed,
+            position: (200.0, 10.0).into(),
+            primary: true,
+            button: ButtonSource::Touch {
+                finger_id: FingerId::from_raw(2),
+                force: None,
+            },
+            is_macos_activation_click: false,
+        };
+        let down = match hand.reducer.reduce_at(1.0, &press, at) {
+            Some(WindowEventTranslation::Pointer(PointerEvent::Down(down))) => down,
+            other => panic!("not a pointer down: {other:?}"),
+        };
+        assert_eq!(hand.finger_moves(30, 2, 200.0), 1);
+        let cancel = PointerEvent::Cancel(down.pointer);
+        hand.reducer.counter.attach_count(1.0, cancel);
+        assert_eq!(hand.finger_moves(40, 2, 200.0), 0);
+        assert_eq!(hand.finger(50, Pressed, 3, 10.0), 2);
+    }
+
+    #[test]
+    fn two_fingers_down_at_once_have_counts_of_their_own() {
+        let mut hand = Hand::new();
+        for (at, finger, x) in [(0, 1, 10.0), (0, 2, 200.0)] {
+            assert_eq!(hand.finger(at, Pressed, finger, x), 1);
+        }
+        hand.finger(10, Released, 1, 10.0);
+        hand.finger(10, Released, 2, 200.0);
+        assert_eq!(hand.finger(20, Pressed, 3, 10.0), 2);
+        assert_eq!(
+            hand.finger(20, Pressed, 4, 12.0),
+            1,
+            "beside a finger still down"
+        );
+        assert_eq!(hand.finger(30, Pressed, 5, 200.0), 2, "the other's place");
+        assert_eq!(hand.finger_moves(40, 3, 10.0), 2);
+        assert_eq!(hand.finger_moves(40, 4, 12.0), 1);
+        assert_eq!(hand.finger(50, Released, 3, 10.0), 2);
+        assert_eq!(hand.finger(50, Released, 4, 12.0), 1);
+        assert_eq!(hand.finger(50, Released, 5, 200.0), 2);
+    }
+
+    #[test]
+    fn two_places_tapped_in_turn_count_up_whatever_the_ids_of_the_fingers() {
+        let mut hand = Hand::new();
+        for (at, finger, x, count) in [
+            (0, 1, 10.0, 1),
+            (10, 2, 200.0, 1),
+            (20, 1, 200.0, 2),
+            (30, 1, 10.0, 2),
+        ] {
+            assert_eq!(hand.finger(at, Pressed, finger, x), count, "{x} at {at} ms");
+            assert_eq!(
+                hand.finger(at, Released, finger, x),
+                count,
+                "{x} at {at} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tap_and_a_click_do_not_count_up() {
+        let mut hand = Hand::new();
+        // The mouse's own id is 1.
+        assert_eq!(hand.finger(0, Pressed, 1, 10.0), 1);
+        assert_eq!(hand.finger(10, Released, 1, 10.0), 1);
+        assert_eq!(hand.clicks(20, 10.0, Left), nth(1));
+        assert_eq!(hand.finger(30, Pressed, 1, 10.0), 2, "the tap goes on");
+
+        let mut hand = Hand::new();
+        hand.clicks(0, 10.0, Left);
+        assert_eq!(hand.clicks(10, 10.0, Left), nth(2));
+        assert_eq!(hand.finger(20, Pressed, 1, 10.0), 1, "a tap after clicks");
+    }
+
+    /// The reducer gives no pen events, so this asks the counter itself.
+    #[test]
+    fn a_pen_counts_as_a_mouse_does_with_more_room() {
+        let mut counter = TapCounter::default();
+        let mut taps = |at: u64, x: f64| {
+            let event = PointerButtonEvent {
+                button: Some(PointerButton::Primary),
+                pointer: PointerInfo {
+                    pointer_id: PointerId::new(7),
+                    persistent_device_id: None,
+                    pointer_type: PointerType::Pen,
+                },
+                state: PointerState {
+                    time: at * 1_000_000,
+                    position: (x, 10.0).into(),
+                    ..Default::default()
+                },
+            };
+            [PointerEvent::Down(event.clone()), PointerEvent::Up(event)].map(|event| match counter
+                .attach_count(1.0, event)
+            {
+                PointerEvent::Down(event) | PointerEvent::Up(event) => event.state.count,
+                other => panic!("not a press or a release: {other:?}"),
+            })
+        };
+        // The limit is 6 by 6 pixels: 8.49.
+        let run = [
+            (0, 10.0, 1),
+            (100, 18.4, 2),
+            (200, 27.0, 1),
+            (300, 27.0, 2),
+            (900, 27.0, 1),
+        ];
+        for (at, x, count) in run {
+            assert_eq!(taps(at, x), [count; 2], "{x} at {at} ms");
+        }
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "floem_ui_events_winit"
+version = "0.3.0"
+license = "Apache-2.0 OR MIT"
+edition = "2024"
+description = "A library for bridging ui-events and winit"
+repository = "https://github.com/lapce/floem"
+rust-version = "1.91"
+publish = false
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+ui-events = { version = "0.3", features = ["kurbo", "std"] }
+winit = "=0.31.0-beta.5"
+dpi = { version = "0.1.2", default-features = false }

@@ -130,10 +130,14 @@ pub fn output(app: App) -> impl IntoView {
                 .build(),
         ));
     });
-    editor.on_cleanup(move || app.jobs.output_editor.set(None)).style(move |s| {
-        let c = app.colours();
-        s.size_full().color(c.foreground).background(c.background)
-    })
+    editor
+        .on_event_cont(listener::PointerWheel, move |_, _| app.jobs.scrolled())
+        .on_event_cont(listener::PointerUp, move |_, _| app.jobs.scrolled())
+        .on_cleanup(move || app.jobs.output_editor.set(None))
+        .style(move |s| {
+            let c = app.colours();
+            s.size_full().color(c.foreground).background(c.background)
+        })
 }
 
 /// The selected output, or all of it.

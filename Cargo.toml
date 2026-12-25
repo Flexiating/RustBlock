@@ -8,6 +8,7 @@ description = "A small desktop editor for writing and running C++ and Python"
 
 [workspace]
 members = ["core"]
+exclude = ["vendor"]
 
 [dependencies]
 rustblock-core = { path = "core" }
@@ -16,6 +17,10 @@ floem = { git = "https://github.com/lapce/floem", rev = "555c1c54462236268739b0b
 
 [dev-dependencies]
 tempfile = "3"
+
+# Letters that UniKey sends on Windows were lost, see vendor/README.md.
+[patch."https://github.com/lapce/floem"]
+floem_ui_events_winit = { path = "vendor/floem_ui_events_winit" }
 
 [profile.release]
 lto = "thin"

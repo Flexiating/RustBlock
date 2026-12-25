@@ -107,8 +107,13 @@ impl Running {
 pub fn start(task: &Task, notify: impl Fn(Event) + Send + Sync + 'static) -> io::Result<Running> {
     let size = PtySize { rows: ROWS, cols: COLUMNS, pixel_width: 0, pixel_height: 0 };
     let pty = native_pty_system().openpty(size).map_err(io::Error::other)?;
-    let mut command = CommandBuilder::new(&task.program);
-    command.args(&task.arguments);
+    let mut command = if cfg!(windows) {
+        in_utf8_console(task)
+    } else {
+        let mut command = CommandBuilder::new(&task.program);
+        command.args(&task.arguments);
+        command
+    };
     command.cwd(&task.folder);
     // Python and others then leave out colours, which are not shown.
     command.env("TERM", "dumb");
@@ -193,11 +198,39 @@ pub fn start(task: &Task, notify: impl Fn(Event) + Send + Sync + 'static) -> io:
     Ok(Running { terminal, input, life })
 }
 
+/// The Windows console starts with an old character set, in which Vietnamese text is garbled. `chcp`
+/// changes that before the program starts. The program is in a variable, because the rules for
+/// quotes of `cmd` and of programs do not fit together. `cmd` ends with the program's exit code.
+fn in_utf8_console(task: &Task) -> CommandBuilder {
+    let mut command = CommandBuilder::new("cmd.exe");
+    command.args(["/d", "/s", "/c", "chcp 65001>nul&%RUSTBLOCK_RUN%"]);
+    command.env("RUSTBLOCK_RUN", quoted(task));
+    command
+}
+
+/// Paths and options, which have no quotes in them.
+fn quoted(task: &Task) -> OsString {
+    let mut all = OsString::new();
+    for part in std::iter::once(task.program.as_os_str()).chain(task.arguments.iter().map(|a| &**a))
+    {
+        if !all.is_empty() {
+            all.push(" ");
+        }
+        all.push("\"");
+        all.push(part);
+        all.push("\"");
+    }
+    all
+}
+
 fn ending(status: &ExitStatus) -> Ending {
     let code = status.exit_code();
     if let Some(signal) = status.signal() {
         let signal = signal.to_lowercase();
-        let crash = if signal.contains("segmentation") || signal.contains("bus error") {
+        // "Abort trap" on Mac, so this comes before the other traps.
+        let crash = if signal.contains("abort") {
+            Crash::Aborted
+        } else if signal.contains("segmentation") || signal.contains("bus error") {
             Crash::Memory
         } else if signal.contains("floating") || signal.contains("arithmetic") {
             Crash::DivisionByZero
@@ -322,6 +355,17 @@ mod tests {
         let state = String::from_utf8_lossy(&state.stdout).trim().to_string();
         assert!(state.is_empty() || state.starts_with('Z'), "{state}");
         running.stop();
+    }
+
+    #[test]
+    fn paths_with_spaces_stay_whole_on_windows() {
+        let task = Task {
+            program: "C:/Lê An/python.exe".into(),
+            arguments: vec!["-3".into(), "bài & 1.py".into()],
+            folder: PathBuf::new(),
+            libraries: None,
+        };
+        assert_eq!(quoted(&task), "\"C:/Lê An/python.exe\" \"-3\" \"bài & 1.py\"");
     }
 
     #[test]

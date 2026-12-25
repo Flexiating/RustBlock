@@ -23,6 +23,7 @@ use floem::prelude::*;
 use floem::text::{FONT_CONTEXT, GenericFamily};
 use floem::window::WindowConfig;
 use rustblock_core::files::Folders;
+use rustblock_core::process;
 use rustblock_core::session::Store;
 
 /// Ships the fonts, so that every computer shows the same letters.
@@ -39,6 +40,7 @@ fn load_fonts() {
 }
 
 fn main() {
+    process::quiet_crashes();
     load_fonts();
     let folders = Folders::system();
     let store = Store::open(&folders.data).ok();

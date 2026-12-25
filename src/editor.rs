@@ -403,6 +403,15 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
 
     let id = tab.id;
+    let click_ed = tab.editor.get_untracked();
+    // Else the smallest move of the hand after a double click cuts the chosen word.
+    let editor = editor.on_event_cont(listener::PointerDown, move |_, press| {
+        if press.state.count > 1
+            && let Some(ed) = &click_ed
+        {
+            ed.active.set(false);
+        }
+    });
     editor.style(move |s| {
         let c = app.colours();
         s.size_full()
