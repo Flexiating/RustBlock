@@ -43,11 +43,11 @@ Test each on its own system with a recursion one million calls deep.
 
 ## Running
 - Run in the file's own folder, so programs that read `.INP` and write `.OUT` work.
-- Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Output panel needs a pseudo-terminal (ConPTY on Windows).
+- Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Program log needs a pseudo-terminal (ConPTY on Windows).
 - On Windows the program starts through `cmd` with `chcp 65001`, or its Vietnamese output is garbled. `process::quiet_crashes` keeps the crash report of Windows, which took over 20 seconds, out of the way.
 - **Stop ends the program and everything it started**: a job object on Windows, a process group on Mac.
 - Limit how much output is kept. An endless loop that prints must not fill the memory or freeze the window.
-- On Mac, a terminal cuts a typed or pasted line after 1024 bytes. This only concerns the Output panel: give sample tests their input through a pipe.
+- On Mac, a terminal cuts a typed or pasted line after 1024 bytes. This only concerns the Program log: give sample tests their input through a pipe.
 - MinGW can fail on paths outside the system's code page. The compiler therefore runs in the file's folder and gets short path names on Windows.
 - Show the exit code, and explain the common crashes (stack overflow, division by zero, memory access).
 
@@ -65,7 +65,7 @@ Test each on its own system with a recursion one million calls deep.
 - GDB (its MI messages) with GCC on Windows and Linux, `lldb-dap` on Mac, behind `Backend` in `core/src/debug/mod.rs`. The tests run both on Linux when `/usr/bin/lldb-dap-18` is there.
 - **The debugged program is a copy.** `build_for_debugger` copies the code to `rustblock-code.cpp`, so that a debugger never has to find a breakpoint in a path with Vietnamese letters. Errors get the real name back.
 - **Input and output go through named pipes**, not through the debugger. `core/assets/debug-start.cpp` is compiled in and opens them before `main`, so the output looks the same with both debuggers and on both systems.
-- Input comes from the open test when the Tests panel is shown, in a temporary folder like a test. Otherwise it is typed, and the program runs in the file's folder.
+- Input comes from the open test when the sample tests are shown and one is open, in a temporary folder like a test. Otherwise it is typed, and the program runs in the file's folder.
 - Contest programs have arrays of millions. Never ask for a whole array: GDB is asked for `a[0]@101`, and LLDB for the first 100 parts, with a limit on the number of questions for each variable.
 - F8 without a breakpoint, and F7, stop at the start of `main`.
 - GDB for Windows can't read paths with Vietnamese letters, so it gets short names (`plain_path`). It also misses the end of a program now and then, so `process::when_ended` watches the program too.

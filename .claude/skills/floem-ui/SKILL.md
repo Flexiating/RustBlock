@@ -58,7 +58,7 @@ Use the site's colours, through named theme values in one module. Never write a 
 | danger | `#e5484d` | `#dc2626` |
 
 - The source is `src/index.css` in the Minhfxb CP repo. If the two differ, the site is right.
-- Orange marks only the main action and the current selection. Warnings are yellow.
+- Orange marks only the main button of a pane and the tab in front. Warnings are yellow. The toolbar has colours of its own (`tool_*` in `src/theme.rs`), because people find its buttons by colour: build yellow, run green, debug and abort red.
 - Text is IBM Plex Sans and code is IBM Plex Mono, shipped with the app. Check that Vietnamese letters such as `ế`, `ữ` and `ặ` draw correctly.
 - Spacing is on a 4 px grid.
 - The logo is a wireframe globe in an open ring. Its paths are in `src/components/shared/logoPaths.ts` in the site's repo; use the small version for icons.
@@ -79,3 +79,7 @@ Use the [unslop](../unslop/SKILL.md) skill for every new or restyled screen: aud
 
 ## Shortcuts
 The list is in [docs/design.md](../../../docs/design.md). On Mac, Cmd replaces Ctrl. Keep them in one table in the code, so the menus and the key handler cannot disagree.
+
+Undo, cut, copy, paste and select all are `Own` keys in that table: they are shown, but the field that has the keyboard handles them. A menu on Mac takes a key before the window hears it, so they must not become shortcuts there.
+
+The window menu is native on Windows and Mac. Linux has none, so look at it on Windows or in Wine.

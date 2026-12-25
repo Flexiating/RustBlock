@@ -41,7 +41,6 @@ pub fn start_page(app: App) -> impl IntoView {
             .items_center()
             .justify_center()
             .gap(56.0)
-            .padding(24.0)
     });
     Scroll::new(both)
         .style(move |s| s.size_full().apply_if(app.active.get().is_some(), |s| s.hide()))

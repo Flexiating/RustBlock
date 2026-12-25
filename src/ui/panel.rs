@@ -38,6 +38,7 @@ pub fn panel(app: App) -> impl IntoView {
         s.color(if bad { c.danger } else { c.muted })
             .flex_shrink(1.0)
             .min_width(0.0)
+            .margin_horiz(12.0)
             .text_ellipsis()
     });
     let copy = Stack::new()
