@@ -14,8 +14,8 @@
 
 ## Tasks
 
-- [ ] **1. Core.** `settings.rs`: `defines`, `linker`, `debugger`. `compile.rs`: `-D` for each define, linker options after the source. `toolchain.rs`: `debugger(compiler, chosen)`. `debug/`: `Go::To(line)`, `Command::Watches`, `Event::Watched`, `Task::{run_to, watches}`, `Pause::{arguments, watches}`. `search.rs`: `in_files`. Tests in each module, the debugger's with GDB and LLDB.
-- [ ] **2. Settings dialog.** A draft that OK keeps. Sections Compiler (tabs Compiler Flags, Other compiler options, #defines, Linker settings, Toolchain executables), Editor, Debugger, sample tests, Environment. The menu entries open their section.
-- [ ] **3. Debugging.** Watches at the right while debugging, with a field to add one; the calls stay in the Debugger log; F4, a button and a menu entry; the note about projects, once.
-- [ ] **4. Find in files.** Ctrl+Shift+F, a dialog, and the Search results log.
-- [ ] **5. Finish.** Guides, screenshots, measurements, the Windows build, a review of the whole difference.
+- [x] **1. Core.** `settings.rs`: `defines`, `linker`, `debugger`. `compile.rs`: `-D` for each define, linker options after the source. `toolchain.rs`: `debugger(compiler, chosen)`. `debug/`: `Go::To(line)`, `Command::Watches`, `Event::Watched`, `Task::{run_to, watches}`, `Pause::{arguments, watches}`. `search.rs`: `in_files`. Tests in each module, the debugger's with GDB and LLDB.
+- [x] **2. Settings dialog.** A draft that OK keeps. Sections Compiler (tabs Compiler Flags, Other compiler options, #defines, Linker settings, Toolchain executables), Editor, Debugger, sample tests, Environment. The menu entries open their section.
+- [x] **3. Debugging.** Watches at the right while debugging, with a field to add one; the calls stay in the Debugger log; F4, a button and a menu entry; the note about projects, once.
+- [x] **4. Find in files.** Ctrl+Shift+F, a dialog, and the Search results log.
+- [x] **5. Finish.** Guides, screenshots, measurements, the Windows build, a review of the whole difference.

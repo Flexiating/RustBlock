@@ -2,7 +2,7 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in the layout of Code::Blocks, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) is built, the settings dialog and Watches, then the graph editor, come next.
+**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. A try on a real slow computer is still missing. Word suggestions are in the design but belong to no step yet. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built. The graph editor comes next.
 
 Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 
@@ -40,7 +40,7 @@ src/jobs.rs     compiling, running, testing and debugging, one job at a time
 src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
 src/editor.rs   the code editor; output.rs is the log that the program prints to
 src/commands.rs every command, its key and the menus; src/texts.rs every text; src/theme.rs every colour
-src/ui/         the views (toolbar, sidebar for Management, panel for Logs & others, start_page), and tests.rs, which uses the whole window without a screen
+src/ui/         the views (toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page, start_page), and tests.rs, which uses the whole window without a screen
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program

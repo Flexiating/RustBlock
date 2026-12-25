@@ -21,8 +21,17 @@ pub fn watches(app: App) -> impl IntoView {
         app.focus_editor();
     });
     let typed = RwSignal::new(String::new());
-    let input = field(app, TextInput::new(typed).placeholder(app.t(texts::ADD_WATCH)))
-        .style(|s| s.width_full().font_family(CODE_FONT.to_string()));
+    // A new field after each one, because Floem leaves the caret where the old text ended.
+    let turn = RwSignal::new(0);
+    let input = move || {
+        let input = TextInput::new(typed).placeholder(app.t(texts::ADD_WATCH));
+        let input = field(app, input).style(|s| s.width_full().font_family(CODE_FONT.to_string()));
+        if turn.get() > 0 {
+            let id = input.id();
+            Timer::next_frame(move || id.request_focus());
+        }
+        vec![input]
+    };
     let input = keys_first(
         Stack::new().children(input).style(|s| s.width_full().flex_shrink(0.0).padding(8.0)),
         move |key, _| {
@@ -30,6 +39,7 @@ pub fn watches(app: App) -> impl IntoView {
             if enter {
                 app.add_watch(&typed.get_untracked());
                 typed.set(String::new());
+                turn.update(|turn| *turn += 1);
             }
             enter
         },

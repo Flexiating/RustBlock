@@ -311,9 +311,16 @@ fn flags(app: App) -> impl IntoView {
         group(texts::F_STANDARD),
         Stack::vertical().children(Standard::ALL.map(standard)),
         group(texts::F_WARNINGS),
-        tick(app, move || app.t(texts::F_WALL).into(), |s| s.wall, |s, on| s.wall = on),
-        tick(app, move || app.t(texts::F_WEXTRA).into(), |s| s.wextra, |s, on| s.wextra = on),
-        tick(app, move || app.t(texts::F_WSHADOW).into(), |s| s.wshadow, |s, on| s.wshadow = on),
+        Stack::vertical().children((
+            tick(app, move || app.t(texts::F_WALL).into(), |s| s.wall, |s, on| s.wall = on),
+            tick(app, move || app.t(texts::F_WEXTRA).into(), |s| s.wextra, |s, on| s.wextra = on),
+            tick(
+                app,
+                move || app.t(texts::F_WSHADOW).into(),
+                |s| s.wshadow,
+                |s, on| s.wshadow = on,
+            ),
+        )),
         group(texts::F_OPTIMISATION),
         Stack::vertical().children(Optimisation::ALL.map(optimisation)),
     ))
@@ -361,7 +368,7 @@ fn hint(app: App, text: Text) -> impl IntoView {
         .style(move |s| s.color(app.colours().muted).max_width_full().text_wrap())
 }
 
-/// A field for a number. One that is unfinished or out of range changes nothing, and shows why.
+/// A field for a number. While it is unfinished or out of range, the number from before counts.
 fn checked<T: PartialEq + Copy + 'static, N: std::fmt::Display>(
     app: App,
     show: impl Fn(&Settings) -> String + 'static,
@@ -369,16 +376,20 @@ fn checked<T: PartialEq + Copy + 'static, N: std::fmt::Display>(
     change: impl Fn(&mut Settings, T) + Copy + 'static,
     (least, most): (N, N),
 ) -> impl IntoView {
-    let text = RwSignal::new(String::new());
+    let first = app.draft.with_untracked(&show);
+    let old = read(&first);
+    let text = RwSignal::new(first);
+    // Not the last good one: on the way from 128 to nothing, that is 1.
+    let value = move |text: &str| read(text).or(old);
     // Follows the settings when they are put back to the defaults.
     Effect::new(move |_| {
         let new = app.draft.with(&show);
-        if read(&text.get_untracked()) != read(&new) {
+        if value(&text.get_untracked()) != read(&new) {
             text.set(new);
         }
     });
     Effect::new(move |before: Option<()>| {
-        let value = read(&text.get());
+        let value = value(&text.get());
         if let (Some(()), Some(value)) = (before, value) {
             app.draft.update(|s| change(s, value));
         }

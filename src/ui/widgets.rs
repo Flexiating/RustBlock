@@ -80,7 +80,15 @@ pub fn pane_tab(
     choose: impl Fn() + 'static,
 ) -> impl IntoView {
     Label::new(text)
-        .style(move |s| tab_look(s, app.colours(), now()).padding_horiz(12.0))
+        .style(move |s| {
+            let now = now();
+            // In a small window the others give way to the one in front.
+            tab_look(s, app.colours(), now)
+                .padding_horiz(12.0)
+                .flex_shrink(if now { 0.0 } else { 1.0 })
+                .min_width(0.0)
+                .text_ellipsis()
+        })
         .on_click(move |_| choose())
 }
 

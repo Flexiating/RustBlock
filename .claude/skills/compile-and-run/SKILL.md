@@ -16,7 +16,9 @@ Pass arguments as a list to the process, never as one shell string: paths contai
 | Optimisation | `-O0`, `-O1`, `-O2`, `-O3`, `-Ofast` | `-O2` |
 | Warnings | `-Wall`, `-Wextra`, `-Wshadow` | `-Wall` |
 | Stack memory | see below | 128 MB |
-| Extra options | split like a command line, quotes respected | none |
+| #defines | `-D` before each name | none |
+| Other options | split like a command line, quotes respected | none |
+| Linker options | the same, after the source file, where libraries belong | none |
 
 - `-O2 -std=c++17` is what the site's judge uses, with GCC 9.2. Keep the defaults equal to it.
 - **Debugging is a separate build** with `-O0 -g` in place of the chosen optimisation. Never debug the `-O2` program: steps jump and variables are missing.
@@ -67,7 +69,9 @@ Test each on its own system with a recursion one million calls deep.
 - **Input and output go through named pipes**, not through the debugger. `core/assets/debug-start.cpp` is compiled in and opens them before `main`, so the output looks the same with both debuggers and on both systems.
 - Input comes from the open test when the sample tests are shown and one is open, in a temporary folder like a test. Otherwise it is typed, and the program runs in the file's folder.
 - Contest programs have arrays of millions. Never ask for a whole array: GDB is asked for `a[0]@101`, and LLDB for the first 100 parts, with a limit on the number of questions for each variable.
-- F8 without a breakpoint, and F7, stop at the start of `main`.
+- F8 without a breakpoint, and F7, stop at the start of `main`. F4 runs to the line with the cursor, with a breakpoint that the debugger removes itself.
+- **Watches** are asked again at each pause and when the list changes. One that fails shows the debugger's words in `<…>` and never ends debugging. A name can mean something else to LLDB: `half` is a type of a Mac library.
+- A debugger can be chosen in the settings. `DebugTool::at` tells GDB from LLDB by the name of the file.
 - GDB for Windows can't read paths with Vietnamese letters, so it gets short names (`plain_path`). It also misses the end of a program now and then, so `process::when_ended` watches the program too.
 - On Mac, `debugserver` keeps a program for two seconds after LLDB is gone. `process::kill_debugged` ends it first.
 - After a step, the window waits half a second before it shows the program as running. Otherwise every step would flicker.

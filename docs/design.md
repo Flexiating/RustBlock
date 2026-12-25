@@ -73,7 +73,7 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 - **Suggestions.** Words from the open file, C++ and Python keywords, and snippets are always on. Full C++ code completion (clangd) is a setting, off by default because it uses much more memory.
 - **Running.** Build log shows the command and its result in the words of Code::Blocks, and Build messages lists the errors, each a click away from its line. The program runs in the Program log, where the student can type input. It starts in the file’s own folder, so programs that read `.INP` and write `.OUT` files work. Abort ends an endless loop.
 - **Tests.** Each file keeps its own list of inputs and expected outputs. Results show pass, wrong answer, too slow (1 second by default) or crashed. Answers are compared word by word, ignoring extra spaces and line breaks. A program can use the keyboard and screen, or .INP and .OUT files. The file names start as the code’s name (bai1.cpp uses BAI1.INP and BAI1.OUT) and can be changed. Tests run in a temporary folder, so the student’s own files are never overwritten.
-- **Debugging C++.** Click beside a line to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. Input comes from a chosen sample test, or is typed if there is none.
+- **Debugging C++.** Click beside a line to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. While debugging, Watches takes the place of the sample tests: expressions the student adds, the arguments and variables of the function, and the global ones. Input comes from a chosen sample test, or is typed if there is none. The first time, a note says that Code::Blocks only debugs a file that is in a project.
 
 **Keys** are those of Code::Blocks where it has one:
 
@@ -84,9 +84,11 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 | Abort, stop the debugger | Shift+F8, also Shift+F9 |
 | Start or continue debugging | F8 |
 | Next line / step into / step out | F7 / Shift+F7 / Ctrl+Shift+F7 |
+| Run to the cursor | F4 |
 | Breakpoint | F5 |
 | Show the sample tests / run them all | Ctrl+T / Ctrl+Shift+T |
 | Find / replace / next match | Ctrl+F / Ctrl+R / F3 |
+| Find in files | Ctrl+Shift+F |
 | Go to line / open file by name | Ctrl+G / Ctrl+P |
 | Comment / uncomment / either | Ctrl+Shift+C / Ctrl+Shift+X / Ctrl+/ |
 | Duplicate line | Ctrl+D |
@@ -95,9 +97,9 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 
 On Mac, Cmd replaces Ctrl, and Cmd+. also aborts.
 
-### Compiler settings
+### Settings
 
-One settings page covers what Code::Blocks users normally change. The choices apply to every C++ file, and a button restores the defaults.
+The dialog has the sections of Code::Blocks: Environment (language, theme), Editor (size of the text), Compiler, Debugger, and the sample tests. Nothing counts until OK. The compiler's page has the tabs and the wording of Code::Blocks. Its choices apply to every C++ file, and a button restores the defaults.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
@@ -106,10 +108,12 @@ One settings page covers what Code::Blocks users normally change. The choices ap
 | Warnings | Tick boxes for `-Wall`, `-Wextra`, `-Wshadow` | `-Wall` on |
 | Stack memory | Any size in MB | 128 MB, about the same as the site’s judge |
 | Time limit for tests | Any number of seconds | 1 second |
-| Extra options | A free text box, for example `-DLOCAL` | Empty |
+| #defines | Names with or without a value, for example `LOCAL` | Empty |
+| Other options, linker options | Free text boxes | Empty |
+| Debugger | The one that belongs to the compiler, or another GDB or LLDB | Automatic |
 | Compiler | The included one, or another on the computer | Included on Windows, Apple’s on Mac |
 
-The page shows the full compile command as it changes, so students can see what each choice does.
+The compiler's page shows the full compile command as it changes, so students can see what each choice does.
 
 ## How it is built
 

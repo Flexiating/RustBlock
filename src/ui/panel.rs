@@ -36,7 +36,7 @@ pub fn panel(app: App) -> impl IntoView {
             Status::BuildFailed | Status::Ended(Ending::Crashed(..), _) | Status::Paused(Some(_))
         );
         s.color(if bad { c.danger } else { c.muted })
-            .flex_shrink(1.0)
+            .flex_shrink(1000.0)
             .min_width(0.0)
             .margin_horiz(12.0)
             .text_ellipsis()

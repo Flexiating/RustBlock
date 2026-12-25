@@ -34,9 +34,11 @@ You can also give it files or a folder to open: `cargo run --release -- bai1.cpp
 | Debug, then continue | F8 | F8 |
 | Next line | F7 | F7 |
 | Step into, step out | Shift+F7, Ctrl+Shift+F7 | Shift+F7, Cmd+Shift+F7 |
+| Run to the cursor | F4 | F4 |
 | Breakpoint | F5 | F5 |
 | Open a file by name, or `:12` for a line | Ctrl+P | Cmd+P |
 | Find, replace | Ctrl+F, Ctrl+R | Cmd+F, Cmd+R |
+| Find in all files of the folder | Ctrl+Shift+F | Cmd+Shift+F |
 | Comment, uncomment | Ctrl+Shift+C, Ctrl+Shift+X | Cmd+Shift+C, Cmd+Shift+X |
 | Duplicate the line | Ctrl+D | Cmd+D |
 | Save, save all | Ctrl+S, Ctrl+Shift+S | Cmd+S, Cmd+Shift+S |

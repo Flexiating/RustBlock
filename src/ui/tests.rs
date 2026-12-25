@@ -976,3 +976,42 @@ fn finds_in_all_files() {
     assert_eq!(tab.path.get_untracked().as_ref(), Some(&found[1].path));
     assert_eq!(tab.text().line_of_offset(tab.offset()), 1);
 }
+
+#[test]
+fn an_unfinished_number_keeps_the_old_one() {
+    let mut page = Page::new();
+    page.app.open_settings(Section::Tests);
+    page.step();
+    let limit = |page: &Page| page.app.draft.with_untracked(|s| s.time_limit_ms);
+    assert_eq!(limit(&page), 1000);
+    let clear = |page: &mut Page| {
+        page.key(NamedKey::End, Modifiers::empty());
+        for _ in 0..3 {
+            page.key(NamedKey::Backspace, Modifiers::empty());
+        }
+    };
+    // In the only field, which is in the first row of the page.
+    page.window.click(620.0, 176.0);
+    clear(&mut page);
+    page.write("2,5");
+    assert_eq!(limit(&page), 2500);
+    clear(&mut page);
+    page.write("0");
+    assert_eq!(limit(&page), 1000);
+    clear(&mut page);
+    page.write("x");
+    assert_eq!(limit(&page), 1000);
+    // The default is written into the field, also after a number that was no number.
+    clear(&mut page);
+    page.write("3");
+    assert_eq!(limit(&page), 3000);
+    page.app.draft.update(|s| s.time_limit_ms = 1000);
+    page.step();
+    page.write("0");
+    assert_eq!(limit(&page), 10_000);
+    // A click beside the dialog drops it all.
+    page.window.click(20.0, 700.0);
+    page.step();
+    assert!(page.overlay().is_none());
+    assert_eq!(page.app.settings.with_untracked(|s| s.time_limit_ms), 1000);
+}
