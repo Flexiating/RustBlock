@@ -9,7 +9,7 @@ use floem::prelude::*;
 use floem::style::{CursorStyle, SelectionColor, Style};
 use floem::unit::LengthAuto;
 
-use super::icons;
+use super::{icons, menu_bar};
 use crate::app::App;
 use crate::texts::{self, Text};
 use crate::theme::Palette;
@@ -287,7 +287,11 @@ pub fn over_window(app: App, content: impl IntoView + 'static, from_top: bool) -
         })
         // Nothing reaches the window behind.
         .on_event_stop(listener::KeyDown, |_, _| {});
-    keys_first(layer, move |key, _| {
+    keys_first(layer, move |key, held| {
+        // A list that is open on it comes first.
+        if menu_bar::key(app, key, held) {
+            return true;
+        }
         let escape = *key == Key::Named(NamedKey::Escape);
         if escape {
             app.close_overlay();

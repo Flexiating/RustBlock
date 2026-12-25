@@ -40,11 +40,12 @@ src/jobs.rs     compiling, running, testing and debugging, one job at a time
 src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
 src/editor.rs   the code editor; output.rs is the log that the program prints to
 src/commands.rs every command, its key and the menus; src/texts.rs every text; src/theme.rs every colour
-src/ui/         the views (toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page, start_page), and tests.rs, which uses the whole window without a screen
+src/title_bar.rs the colour of the title bar on Windows
+src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page, start_page), and tests.rs, which uses the whole window without a screen
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program
-vendor/         changed copies of one small Floem crate and of the menu crate, see the README
+vendor/         a changed copy of one small Floem crate, see the README
 docs/           the design, and measurements
 ```
 Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.

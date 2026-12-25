@@ -65,6 +65,7 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 ```
 
 - **Names.** Menus, panes and other terms of Code::Blocks are English in both languages, as in the contest room. Hints, messages and RustBlock's own parts follow the chosen language.
+- **Menus** open in the colours of the window on Windows, with Alt and a letter, F10, or the pointer. On Mac they are at the top of the screen. What does nothing now is grey.
 - **Toolbar.** Building is yellow, running green, debugging and aborting red. In a narrow window the last buttons move into a menu.
 - **Panes** can be resized and hidden, and stay so for the next start. Without an open file there is the Start here page, with the recent files.
 - **Whose it is.** The logo, colours and fonts are Minhfxb CP's. Nothing carries the name or the pictures of Code::Blocks, and About says that RustBlock is not part of that project.
@@ -73,7 +74,7 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 - **Suggestions.** Words from the open file, C++ and Python keywords, and snippets are always on. Full C++ code completion (clangd) is a setting, off by default because it uses much more memory.
 - **Running.** Build log shows the command and its result in the words of Code::Blocks, and Build messages lists the errors, each a click away from its line. The program runs in the Program log, where the student can type input. It starts in the file’s own folder, so programs that read `.INP` and write `.OUT` files work. Abort ends an endless loop.
 - **Tests.** Each file keeps its own list of inputs and expected outputs. Results show pass, wrong answer, too slow (1 second by default) or crashed. Answers are compared word by word, ignoring extra spaces and line breaks. A program can use the keyboard and screen, or .INP and .OUT files. The file names start as the code’s name (bai1.cpp uses BAI1.INP and BAI1.OUT) and can be changed. Tests run in a temporary folder, so the student’s own files are never overwritten.
-- **Debugging C++.** Click beside a line to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. While debugging, Watches takes the place of the sample tests: expressions the student adds, the arguments and variables of the function, and the global ones. Input comes from a chosen sample test, or is typed if there is none. The first time, a note says that Code::Blocks only debugs a file that is in a project.
+- **Debugging C++.** Click a line number to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. While debugging, Watches takes the place of the sample tests: expressions the student adds, the arguments and variables of the function, and the global ones, in groups that fold. The Debugger log becomes the Call stack: number, function with its arguments, and line. Input comes from a chosen sample test, or is typed if there is none. The first time, a note says that Code::Blocks only debugs a file that is in a project.
 
 **Keys** are those of Code::Blocks where it has one:
 

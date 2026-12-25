@@ -1084,10 +1084,18 @@ fn the_menus_of_the_window_work_with_the_pointer_and_the_keys() {
     // R is Search, S the settings. Then a letter goes to the row that starts with it.
     letter(&mut page, "s", Modifiers::ALT);
     letter(&mut page, "d", none);
+    assert_eq!(open(&page), Some(Owner::Bar(7)), "a letter alone does nothing");
+    page.key(NamedKey::Enter, none);
     assert!(matches!(page.app.overlay.get_untracked(), Some(Overlay::Settings(Section::Debugger))));
     letter(&mut page, "r", Modifiers::ALT);
     assert_eq!(open(&page), None, "not over a dialog");
     page.key(NamedKey::Escape, none);
+
+    // F10 closes what it opened.
+    page.key(NamedKey::F10, none);
+    assert_eq!(open(&page), Some(Owner::Bar(0)));
+    page.key(NamedKey::F10, none);
+    assert_eq!(open(&page), None);
 
     // Another command closes the menu and still works.
     letter(&mut page, "f", Modifiers::ALT);
@@ -1110,4 +1118,34 @@ fn a_recent_file_opens_from_the_menu_beside() {
         page.key(key, Modifiers::empty());
     }
     assert_eq!(page.app.active_tab().unwrap().path.get_untracked(), path);
+}
+
+#[test]
+fn the_compiler_is_chosen_with_the_keys_over_the_settings() {
+    let mut page = Page::new();
+    page.wait(|app| {
+        app.tools.with_untracked(|t| t.as_ref().is_some_and(|t| !t.compilers.is_empty()))
+    });
+    page.app.open_settings(Section::Compiler);
+    page.step();
+    let chosen =
+        |page: &Page| page.app.draft.with_untracked(|s| s.compiler.compiler.clone()).is_some();
+    let open = |page: &Page| Effect::untrack(|| page.app.menus.owner());
+    let none = Modifiers::empty();
+    page.window.click(500.0, 120.0);
+    page.step();
+    assert_eq!(open(&page), Some(Owner::Compiler));
+    page.key(NamedKey::Escape, none);
+    assert_eq!(open(&page), None);
+    assert!(page.overlay().is_some(), "Escape closes only the list");
+    page.window.click(500.0, 120.0);
+    page.step();
+    for key in [NamedKey::ArrowDown, NamedKey::ArrowDown, NamedKey::Enter] {
+        page.key(key, none);
+    }
+    assert_eq!(open(&page), None);
+    assert!(chosen(&page));
+    assert!(page.overlay().is_some());
+    page.key(NamedKey::Escape, none);
+    assert!(page.overlay().is_none());
 }

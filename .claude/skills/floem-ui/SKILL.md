@@ -82,4 +82,6 @@ The list is in [docs/design.md](../../../docs/design.md). On Mac, Cmd replaces C
 
 Undo, cut, copy, paste and select all are `Own` keys in that table: they are shown, but the field that has the keyboard handles them. A menu on Mac takes a key before the window hears it, so they must not become shortcuts there.
 
-The window menu is native on Windows and Mac. Linux has none, so look at it on Windows or in Wine.
+The menus are native only on Mac, at the top of the screen. Everywhere else `src/ui/menu_bar.rs` draws them in the window and `src/ui/drop_down.rs` opens them, because the native menus of Windows stay white in the dark theme. So never use `popout_menu` or `set_menu` for Windows: give `drop_down::opens` a list of items. The letter of each menu for Alt is in `commands::groups`.
+
+A click on something that cannot have the keyboard takes it from the code. `Menus::leave` gives it back. `src/title_bar.rs` paints the title bar on Windows 11 in the colour of the menus.

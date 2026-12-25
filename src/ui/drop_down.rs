@@ -200,7 +200,7 @@ impl Menus {
         let submenu = self.submenu(&open).is_some();
         match key {
             Key::Named(NamedKey::ArrowLeft | NamedKey::Escape) if beside => self.beside.set(None),
-            Key::Named(NamedKey::Escape) => self.close(),
+            Key::Named(NamedKey::Escape | NamedKey::F10) => self.close(),
             Key::Named(NamedKey::ArrowDown) => self.step(true),
             Key::Named(NamedKey::ArrowUp) => self.step(false),
             Key::Named(NamedKey::ArrowRight | NamedKey::Enter) if submenu && !beside => {
@@ -222,26 +222,20 @@ impl Menus {
         }
     }
 
-    /// Goes to the next row that starts with the letter, and does it when there is only one.
+    /// Goes to the next row that starts with the letter. Only Enter does what it says, so that a
+    /// letter meant for the code cannot close the program.
     fn letter(self, letter: &str) {
-        let mut only = None;
+        let letter = letter.to_lowercase();
         self.with_rows(|items, now| {
-            let fits = |item: &Item| {
-                item.can() && item.name().to_lowercase().starts_with(&letter.to_lowercase())
-            };
-            let all: Vec<usize> = (0..items.len()).filter(|at| fits(&items[*at])).collect();
             let after = now.get_untracked().map_or(0, |at| at + 1);
-            let next = all.iter().find(|at| **at >= after).or(all.first()).copied();
-            if next.is_some() {
-                now.set(next);
-            }
-            if let (Some(at), 1) = (next, all.len()) {
-                only = Some(items[at].clone());
+            let order = (after..items.len()).chain(0..after.min(items.len()));
+            let fits = |at: &usize| {
+                items[*at].can() && items[*at].name().to_lowercase().starts_with(&letter)
+            };
+            if let Some(next) = order.into_iter().find(fits) {
+                now.set(Some(next));
             }
         });
-        if let Some(item) = only {
-            self.choose(&item);
-        }
     }
 }
 

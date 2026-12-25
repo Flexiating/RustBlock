@@ -531,13 +531,16 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         if let Some(line) = over.get().filter(|l| *l <= text.last_line() && !lines.contains(l)) {
             dot(line, c.danger.multiply_alpha(0.35));
         }
-        lines.into_iter().filter(|line| paused != Some(*line)).for_each(|line| dot(line, c.danger));
+        let on_dot = paused.is_some_and(|line| lines.contains(&line));
+        lines.into_iter().for_each(|line| dot(line, c.danger));
         if let Some(line) = paused {
-            let (x, y) = (numbers + 4.0, band(line).center().y);
+            // On a breakpoint it is smaller, so that both can be seen.
+            let half = if on_dot { 3.5 } else { 6.0 };
+            let middle = Point::new(numbers + MARKS / 2.0 - 1.0, band(line).center().y);
             let mut arrow = BezPath::new();
-            arrow.move_to((x, y - 6.0));
-            arrow.line_to((x + 11.0, y));
-            arrow.line_to((x, y + 6.0));
+            arrow.move_to(middle - (half * 0.8, half));
+            arrow.line_to(middle + (half, 0.0));
+            arrow.line_to(middle + (-half * 0.8, half));
             arrow.close_path();
             cx.fill(&arrow, c.warning, 0.0);
         }
