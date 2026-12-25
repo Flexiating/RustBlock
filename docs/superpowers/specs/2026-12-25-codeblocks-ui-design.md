@@ -1,6 +1,6 @@
 # Thiết kế giao diện mới của RustBlock
 
-> Bản nháp ngày 25/12/2026, chờ chủ dự án duyệt. Khi được duyệt, bản này thay phần bố cục, phím tắt và cài đặt trong [docs/design.md](../../design.md).
+> Chủ dự án duyệt ngày 25/12/2026. Bản này thay phần bố cục, phím tắt và cài đặt trong [docs/design.md](../../design.md).
 
 RustBlock đổi từ bố cục kiểu VS Code sang bố cục, tên gọi, phím tắt và cài đặt của Code::Blocks, nhưng mang màu, chữ và logo của Minhfxb CP. Hình các màn hình nằm trong [bản mẫu](https://claude.ai/artifact/HJhMGy7bZi2znkuZBKvd9b), kiểu C.
 
