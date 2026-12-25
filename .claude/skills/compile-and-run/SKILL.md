@@ -5,6 +5,8 @@ description: Use when changing how RustBlock compiles, runs, stops, tests or deb
 
 # Compile and run
 
+Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs` and `terminal.rs`, and what the window does with both in `src/jobs.rs`. Sample tests and debugging are not built yet; their sections say how they should work.
+
 ## Compile command
 Pass arguments as a list to the process, never as one shell string: paths contain spaces and Vietnamese letters.
 
@@ -43,6 +45,8 @@ Test each on its own system with a recursion one million calls deep.
 - Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Output panel needs a pseudo-terminal (ConPTY on Windows).
 - **Stop ends the program and everything it started**: a job object on Windows, a process group on Mac.
 - Limit how much output is kept. An endless loop that prints must not fill the memory or freeze the window.
+- On Mac, a terminal cuts a typed or pasted line after 1024 bytes. This only concerns the Output panel: give sample tests their input through a pipe.
+- MinGW can fail on paths outside the system's code page. The compiler therefore runs in the file's folder and gets short path names on Windows.
 - Show the exit code, and explain the common crashes (stack overflow, division by zero, memory access).
 
 ## Sample tests

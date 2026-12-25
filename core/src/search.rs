@@ -64,6 +64,8 @@ pub fn previous(matches: &[Range<usize>], offset: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
+// Lists with one range in them are meant.
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 

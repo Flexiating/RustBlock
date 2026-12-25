@@ -2,9 +2,9 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in a VS Code-style layout, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** the design in [docs/design.md](docs/design.md) is approved. Step 1 is in progress: [spike/](spike/README.md) is a throwaway window that measures Floem, with the numbers in [docs/step-1-results.md](docs/step-1-results.md). The real app does not exist yet; do not build it on the spike's code.
+**State:** steps 1 and 2 of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, and compiler settings. Sample tests, the debugger and the installers do not exist yet. Word suggestions are in the design but belong to no step yet.
 
-Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Floem misses the limits in step 1 of the plan, the fallback is Slint.
+Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 
 ## Read the guide for your task
 | Task | Read |
@@ -27,11 +27,25 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). If Flo
 8. **Nothing invented.** Report only measurements and test results you really got.
 9. No secrets in the repo.
 
+## Where things are
+```
+core/           everything without a window, and most of the tests: highlight, compile, toolchain,
+                run (pseudo-terminal), terminal, diagnostics, files, session, settings, search
+core/assets/    our own bits/stdc++.h, for Apple's compiler
+src/app.rs      the state of the window and what commands do
+src/jobs.rs     compiling and running, one job at a time
+src/editor.rs   the code editor; output.rs is the panel that the program prints to
+src/commands.rs every command and its key; src/texts.rs every text; src/theme.rs every colour
+src/ui/         the views, and tests.rs, which uses the whole window without a screen
+assets/         fonts, icons and logo, with their licences
+docs/           the design, and measurements
+```
+Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.
+
 ## Before pushing
-Once there is a Cargo project:
 ```bash
 cargo fmt --all --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
-If you change behaviour, update the matching guide in the same commit. When code first exists, replace "State" above and add a map of the folders.
+If you change behaviour, update the matching guide in the same commit.

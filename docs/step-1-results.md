@@ -2,7 +2,7 @@
 
 **Recommendation: keep Floem.** It meets the limits for starting and typing on every computer tried. Idle use needs one known fix. Two checks are still open: Vietnamese typing and a real slow computer.
 
-Measured on 25 December 2026 with the [test window](../spike/README.md) at commit `e9adf3e`, Floem `555c1c5`, a C++ file of 5,000 lines and a window of 1280x800. Medians of five runs, except Linux.
+Measured on 25 December 2026 with the throwaway test window (`spike/` at commit `e9adf3e`, removed in step 2), Floem `555c1c5`, a C++ file of 5,000 lines and a window of 1280x800. Medians of five runs, except Linux.
 
 | Measure | Target | Mac, graphics card | Mac, processor | Windows in Parallels, processor | Linux, processor |
 |---|---|---|---|---|---|
