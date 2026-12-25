@@ -20,22 +20,22 @@ use crate::jobs::Status;
 use crate::samples::State;
 use crate::tab::Tab;
 
-const MAIN: Modifiers =
+pub(super) const MAIN: Modifiers =
     if cfg!(target_os = "macos") { Modifiers::META } else { Modifiers::CONTROL };
 
 /// Where the toolbar begins, under the menu bar.
 const TOP: f64 = if menu_bar::HERE { menu_bar::HEIGHT } else { 0.0 };
 
-struct Page {
-    window: HeadlessHarness,
-    app: App,
+pub(super) struct Page {
+    pub(super) window: HeadlessHarness,
+    pub(super) app: App,
     home: TempDir,
     endless: std::rc::Rc<std::cell::Cell<bool>>,
     _hook: DiagnosticHook,
 }
 
 impl Page {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::at(tempfile::tempdir().unwrap())
     }
 
@@ -90,7 +90,7 @@ impl Page {
     }
 
     /// Lets the window work through what is waiting.
-    fn step(&mut self) {
+    pub(super) fn step(&mut self) {
         for _ in 0..3 {
             self.window.advance_clock(Duration::from_millis(20));
             self.window.rebuild();
@@ -108,12 +108,12 @@ impl Page {
         }
     }
 
-    fn key(&mut self, key: NamedKey, modifiers: Modifiers) {
+    pub(super) fn key(&mut self, key: NamedKey, modifiers: Modifiers) {
         self.window.key_press(Key::Named(key), Code::Unidentified, modifiers);
         self.step();
     }
 
-    fn command(&mut self, letter: &str) {
+    pub(super) fn command(&mut self, letter: &str) {
         self.window.key_press(Key::Character(letter.into()), Code::Unidentified, MAIN);
         self.step();
     }

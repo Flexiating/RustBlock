@@ -23,6 +23,8 @@ mod tab_bar;
 mod tests;
 #[cfg(test)]
 mod tests_graph;
+#[cfg(test)]
+mod tests_graph_canvas;
 mod tests_pane;
 mod toolbar;
 mod watches;
