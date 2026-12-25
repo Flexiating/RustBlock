@@ -589,7 +589,7 @@ impl Numbers {
 pub fn small_editor(
     app: App,
     text: &str,
-    on_tab: impl Fn() + 'static,
+    on_tab: impl Fn(&Editor) + 'static,
     changed: impl Fn(String) + 'static,
 ) -> TextEditor {
     let keys = Rc::new(keymap());
@@ -599,7 +599,7 @@ pub fn small_editor(
             return CommandExecuted::Yes;
         }
         if press.key == Key::Named(NamedKey::Tab) {
-            on_tab();
+            on_tab(&ed.get_untracked());
             return CommandExecuted::Yes;
         }
         if is_paste(&press.key, press.modifiers) {

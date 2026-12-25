@@ -17,6 +17,7 @@ pub mod samples;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod snippets;
 pub mod terminal;
 pub mod toolchain;
 pub mod typing;

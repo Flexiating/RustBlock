@@ -50,7 +50,13 @@ texts! {
     MENU_TOOLS: "Tools", "Tools";
     MENU_SETTINGS: "Settings", "Settings";
     MENU_HELP: "Help", "Help";
-    M_NEW: "New file", "New file";
+    M_NEW: "New", "New";
+    M_NEW_CPP: "C/C++ source", "C/C++ source";
+    M_NEW_HEADER: "C/C++ header", "C/C++ header";
+    M_NEW_PYTHON: "Python source", "Python source";
+    M_NEW_EMPTY: "Empty file", "Empty file";
+    M_NEW_TEMPLATE: "From template...", "From template...";
+    M_ABBREVIATION: "Auto-complete", "Auto-complete";
     M_OPEN: "Open...", "Open...";
     M_OPEN_FOLDER: "Open folder...", "Open folder...";
     M_RECENT: "Recent files", "Recent files";
@@ -115,6 +121,29 @@ texts! {
     COL_MESSAGE: "Message", "Message";
 
     // What the commands do
+    ABBREVIATION: "Thay từ viết tắt bằng đoạn mã của nó", "Put in the code of an abbreviation";
+    KIND_CPP: "C++", "C++";
+    KIND_HEADER: "Header", "Header";
+    KIND_PYTHON: "Python", "Python";
+    NO_NAME: "(chưa có tên)", "(no name)";
+    NEW_TITLE: "New from template", "New from template";
+    NEW_CREATE: "Tạo tệp", "Create the file";
+    NEW_EDIT: "Sửa template...", "Edit the templates...";
+    NEW_BLANK: "Tệp trống", "An empty file";
+    BLANKS_TITLE: "Điền vào từ viết tắt “{}”", "Fill in the abbreviation “{}”";
+    INSERT: "Chèn", "Insert";
+    DEFAULT_CODE: "Default code", "Default code";
+    ABBREVIATIONS: "Abbreviations", "Abbreviations";
+    GENERAL_SETTINGS: "General settings", "General settings";
+    H_DEFAULT_CODE: "Mỗi tệp mới thuộc loại này bắt đầu bằng đoạn mã ở đây", "Every new file of this kind starts with the code here";
+    H_TEMPLATE: "Nằm trong File > New. Con trỏ bắt đầu ở dòng đầu tiên chỉ có khoảng trắng", "It is in File > New. The cursor starts in the first line with only spaces";
+    H_ABBREVIATION: "Gõ từ viết tắt rồi nhấn {}. Con trỏ đến chỗ dấu |, còn $(tên) sẽ được hỏi khi chèn", "Type the word, then press {}. The cursor goes to the |, and you are asked for each $(name)";
+    TEMPLATES: "Template của bạn", "Your templates";
+    S_NAME: "Tên", "Name";
+    S_WORD: "Từ viết tắt", "Word";
+    S_KIND: "Loại", "Kind";
+    ADD: "Thêm", "Add";
+    NONE_YET: "Chưa có từ viết tắt nào", "There are no abbreviations yet";
     NEW_FILE: "Tệp mới", "New file";
     OPEN_FILE: "Mở tệp", "Open file";
     OPEN_FOLDER: "Mở thư mục", "Open folder";
@@ -192,6 +221,7 @@ texts! {
     // Start page
     START_HERE: "Start here", "Start here";
     START_NEW: "Create a new file", "Create a new file";
+    START_TEMPLATE: "New from template", "New from template";
     START_OPEN: "Open an existing file", "Open an existing file";
     TAGLINE: "Trình soạn thảo C++ của Minhfxb CP", "The C++ editor of Minhfxb CP";
 

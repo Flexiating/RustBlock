@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::complete::Completion;
+use crate::snippets::{self, DefaultCode, Snippet};
 use crate::typing::Typing;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +147,9 @@ pub struct Settings {
     pub font_size: usize,
     pub typing: Typing,
     pub completion: Completion,
+    pub default_code: DefaultCode,
+    pub templates: Vec<Snippet>,
+    pub abbreviations: Vec<Snippet>,
 }
 
 impl Default for Settings {
@@ -159,6 +163,9 @@ impl Default for Settings {
             font_size: 14,
             typing: Typing::default(),
             completion: Completion::default(),
+            default_code: DefaultCode::default(),
+            templates: snippets::templates(),
+            abbreviations: snippets::abbreviations(),
         }
     }
 }

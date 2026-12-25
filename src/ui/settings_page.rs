@@ -15,6 +15,7 @@ use rustblock_core::settings::{CompilerSettings, Optimisation, Settings, Standar
 use rustblock_core::toolchain::{Compiler, Family};
 
 use super::drop_down::{Item, Owner, opens};
+use super::snippets_page::{self, What};
 use super::status_bar::language_name;
 use super::widgets::{
     Name, box_look, choices, field, icon, over_window, pane_tab, pane_tabs, small_button,
@@ -36,10 +37,23 @@ enum Tab {
     Toolchain,
 }
 
+/// The tabs of the editor's page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    General,
+    Completion,
+    Code,
+    Abbreviations,
+}
+
 pub fn settings_page(app: App, first: Section) -> impl IntoView {
     let tab = if first == Section::Toolchain { Tab::Toolchain } else { Tab::Flags };
     let tab = RwSignal::new(tab);
-    let now = RwSignal::new(if first == Section::Toolchain { Section::Compiler } else { first });
+    let now = RwSignal::new(match first {
+        Section::Toolchain => Section::Compiler,
+        Section::Templates => Section::Editor,
+        _ => first,
+    });
     // In the order and the look of Code::Blocks.
     let sections = [
         (Section::Compiler, texts::S_COMPILER, icons::SETTINGS),
@@ -48,6 +62,7 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
         (Section::Tests, texts::TESTS, icons::TESTS),
         (Section::Environment, texts::S_ENVIRONMENT, icons::MONITOR),
     ];
+    let part = RwSignal::new(if first == Section::Templates { Part::Code } else { Part::General });
     let list = sections.map(|(section, text, svg)| {
         let on = move || now.get() == section;
         let mark = icon(svg, 26.0).style(move |s| {
@@ -82,7 +97,7 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
         .children(move || {
             vec![match now.get() {
                 Section::Environment => environment(app).into_any(),
-                Section::Editor => editor(app).into_any(),
+                Section::Editor | Section::Templates => editor(app, part).into_any(),
                 Section::Compiler | Section::Toolchain => compiler(app, tab).into_any(),
                 Section::Debugger => debugger(app).into_any(),
                 Section::Tests => tests(app).into_any(),
@@ -92,7 +107,7 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
     let name = move || {
         app.t(match now.get() {
             Section::Compiler | Section::Toolchain => texts::T_COMPILER,
-            Section::Editor => texts::T_EDITOR,
+            Section::Editor | Section::Templates => texts::T_EDITOR,
             Section::Debugger => texts::T_DEBUGGER,
             Section::Tests => texts::TESTS,
             Section::Environment => texts::T_ENVIRONMENT,
@@ -190,7 +205,35 @@ fn environment(app: App) -> impl IntoView {
     page((row(app, texts::SET_LANGUAGE, language), row(app, texts::SET_THEME, light)))
 }
 
-fn editor(app: App) -> impl IntoView {
+fn editor(app: App, now: RwSignal<Part>) -> impl IntoView {
+    let titles = [
+        (Part::General, texts::GENERAL_SETTINGS),
+        (Part::Completion, texts::CODE_COMPLETION),
+        (Part::Code, texts::DEFAULT_CODE),
+        (Part::Abbreviations, texts::ABBREVIATIONS),
+    ];
+    let titles = titles.map(|(part, text)| {
+        let is_it = move || now.get() == part;
+        pane_tab(app, move || app.t(text).into(), is_it, move || now.set(part))
+    });
+    let shown = Stack::new()
+        .children(move || {
+            vec![match now.get() {
+                Part::General => general(app).into_any(),
+                Part::Completion => completion(app).into_any(),
+                Part::Code => snippets_page::snippets_page(app, What::Templates).into_any(),
+                Part::Abbreviations => {
+                    snippets_page::snippets_page(app, What::Abbreviations).into_any()
+                }
+            }]
+        })
+        .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0));
+    Stack::vertical()
+        .children((pane_tabs(app, Stack::horizontal().children(titles)), shown))
+        .style(|s| s.size_full())
+}
+
+fn general(app: App) -> impl IntoView {
     let change = move |by: isize| {
         app.draft.update(|s| {
             let (least, most) = Settings::FONT_SIZE.into_inner();
@@ -244,6 +287,10 @@ fn editor(app: App) -> impl IntoView {
             |s, on| s.typing.selection_completion = on,
         ),
     ));
+    page((row(app, texts::SET_FONT_SIZE, size), example, group(app, texts::INDENT_OPTIONS, indent)))
+}
+
+fn completion(app: App) -> impl IntoView {
     let letters = move |by: isize| {
         app.draft.update(|s| {
             let (least, most) = Completion::LETTERS.into_inner();
@@ -260,7 +307,7 @@ fn editor(app: App) -> impl IntoView {
             small_button(app, icons::PLUS, texts::MORE, move || letters(1)),
         ))
         .style(|s| s.items_center().gap(4.0).height(28.0));
-    let completion = Stack::vertical().children((
+    page((Stack::vertical().children((
         help(
             app,
             (texts::E_COMPLETION, texts::H_COMPLETION),
@@ -274,13 +321,7 @@ fn editor(app: App) -> impl IntoView {
             |s, on| s.completion.case_sensitive = on,
         ),
         letters,
-    ));
-    page((
-        row(app, texts::SET_FONT_SIZE, size),
-        example,
-        group(app, texts::INDENT_OPTIONS, indent),
-        group(app, texts::CODE_COMPLETION, completion),
-    ))
+    )),))
 }
 
 /// One of the things that the editor does by itself: its name in Code::Blocks, and what it means.
@@ -677,7 +718,7 @@ fn seconds(text: &str) -> Option<u32> {
     Settings::TIME_LIMIT_MS.contains(&ms).then_some(ms)
 }
 
-fn row(app: App, text: Text, value: impl IntoView + 'static) -> impl IntoView {
+pub fn row(app: App, text: Text, value: impl IntoView + 'static) -> impl IntoView {
     let name = Label::new(move || app.t(text)).style(move |s| {
         s.width(152.0).flex_shrink(0.0).height(32.0).items_center().color(app.colours().muted)
     });
@@ -787,7 +828,7 @@ fn compiler_list(app: App) -> impl IntoView {
     })
 }
 
-fn code_box(s: Style, app: App) -> Style {
+pub fn code_box(s: Style, app: App) -> Style {
     let c = app.colours();
     s.width_full()
         .font_family(CODE_FONT.to_string())

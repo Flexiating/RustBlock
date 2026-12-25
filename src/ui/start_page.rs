@@ -30,6 +30,7 @@ pub fn start_page(app: App) -> impl IntoView {
             s.font_size(14.0).color(app.colours().muted).margin_left(12.0).margin_bottom(20.0)
         }),
         action(app, icons::FILE_PLUS, texts::START_NEW, Command::NewFile),
+        action(app, icons::FILE_CODE, texts::START_TEMPLATE, Command::NewTemplate),
         action(app, icons::FOLDER_OPEN, texts::START_OPEN, Command::OpenFile),
         action(app, icons::GRAPH, texts::GRAPH_EDITOR, Command::GraphEditor),
     ));

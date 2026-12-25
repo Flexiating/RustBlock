@@ -14,9 +14,10 @@ use floem::views::editor::core::selection::Selection;
 use floem::views::editor::core::xi_rope::Rope;
 use rustblock_core::complete::{self, Item, Sort};
 use rustblock_core::highlight::Kind;
+use rustblock_core::snippets;
 use rustblock_core::typing::{self, Change, Place, Typing};
 
-use crate::app::App;
+use crate::app::{App, Overlay};
 use crate::editor::{CODE_FONT, Colouring};
 use crate::tab::{Tab, caret, selected};
 
@@ -353,6 +354,46 @@ fn row(mine: &Suggester, ed: &Editor, item: Item, at: usize) -> impl IntoView {
                 mine.take(&ed, &list, at);
             }
         })
+}
+
+/// An abbreviation that needs more than its name.
+#[derive(Clone)]
+pub struct Blanks {
+    tab: Tab,
+    range: Range<usize>,
+    indent: String,
+    text: String,
+    pub word: String,
+    /// What to ask for.
+    pub names: Vec<String>,
+}
+
+/// Puts the code of the abbreviation at the cursor in its place, or asks for what it needs first.
+pub fn abbreviate(app: App, tab: &Tab) {
+    let Some(ed) = tab.editor.get_untracked() else { return };
+    let Some(at) = one_caret(&ed) else { return };
+    let rope = ed.text();
+    let text = rope.slice_to_cow(0..rope.len());
+    let asked = app.settings.with_untracked(|s| {
+        let (range, found) = snippets::at(&s.abbreviations, &text, at, tab.language())?;
+        let line = &text[rope.offset_of_line(rope.line_of_offset(at))..range.start];
+        let indent = line[..line.len() - line.trim_start().len()].to_string();
+        let (text, word) = (found.text.clone(), found.name.clone());
+        Some(Blanks { tab: tab.clone(), range, indent, names: snippets::blanks(&text), text, word })
+    });
+    match asked {
+        Some(asked) if asked.names.is_empty() => insert(&asked, &[]),
+        Some(asked) => app.overlay.set(Some(Overlay::Blanks(asked))),
+        None => {}
+    }
+}
+
+/// `values` are for the names that the abbreviation asked for.
+pub fn insert(asked: &Blanks, values: &[(String, String)]) {
+    let Some(ed) = asked.tab.editor.get_untracked() else { return };
+    let (new, at) = snippets::expand(&asked.text, &asked.indent, values);
+    replace(&ed, asked.range.clone(), &new);
+    ed.cursor.set(caret(asked.range.start + at));
 }
 
 /// Where the cursor is, when there is one and nothing is chosen.

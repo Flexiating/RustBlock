@@ -80,7 +80,10 @@ fn items(app: App, group: &Group) -> Vec<Item> {
         if i > 0 {
             items.push(Item::Line);
         }
-        items.extend(part.iter().map(|command| Item::command(app, *command)));
+        items.extend(part.iter().map(|command| match command {
+            Command::NewFile => Item::More(app.t(texts::M_NEW).into(), new_menu(app).into()),
+            _ => Item::command(app, *command),
+        }));
         let recent = app.recent.get();
         if part.contains(&Command::OpenFile) && !recent.is_empty() {
             let files = recent.into_iter().map(|path| {
@@ -90,6 +93,21 @@ fn items(app: App, group: &Group) -> Vec<Item> {
             items.push(Item::More(app.t(texts::M_RECENT).into(), files.collect()));
         }
     }
+    items
+}
+
+/// What a new file can be, and the student's templates.
+pub fn new_menu(app: App) -> Vec<Item> {
+    let mut items: Vec<Item> =
+        commands::NEW.iter().map(|command| Item::command(app, *command)).collect();
+    let templates = app.settings.with(|s| s.templates.clone());
+    if !templates.is_empty() {
+        items.push(Item::Line);
+    }
+    items.extend(templates.into_iter().map(|template| {
+        let name = commands::template_name(app, &template);
+        Item::choice(name, false, move || app.new_from(&template))
+    }));
     items
 }
 

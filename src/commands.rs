@@ -4,6 +4,7 @@
 use floem::menu::{Accelerator, Menu, Submenu};
 use floem::prelude::{Code, Key, Modifiers, NamedKey, SignalGet, SignalTrack, SignalWith};
 use rustblock_core::Language;
+use rustblock_core::snippets::{FileKind, Snippet};
 
 use crate::app::App;
 use crate::texts::{self, Text};
@@ -11,6 +12,10 @@ use crate::texts::{self, Text};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     NewFile,
+    NewHeader,
+    NewPython,
+    NewEmpty,
+    NewTemplate,
     OpenFile,
     OpenFolder,
     Save,
@@ -36,6 +41,7 @@ pub enum Command {
     CommentLines,
     Uncomment,
     Duplicate,
+    Abbreviation,
     /// Shows the names that fit the word at the cursor.
     Complete,
     /// Builds first, if needed.
@@ -110,7 +116,11 @@ use Press::{Letter, Named, Own};
 
 /// The first entry of a command is the one that is shown.
 const TABLE: &[Entry] = &[
-    entry(Command::NewFile, texts::M_NEW, texts::NEW_FILE, true, false, Letter('n')),
+    entry(Command::NewFile, texts::M_NEW_CPP, texts::NEW_FILE, true, false, Letter('n')),
+    entry(Command::NewHeader, texts::M_NEW_HEADER, texts::NEW_FILE, false, false, Press::None),
+    entry(Command::NewPython, texts::M_NEW_PYTHON, texts::NEW_FILE, false, false, Press::None),
+    entry(Command::NewEmpty, texts::M_NEW_EMPTY, texts::NEW_FILE, true, true, Letter('n')),
+    entry(Command::NewTemplate, texts::M_NEW_TEMPLATE, texts::NEW_FILE, false, false, Press::None),
     entry(Command::OpenFile, texts::M_OPEN, texts::OPEN_FILE, true, false, Letter('o')),
     entry(Command::OpenFolder, texts::M_OPEN_FOLDER, texts::OPEN_FOLDER, true, true, Letter('o')),
     entry(Command::Save, texts::M_SAVE, texts::SAVE_FILE, true, false, Letter('s')),
@@ -162,6 +172,14 @@ const TABLE: &[Entry] = &[
         Letter('/'),
     ),
     entry(Command::Duplicate, texts::M_DUPLICATE, texts::DUPLICATE, true, false, Letter('d')),
+    entry(
+        Command::Abbreviation,
+        texts::M_ABBREVIATION,
+        texts::ABBREVIATION,
+        true,
+        false,
+        Letter('j'),
+    ),
     entry(Command::Complete, texts::M_COMPLETE, texts::COMPLETE, false, false, Press::None),
     entry(Command::Run, texts::M_BUILD_RUN, texts::BUILD_RUN, false, false, Named(NamedKey::F9)),
     entry(Command::RunLast, texts::M_RUN, texts::RUN_LAST, true, false, Named(NamedKey::F10)),
@@ -290,10 +308,10 @@ pub fn can(app: App, command: Command) -> bool {
         Redo if app.graph_in_front() => app.graph.can_redo(),
         Save | SaveAll | SaveAs | GoToLine | Undo | Redo | Cut | Copy | Paste | SelectAll
         | Find | Replace | FindNext | FindPrevious | Comment | CommentLines | Uncomment
-        | Duplicate | Complete | Tests => app.active.get().is_some(),
-        NewFile | OpenFile | OpenFolder | QuickOpen | FindInFiles | GraphEditor | Watches
-        | Sidebar | Panel | Theme | Compiler | Environment | EditorSettings | DebuggerSettings
-        | ZoomIn | ZoomOut | About | Quit => true,
+        | Duplicate | Abbreviation | Complete | Tests => app.active.get().is_some(),
+        NewFile | NewHeader | NewPython | NewEmpty | NewTemplate | OpenFile | OpenFolder
+        | QuickOpen | FindInFiles | GraphEditor | Watches | Sidebar | Panel | Theme | Compiler
+        | Environment | EditorSettings | DebuggerSettings | ZoomIn | ZoomOut | About | Quit => true,
     }
 }
 
@@ -417,7 +435,7 @@ pub fn groups() -> Vec<Group> {
                 &[Undo, Redo],
                 &[Cut, Copy, Paste, SelectAll],
                 &[CommentLines, Uncomment, Comment],
-                &[Duplicate, Complete],
+                &[Duplicate, Complete, Abbreviation],
             ],
         ),
         (texts::MENU_VIEW, 'v', &[&[Sidebar, Panel, Tests], &[ZoomIn, ZoomOut], &[Theme]]),
@@ -459,7 +477,10 @@ pub fn mac_menus(app: App) -> Menu {
                 if i > 0 {
                     submenu = submenu.separator();
                 }
-                submenu = part.iter().fold(submenu, |submenu, command| add(app, submenu, *command));
+                submenu = part.iter().fold(submenu, |submenu, command| match command {
+                    Command::NewFile => submenu.submenu(app.t(texts::M_NEW), |menu| new(app, menu)),
+                    _ => add(app, submenu, *command),
+                });
                 if group.title == texts::MENU_FILE && i == 0 {
                     submenu = recent(app, submenu);
                 }
@@ -477,6 +498,49 @@ fn add(app: App, menu: Submenu, command: Command) -> Submenu {
             None => item,
         }
     })
+}
+
+/// What a new file can be. The student's templates follow it.
+pub const NEW: [Command; 5] = [
+    Command::NewFile,
+    Command::NewHeader,
+    Command::NewPython,
+    Command::NewEmpty,
+    Command::NewTemplate,
+];
+
+fn new(app: App, menu: Submenu) -> Submenu {
+    let menu = NEW.iter().fold(menu, |menu, command| add(app, menu, *command));
+    let templates = app.settings.with(|s| s.templates.clone());
+    let menu = if templates.is_empty() { menu } else { menu.separator() };
+    templates.into_iter().fold(menu, |menu, template| {
+        // An `&` of the name would mark a letter.
+        let name = template_name(app, &template).replace('&', "&&");
+        menu.item(name, |item| item.action(move || app.new_from(&template)))
+    })
+}
+
+/// With what it is for, because a C++ and a Python template may be called the same.
+pub fn template_name(app: App, template: &Snippet) -> String {
+    let name = if template.name.trim().is_empty() { app.t(texts::NO_NAME) } else { &template.name };
+    format!("{}: {name}", app.t(kind_name(template.kind)))
+}
+
+/// As the menu calls a new file of this kind.
+pub fn new_name(kind: FileKind) -> Text {
+    match kind {
+        FileKind::Cpp => texts::M_NEW_CPP,
+        FileKind::Header => texts::M_NEW_HEADER,
+        FileKind::Python => texts::M_NEW_PYTHON,
+    }
+}
+
+pub fn kind_name(kind: FileKind) -> Text {
+    match kind {
+        FileKind::Cpp => texts::KIND_CPP,
+        FileKind::Header => texts::KIND_HEADER,
+        FileKind::Python => texts::KIND_PYTHON,
+    }
 }
 
 fn recent(app: App, menu: Submenu) -> Submenu {

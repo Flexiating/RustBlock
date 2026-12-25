@@ -34,6 +34,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 core/           everything without a window, and most of the tests: highlight, typing (what the
                 editor adds by itself), complete (names that fit), compile, toolchain,
                 run (pseudo-terminal), terminal, diagnostics, files, session, settings, search,
+                snippets (default code, templates, abbreviations),
                 samples (sample tests), build_log (the wording of Code::Blocks), remember (panes and
                 recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of
                 the site: site.json holds what the site's own code gives, and the tests compare)
@@ -43,10 +44,10 @@ src/jobs.rs     compiling, running, testing and debugging, one job at a time
 src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
 src/graph.rs    the state of the graph editor: history, layout, player, links, pictures
 src/editor.rs   the code editor; output.rs is the log that the program prints to
-src/typist.rs   what happens while code is typed: brackets that close, and the list of names
+src/typist.rs   what happens while code is typed: brackets that close, the list of names, abbreviations
 src/commands.rs every command, its key and the menus; src/texts.rs every text; src/theme.rs every colour
 src/title_bar.rs the colour of the title bar on Windows
-src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
+src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page with snippets_page, new_file, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program

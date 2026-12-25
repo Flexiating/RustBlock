@@ -934,8 +934,11 @@ fn the_toolbar_stays_in_the_window() {
         page.step();
         assert_ne!(page.app.settings.with_untracked(|s| s.light), light, "{width}");
     }
-    // The first button.
+    // The first button opens a menu, and its first row is a C++ file.
     page.window.click(20.0, TOP + 19.0);
+    page.step();
+    page.key(NamedKey::ArrowDown, Modifiers::empty());
+    page.key(NamedKey::Enter, Modifiers::empty());
     page.step();
     assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
 }
@@ -1106,11 +1109,13 @@ fn the_menus_of_the_window_work_with_the_pointer_and_the_keys() {
     let (mut page, tab) = Page::with("bai1.cpp", "int main() {}");
     let open = |page: &Page| Effect::untrack(|| page.app.menus.owner());
 
-    // File, New file.
+    // File, New, C/C++ source.
     page.window.click(24.0, 13.0);
     page.step();
     assert_eq!(open(&page), Some(Owner::Bar(0)));
-    page.window.click(60.0, 26.0 + 4.0 + 13.0);
+    page.window.pointer_move(60.0, 26.0 + 4.0 + 13.0);
+    page.step();
+    page.window.click(360.0, 26.0 + 4.0 + 13.0);
     page.step();
     assert_eq!(open(&page), None);
     assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
@@ -1238,4 +1243,93 @@ fn a_test_keeps_what_is_pasted_into_it() {
     floem::Clipboard::set_contents("3 1\n4".into()).unwrap();
     page.command("v");
     assert_eq!(tab.tests.opened().unwrap().input.get_untracked(), "3 1\n4");
+}
+
+#[test]
+fn a_new_file_has_a_kind_and_starts_with_its_code() {
+    let mut page = Page::new();
+    page.app.change_settings(|s| s.default_code.python = "print()\n".into());
+    page.app.run(Command::NewPython);
+    page.step();
+    let tab = page.app.active_tab().unwrap();
+    assert_eq!(tab.text().to_string(), "print()\n");
+    assert_eq!(tab.language(), rustblock_core::Language::Python);
+    // Nobody is asked about code that was not touched.
+    assert!(!tab.dirty.get_untracked());
+    page.app.run(Command::CloseTab);
+    page.step();
+    assert!(page.app.active_tab().is_none());
+
+    // From the dialog, where the first template is chosen. The cursor is where the code goes.
+    page.app.run(Command::NewTemplate);
+    page.step();
+    page.key(NamedKey::ArrowDown, Modifiers::empty());
+    page.key(NamedKey::ArrowUp, Modifiers::empty());
+    page.key(NamedKey::Enter, Modifiers::empty());
+    page.step();
+    let tab = page.app.active_tab().unwrap();
+    page.write("x");
+    assert!(tab.text().to_string().contains("cin.tie(nullptr);\n    x\n    return 0;"));
+}
+
+#[test]
+fn a_template_that_was_not_touched_is_back_after_a_restart() {
+    let mut page = Page::new();
+    let template = page.app.settings.with_untracked(|s| s.templates.last().unwrap().clone());
+    page.app.new_from(&template);
+    page.step();
+    assert!(page.app.may_leave());
+    let Page { window, home, .. } = page;
+    drop(window);
+    let store = (0..200).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        Store::open(&home.path().join("data")).ok().filter(|store| !store.load().tabs.is_empty())
+    });
+    let page = Page::from(home, store);
+    let tab = page.app.active_tab().unwrap();
+    assert_eq!(tab.text().to_string(), template.text);
+    assert_eq!(tab.language(), rustblock_core::Language::Python);
+}
+
+#[test]
+fn an_abbreviation_becomes_its_code() {
+    let (mut page, tab) = Page::with("a.cpp", "  ");
+    tab.select(2..2);
+    page.write("forb");
+    page.command("j");
+    page.write("i");
+    assert_eq!(tab.text().to_string(), "  for (i; ; )\n  {\n      \n  }");
+    tab.replace_all_text("class");
+    tab.select(5..5);
+    page.command("j");
+    assert!(matches!(page.overlay(), Some(Overlay::Blanks(_))));
+    // Without a name, it goes on asking.
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert!(page.overlay().is_some());
+    page.write("Tree");
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert!(page.overlay().is_none());
+    assert!(tab.text().to_string().starts_with("class Tree\n{\npublic:\n    Tree();"));
+    // Any other word stays.
+    tab.replace_all_text("other");
+    tab.select(5..5);
+    page.command("j");
+    assert_eq!(tab.text().to_string(), "other");
+}
+
+#[test]
+fn templates_are_kept_in_the_settings() {
+    let mut page = Page::new();
+    page.app.open_settings(Section::Templates);
+    page.step();
+    // The first default code is in the editor: the lower part of the dialog, right of the list.
+    page.window.click(700.0, 500.0);
+    page.step();
+    page.write("int x;");
+    assert_eq!(page.app.draft.with_untracked(|s| s.default_code.cpp.clone()), "int x;");
+    page.app.accept_settings();
+    page.step();
+    page.app.run(Command::NewFile);
+    page.step();
+    assert_eq!(page.app.active_tab().unwrap().text().to_string(), "int x;");
 }
