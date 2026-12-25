@@ -419,6 +419,20 @@ impl States {
         line(language, &self.0[wanted], &text(wanted), &mut out);
         out
     }
+
+    /// What a letter typed at `column` of line `wanted` would be part of.
+    pub fn kind_at<'a>(
+        &mut self,
+        language: Language,
+        wanted: usize,
+        column: usize,
+        text: impl Fn(usize) -> std::borrow::Cow<'a, str>,
+    ) -> Option<Kind> {
+        let before = format!("{}x", &text(wanted)[..column]);
+        let spans = self
+            .spans(language, wanted, |i| if i == wanted { before.clone().into() } else { text(i) });
+        spans.into_iter().find(|(range, _)| range.contains(&column)).map(|(_, kind)| kind)
+    }
 }
 
 #[cfg(test)]

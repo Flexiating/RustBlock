@@ -27,12 +27,12 @@ use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
-use rustblock_core::edit;
 use rustblock_core::highlight::States;
+use rustblock_core::typing::{self, Change, Place, Typing};
 
 use crate::app::App;
 use crate::commands;
-use crate::tab::{Tab, TabData, caret, same_start};
+use crate::tab::{Tab, TabData, caret, same_start, selected};
 use crate::theme::Palette;
 
 pub const CODE_FONT: &str = "IBM Plex Mono";
@@ -170,30 +170,33 @@ impl Styling for CodeStyle {
     }
 }
 
-/// The tab's text, with what typing a `}` does besides.
-struct CodeDocument(Rc<TextDocument>);
+/// The tab’s text, with what typing a letter does besides.
+struct CodeDocument {
+    doc: Rc<TextDocument>,
+    typist: Typist,
+}
 
 impl DocumentPhantom for CodeDocument {
     fn phantom_text(&self, id: EditorId, style: &EditorStyle, line: usize) -> PhantomTextLine {
-        self.0.phantom_text(id, style, line)
+        self.doc.phantom_text(id, style, line)
     }
 
     fn has_multiline_phantom(&self, id: EditorId, style: &EditorStyle) -> bool {
-        self.0.has_multiline_phantom(id, style)
+        self.doc.has_multiline_phantom(id, style)
     }
 }
 
 impl Document for CodeDocument {
     fn text(&self) -> Rope {
-        self.0.text()
+        self.doc.text()
     }
 
     fn cache_rev(&self) -> RwSignal<u64> {
-        self.0.cache_rev()
+        self.doc.cache_rev()
     }
 
     fn preedit(&self) -> PreeditData {
-        self.0.preedit()
+        self.doc.preedit()
     }
 
     fn run_command(
@@ -203,68 +206,97 @@ impl Document for CodeDocument {
         count: Option<usize>,
         held: Modifiers,
     ) -> CommandExecuted {
-        self.0.run_command(ed, command, count, held)
+        self.doc.run_command(ed, command, count, held)
     }
 
     fn receive_char(&self, ed: &Editor, typed: &str) {
-        if typed == "}"
-            && let Some((before, at)) = before_caret(ed)
-        {
-            let spaces = edit::closing_dedent(&before);
-            if spaces > 0 {
-                edit_text(&*self.0, at - spaces..at, "");
-            }
+        if self.typist.typed(ed, typed) {
+            return;
         }
-        self.0.receive_char(ed, typed);
+        self.doc.receive_char(ed, typed);
     }
 
     fn edit(&self, edits: &mut dyn Iterator<Item = (Selection, &str)>, kind: EditType) {
-        self.0.edit(edits, kind);
+        self.doc.edit(edits, kind);
     }
 
     fn text_document(&self) -> Option<&TextDocument> {
-        Some(&self.0)
+        Some(&self.doc)
     }
 }
 
-/// The text in front of the cursor on its line, when there is one cursor and nothing is selected.
-fn before_caret(ed: &Editor) -> Option<(String, usize)> {
-    let at = ed.cursor.with_untracked(|cursor| {
-        let mut regions = cursor.regions_iter();
-        let (start, end, _) = regions.next()?;
-        (start == end && regions.next().is_none()).then_some(end)
-    })?;
-    let text = ed.text();
-    let start = text.offset_of_line(text.line_of_offset(at));
-    Some((text.slice_to_cow(start..at).into_owned(), at))
+/// What the editor adds by itself while typing, see [`typing`].
+#[derive(Clone)]
+struct Typist {
+    app: App,
+    tab: Tab,
+    /// What each line starts in, to know whether the cursor is in a string or a comment.
+    colours: Rc<RefCell<Colouring>>,
 }
 
-fn edit_text(doc: &dyn Document, range: std::ops::Range<usize>, new: &str) {
-    use floem::views::editor::core::cursor::CursorAffinity::Backward;
-    doc.edit_single(Selection::region(range.start, range.end, Backward), new, EditType::Other);
-}
-
-/// Enter, with the indentation the new line needs. `false` leaves it to Floem.
-fn new_line(ed: &Editor, tab: &Tab) -> bool {
-    let Some((before, at)) = before_caret(ed) else {
-        return false;
-    };
-    let text = ed.text();
-    let end = text.line_end_offset(text.line_of_offset(at), true);
-    let after = text.slice_to_cow(at..end);
-    let indent = edit::new_line_indent(&before, tab.language());
-    let base = &before[..before.len() - before.trim_start().len()];
-    let new = format!("\n{indent}");
-    let caret_at = at + new.len();
-    if indent.len() > base.len() && after.trim_start().starts_with(['}', ')', ']']) {
-        // Between two brackets, the closing one goes on a line of its own.
-        let space = after.len() - after.trim_start().len();
-        edit_text(&*ed.doc(), at..at + space, &format!("{new}\n{base}"));
-    } else {
-        edit_text(&*ed.doc(), at..at, &new);
+impl Typist {
+    /// Does what `decide` says for the one cursor or selection. `false` when there are more, or
+    /// nothing is to be done.
+    fn change(
+        &self,
+        ed: &Editor,
+        decide: impl FnOnce(Place, std::ops::Range<usize>, &Typing) -> Option<Change>,
+    ) -> bool {
+        let chosen = ed.cursor.with_untracked(|cursor| {
+            let mut regions = cursor.regions_iter();
+            let (start, end, _) = regions.next()?;
+            regions.next().is_none().then_some(start.min(end)..start.max(end))
+        });
+        let Some(chosen) = chosen else { return false };
+        let rope = ed.text();
+        let language = self.tab.language();
+        let at = chosen.start;
+        let line = rope.line_of_offset(at);
+        let inside = {
+            let mut colours = self.colours.borrow_mut();
+            colours.follow(&rope);
+            colours.states.kind_at(language, line, at - rope.offset_of_line(line), |line| {
+                let start = rope.offset_of_line(line);
+                rope.slice_to_cow(start..rope.line_end_offset(line, true))
+            })
+        };
+        let text = rope.slice_to_cow(0..rope.len());
+        let place = Place { text: &text, at, language, inside };
+        let typing = self.app.settings.with_untracked(|s| s.typing);
+        let Some(change) = decide(place, chosen, &typing) else { return false };
+        if !change.range.is_empty() || !change.text.is_empty() {
+            use floem::views::editor::core::cursor::CursorAffinity::Backward;
+            let range = Selection::region(change.range.start, change.range.end, Backward);
+            ed.doc().edit_single(range, &change.text, EditType::Other);
+        }
+        ed.cursor.set(selected(change.selection));
+        true
     }
-    ed.cursor.set(caret(caret_at));
-    true
+
+    fn typed(&self, ed: &Editor, letters: &str) -> bool {
+        let mut all = letters.chars();
+        let (Some(letter), None) = (all.next(), all.next()) else { return false };
+        typing::matters(letter)
+            && self.change(ed, |place, chosen, typing| {
+                if chosen.is_empty() {
+                    typing::typed(place, letter, typing)
+                } else {
+                    typing::around(place.text, chosen, letter, place.language, typing)
+                }
+            })
+    }
+
+    fn new_line(&self, ed: &Editor) -> bool {
+        self.change(ed, |place, chosen, typing| {
+            chosen.is_empty().then(|| typing::new_line(place, typing))
+        })
+    }
+
+    fn backspace(&self, ed: &Editor) -> bool {
+        self.change(ed, |place, chosen, typing| {
+            chosen.is_empty().then(|| typing::backspace(place, typing)).flatten()
+        })
+    }
 }
 
 /// What to put in from the clipboard, with the line breaks that the editor uses.
@@ -367,7 +399,8 @@ pub fn look(editor: TextEditor, app: App, wrap: WrapMethod) -> TextEditor {
 
 pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     let keys = Rc::new(keymap());
-    let key_tab = tab.clone();
+    let typist = Typist { app, tab: tab.clone(), colours: Rc::default() };
+    let keys_typist = typist.clone();
     let editor = TextEditor::with_key_handler("", move |ed, press| {
         if let Some(command) = commands::find(&press.key, press.modifiers) {
             app.run(command);
@@ -380,7 +413,12 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
                 return CommandExecuted::Yes;
             }
             Key::Named(NamedKey::Enter)
-                if press.modifiers.is_empty() && new_line(&ed_now, &key_tab) =>
+                if press.modifiers.is_empty() && keys_typist.new_line(&ed_now) =>
+            {
+                return CommandExecuted::Yes;
+            }
+            Key::Named(NamedKey::Backspace)
+                if press.modifiers.is_empty() && keys_typist.backspace(&ed_now) =>
             {
                 return CommandExecuted::Yes;
             }
@@ -392,7 +430,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         }
         keys.handle_keypress(ed, press)
     })
-    .use_doc(Rc::new(CodeDocument(tab.doc.clone())));
+    .use_doc(Rc::new(CodeDocument { doc: tab.doc.clone(), typist }));
     // `margin` has the line numbers.
     let editor = look(editor, app, WrapMethod::None).editor_style(|s| s.hide_gutter(true));
 

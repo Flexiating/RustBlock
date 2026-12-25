@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::typing::Typing;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Standard {
     Cpp11,
@@ -141,6 +143,7 @@ pub struct Settings {
     pub language: UiLanguage,
     pub light: bool,
     pub font_size: usize,
+    pub typing: Typing,
 }
 
 impl Default for Settings {
@@ -152,6 +155,7 @@ impl Default for Settings {
             language: UiLanguage::default(),
             light: false,
             font_size: 14,
+            typing: Typing::default(),
         }
     }
 }

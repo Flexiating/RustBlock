@@ -31,7 +31,8 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 
 ## Where things are
 ```
-core/           everything without a window, and most of the tests: highlight, compile, toolchain,
+core/           everything without a window, and most of the tests: highlight, typing (what the
+                editor adds by itself), compile, toolchain,
                 run (pseudo-terminal), terminal, diagnostics, files, session, settings, search,
                 samples (sample tests), build_log (the wording of Code::Blocks), remember (panes and
                 recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of

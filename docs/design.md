@@ -70,7 +70,9 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 - **Panes** can be resized and hidden, and stay so for the next start. Without an open file there is the Start here page, with the recent files.
 - **Whose it is.** The logo, colours and fonts are Minhfxb CP's. Nothing carries the name or the pictures of Code::Blocks, and About says that RustBlock is not part of that project.
 - **Look.** Dark by default with a light theme, using the site’s own colour values. Orange marks only the tab in front and the main button of a pane. Text is IBM Plex Sans and code is IBM Plex Mono. The globe is the app icon.
-- **Editing.** Tabs, line numbers, bracket matching, automatic indentation, undo, and find and replace. Unsaved work comes back after a crash.
+- **Editing.** Tabs, line numbers, bracket matching, undo, and find and replace. Unsaved work comes back after a crash.
+- **Help while typing,** as in Code::Blocks 20.03 and with its switches: `( [ {` and quotes close themselves and are typed over; a `{` alone on its line becomes a block; a `struct`, `class`, `union` or `enum` gets its `;`; `#if` gets its `#endif`; the one statement of an `if` or a loop goes in, and the next line back out; `case`, `public:` and the like stand with their block; Backspace removes an empty pair or a step of indentation; brackets go around chosen code. Python gets its indentation, brackets and `"""`.
+  Different on purpose: quotes also close after `cout<<`; a `struct` that a function returns, as in `struct S f() {`, gets no `;`; a typed `}` takes the one that is there already instead of adding a second; and `(` before a line break in brackets indents by one step.
 - **Suggestions.** Words from the open file, C++ and Python keywords, and snippets are always on. Full C++ code completion (clangd) is a setting, off by default because it uses much more memory.
 - **Running.** Build log shows the command and its result in the words of Code::Blocks, and Build messages lists the errors, each a click away from its line. The program runs in the Program log, where the student can type input. It starts in the file’s own folder, so programs that read `.INP` and write `.OUT` files work. Abort ends an endless loop.
 - **Tests.** Each file keeps its own list of inputs and expected outputs. Results show pass, wrong answer, too slow (1 second by default) or crashed. Answers are compared word by word, ignoring extra spaces and line breaks. A program can use the keyboard and screen, or .INP and .OUT files. The file names start as the code’s name (bai1.cpp uses BAI1.INP and BAI1.OUT) and can be changed. Tests run in a temporary folder, so the student’s own files are never overwritten.
@@ -116,7 +118,7 @@ Different from the site on purpose: the header line is on at first, the wheel zo
 
 ### Settings
 
-The dialog has the sections of Code::Blocks: Environment (language, theme), Editor (size of the text), Compiler, Debugger, and the sample tests. Nothing counts until OK. The compiler's page has the tabs and the wording of Code::Blocks. Its choices apply to every C++ file, and a button restores the defaults.
+The dialog has the sections of Code::Blocks: Environment (language, theme), Editor (size of the text, help while typing), Compiler, Debugger, and the sample tests. Nothing counts until OK. The compiler's page has the tabs and the wording of Code::Blocks. Its choices apply to every C++ file, and a button restores the defaults.
 
 | Setting | Choices | Default |
 | --- | --- | --- |
@@ -127,6 +129,8 @@ The dialog has the sections of Code::Blocks: Environment (language, theme), Edit
 | Time limit for tests | Any number of seconds | 1 second |
 | #defines | Names with or without a value, for example `LOCAL` | Empty |
 | Other options, linker options | Free text boxes | Empty |
+| Auto indent, Smart indent, Brace completion, Backspace unindents | On or off | On, as in Code::Blocks |
+| Selection brace completion | On or off | Off, as in Code::Blocks |
 | Debugger | The one that belongs to the compiler, or another GDB or LLDB | Automatic |
 | Compiler | The included one, or another on the computer | Included on Windows, Apple’s on Mac |
 

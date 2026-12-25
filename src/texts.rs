@@ -354,6 +354,17 @@ texts! {
     DARK: "Tối", "Dark";
     LIGHT: "Sáng", "Light";
     SET_LANGUAGE: "Ngôn ngữ", "Language";
+    INDENT_OPTIONS: "Indent options", "Indent options";
+    E_AUTO_INDENT: "Auto indent", "Auto indent";
+    E_SMART_INDENT: "Smart indent", "Smart indent";
+    E_BRACE: "Brace completion", "Brace completion";
+    E_BACKSPACE: "Backspace unindents", "Backspace unindents";
+    E_SELECTION: "Selection brace completion", "Selection brace completion";
+    H_AUTO_INDENT: "Dòng mới thụt vào như dòng trước", "A new line starts like the one before";
+    H_SMART_INDENT: "Tự thụt vào sau {, if, for và lùi ra ở }", "Goes in after {, if and for, and back out at }";
+    H_BRACE: "Tự thêm ) ] } \" ' và ; sau struct, class", "Adds ) ] } \" ' and the ; after struct and class";
+    H_BACKSPACE: "Backspace xóa cả một bậc thụt đầu dòng", "Backspace takes away a whole step of indentation";
+    H_SELECTION: "Chọn code rồi gõ ( [ { \" để bao quanh nó", "Choose code and type ( [ { \" to put them around it";
     SET_FONT_SIZE: "Cỡ chữ của code", "Code text size";
 
     // Status bar

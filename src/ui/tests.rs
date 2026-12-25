@@ -123,7 +123,10 @@ impl Page {
             if i > 0 {
                 self.key(NamedKey::Enter, Modifiers::empty());
             }
-            self.window.type_text(line);
+            // One at a time, like a keyboard.
+            for letter in line.chars() {
+                self.window.type_text(&letter.to_string());
+            }
         }
         self.step();
     }
@@ -154,6 +157,36 @@ fn types_with_indentation_and_saves() {
 
     page.command("z");
     assert!(tab.dirty.get_untracked());
+}
+
+#[test]
+fn closes_what_is_opened_and_takes_it_back_in_one_step() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    let text = |tab: &Tab| tab.text().to_string();
+    page.write("struct abc{");
+    assert_eq!(text(&tab), "struct abc{};");
+    page.write("\nint x;");
+    assert_eq!(text(&tab), "struct abc{\n    int x;\n};");
+    // Typing over the closing one, and the whole pair back with one undo.
+    tab.select(tab.text().len()..tab.text().len());
+    page.write("\ncout << \"a\";");
+    assert!(text(&tab).ends_with("};\ncout << \"a\";"));
+    page.write("(");
+    assert!(text(&tab).ends_with(";()"));
+    page.command("z");
+    assert!(text(&tab).ends_with(";"));
+    page.write("[");
+    page.key(NamedKey::Backspace, Modifiers::empty());
+    assert!(text(&tab).ends_with("\"a\";"));
+
+    page.app.settings.update(|s| s.typing.brace_completion = false);
+    page.write("(");
+    assert!(text(&tab).ends_with(";("));
+    page.app.settings.update(|s| s.typing.selection_completion = true);
+    tab.select(0..6);
+    page.write("(");
+    assert!(text(&tab).starts_with("(struct) abc"));
+    assert_eq!(tab.selection(), 1..7);
 }
 
 #[test]

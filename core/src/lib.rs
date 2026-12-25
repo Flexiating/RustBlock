@@ -18,6 +18,7 @@ pub mod session;
 pub mod settings;
 pub mod terminal;
 pub mod toolchain;
+pub mod typing;
 
 /// The languages RustBlock can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
