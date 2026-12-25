@@ -28,12 +28,12 @@ use floem::views::editor::{Editor, EditorStyle};
 use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
 use rustblock_core::highlight::States;
-use rustblock_core::typing::{self, Change, Place, Typing};
 
 use crate::app::App;
 use crate::commands;
-use crate::tab::{Tab, TabData, caret, same_start, selected};
+use crate::tab::{Tab, TabData, caret, same_start};
 use crate::theme::Palette;
+use crate::typist::{Suggester, Typist};
 
 pub const CODE_FONT: &str = "IBM Plex Mono";
 
@@ -52,14 +52,14 @@ struct CodeStyle {
 }
 
 #[derive(Default)]
-struct Colouring {
+pub struct Colouring {
     text: Rope,
-    states: States,
+    pub states: States,
 }
 
 impl Colouring {
     /// Forgets the lines from the first one that is different in `text`.
-    fn follow(&mut self, text: &Rope) {
+    pub fn follow(&mut self, text: &Rope) {
         if self.text.ptr_eq(text) {
             return;
         }
@@ -174,6 +174,7 @@ impl Styling for CodeStyle {
 struct CodeDocument {
     doc: Rc<TextDocument>,
     typist: Typist,
+    suggester: Suggester,
 }
 
 impl DocumentPhantom for CodeDocument {
@@ -210,10 +211,10 @@ impl Document for CodeDocument {
     }
 
     fn receive_char(&self, ed: &Editor, typed: &str) {
-        if self.typist.typed(ed, typed) {
-            return;
+        if !self.typist.typed(ed, typed) {
+            self.doc.receive_char(ed, typed);
         }
-        self.doc.receive_char(ed, typed);
+        self.suggester.typed(ed, typed);
     }
 
     fn edit(&self, edits: &mut dyn Iterator<Item = (Selection, &str)>, kind: EditType) {
@@ -222,80 +223,6 @@ impl Document for CodeDocument {
 
     fn text_document(&self) -> Option<&TextDocument> {
         Some(&self.doc)
-    }
-}
-
-/// What the editor adds by itself while typing, see [`typing`].
-#[derive(Clone)]
-struct Typist {
-    app: App,
-    tab: Tab,
-    /// What each line starts in, to know whether the cursor is in a string or a comment.
-    colours: Rc<RefCell<Colouring>>,
-}
-
-impl Typist {
-    /// Does what `decide` says for the one cursor or selection. `false` when there are more, or
-    /// nothing is to be done.
-    fn change(
-        &self,
-        ed: &Editor,
-        decide: impl FnOnce(Place, std::ops::Range<usize>, &Typing) -> Option<Change>,
-    ) -> bool {
-        let chosen = ed.cursor.with_untracked(|cursor| {
-            let mut regions = cursor.regions_iter();
-            let (start, end, _) = regions.next()?;
-            regions.next().is_none().then_some(start.min(end)..start.max(end))
-        });
-        let Some(chosen) = chosen else { return false };
-        let rope = ed.text();
-        let language = self.tab.language();
-        let at = chosen.start;
-        let line = rope.line_of_offset(at);
-        let inside = {
-            let mut colours = self.colours.borrow_mut();
-            colours.follow(&rope);
-            colours.states.kind_at(language, line, at - rope.offset_of_line(line), |line| {
-                let start = rope.offset_of_line(line);
-                rope.slice_to_cow(start..rope.line_end_offset(line, true))
-            })
-        };
-        let text = rope.slice_to_cow(0..rope.len());
-        let place = Place { text: &text, at, language, inside };
-        let typing = self.app.settings.with_untracked(|s| s.typing);
-        let Some(change) = decide(place, chosen, &typing) else { return false };
-        if !change.range.is_empty() || !change.text.is_empty() {
-            use floem::views::editor::core::cursor::CursorAffinity::Backward;
-            let range = Selection::region(change.range.start, change.range.end, Backward);
-            ed.doc().edit_single(range, &change.text, EditType::Other);
-        }
-        ed.cursor.set(selected(change.selection));
-        true
-    }
-
-    fn typed(&self, ed: &Editor, letters: &str) -> bool {
-        let mut all = letters.chars();
-        let (Some(letter), None) = (all.next(), all.next()) else { return false };
-        typing::matters(letter)
-            && self.change(ed, |place, chosen, typing| {
-                if chosen.is_empty() {
-                    typing::typed(place, letter, typing)
-                } else {
-                    typing::around(place.text, chosen, letter, place.language, typing)
-                }
-            })
-    }
-
-    fn new_line(&self, ed: &Editor) -> bool {
-        self.change(ed, |place, chosen, typing| {
-            chosen.is_empty().then(|| typing::new_line(place, typing))
-        })
-    }
-
-    fn backspace(&self, ed: &Editor) -> bool {
-        self.change(ed, |place, chosen, typing| {
-            chosen.is_empty().then(|| typing::backspace(place, typing)).flatten()
-        })
     }
 }
 
@@ -399,14 +326,18 @@ pub fn look(editor: TextEditor, app: App, wrap: WrapMethod) -> TextEditor {
 
 pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     let keys = Rc::new(keymap());
-    let typist = Typist { app, tab: tab.clone(), colours: Rc::default() };
-    let keys_typist = typist.clone();
+    let typist = Typist::new(app, tab.clone());
+    let suggester = Suggester::new(typist.clone());
+    let (keys_typist, keys_suggester) = (typist.clone(), suggester.clone());
     let editor = TextEditor::with_key_handler("", move |ed, press| {
         if let Some(command) = commands::find(&press.key, press.modifiers) {
             app.run(command);
             return CommandExecuted::Yes;
         }
         let ed_now = ed.get_untracked();
+        if press.modifiers.is_empty() && keys_suggester.key(&ed_now, &press.key) {
+            return CommandExecuted::Yes;
+        }
         match &press.key {
             Key::Named(NamedKey::Escape) if app.find.open.get_untracked() => {
                 app.find.close(app);
@@ -428,15 +359,24 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             }
             _ => {}
         }
-        keys.handle_keypress(ed, press)
+        let listed = keys_suggester.is_open();
+        let done = keys.handle_keypress(ed, press);
+        if press.key == Key::Named(NamedKey::Backspace) && listed {
+            keys_suggester.look(&ed_now, false);
+        }
+        done
     })
-    .use_doc(Rc::new(CodeDocument { doc: tab.doc.clone(), typist }));
+    .use_doc(Rc::new(CodeDocument {
+        doc: tab.doc.clone(),
+        typist,
+        suggester: suggester.clone(),
+    }));
     // `margin` has the line numbers.
     let editor = look(editor, app, WrapMethod::None).editor_style(|s| s.hide_gutter(true));
 
     let ed = editor.editor().clone();
     ed.cursor.set(caret(tab.start.get()));
-    let ed_strip = ed.clone();
+    let (ed_strip, list_ed) = (ed.clone(), ed.clone());
     calm_cursor(&ed);
     tab.editor.set(Some(ed.clone()));
 
@@ -484,6 +424,16 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             .color(c.foreground)
             .background(c.background)
     });
+    let list = suggester.view(&list_ed);
+    let asked = tab.asked;
+    Effect::new(move |_| {
+        if asked.get() > 0 {
+            Effect::untrack(|| suggester.look(&list_ed, true));
+        }
+    });
+    let editor = Stack::horizontal()
+        .children((editor, list))
+        .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     Stack::horizontal()
         .children((strip, editor))
         .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))

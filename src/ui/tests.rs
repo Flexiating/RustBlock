@@ -190,6 +190,53 @@ fn closes_what_is_opened_and_takes_it_back_in_one_step() {
 }
 
 #[test]
+fn names_that_fit_are_put_in() {
+    let start = "struct Edge { int to; };\nint answer; void solve(int n) {}\n";
+    let (mut page, tab) = Page::with("a.cpp", start);
+    let end = |tab: &Tab| tab.text().to_string()[start.len()..].to_string();
+    let none = Modifiers::empty();
+    tab.select(start.len()..start.len());
+    page.write("an");
+    page.key(NamedKey::Tab, none);
+    assert_eq!(end(&tab), "answer");
+    // One undo takes the name away again, and a whole name leaves Enter alone.
+    page.command("z");
+    assert_eq!(end(&tab), "an");
+    page.write("swer");
+    page.key(NamedKey::Enter, none);
+    assert_eq!(end(&tab), "answer\n");
+
+    // A function with its brackets, and the cursor between them.
+    page.write("sol");
+    page.key(NamedKey::Enter, none);
+    page.write("1);");
+    assert_eq!(end(&tab), "answer\nsolve(1);");
+    page.key(NamedKey::Enter, none);
+
+    // Members, the second name, and Escape.
+    page.write("Edge e; e.");
+    page.key(NamedKey::Enter, none);
+    assert!(end(&tab).ends_with("e.to"));
+    page.write("; // an");
+    page.key(NamedKey::Enter, none);
+    assert!(end(&tab).ends_with("// an\n"));
+    page.write("an");
+    page.key(NamedKey::ArrowDown, none);
+    page.key(NamedKey::ArrowUp, none);
+    page.key(NamedKey::Escape, none);
+    page.write("s");
+    page.key(NamedKey::Enter, none);
+    assert!(end(&tab).ends_with("\nans\n"));
+
+    // Asked for with one letter.
+    page.write("a");
+    page.app.run(Command::Complete);
+    page.step();
+    page.key(NamedKey::Enter, none);
+    assert!(end(&tab).ends_with("\nanswer") || end(&tab).ends_with("\nans"), "{}", end(&tab));
+}
+
+#[test]
 fn a_program_asks_and_gets_an_answer() {
     let code = "#include <bits/stdc++.h>\nint main() { int n; std::cout << \"Nhập n: \" << std::flush; std::cin >> n; std::cout << n * 2 << '\\n'; }";
     let (mut page, tab) = Page::with("hỏi.cpp", code);

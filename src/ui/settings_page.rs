@@ -10,9 +10,9 @@ use floem::text::{OverflowWrap, WordBreak};
 use floem::view::IntoChildren;
 use rustblock_core::Language;
 use rustblock_core::compile::{self, System};
+use rustblock_core::complete::Completion;
 use rustblock_core::settings::{CompilerSettings, Optimisation, Settings, Standard, UiLanguage};
 use rustblock_core::toolchain::{Compiler, Family};
-use rustblock_core::typing::Typing;
 
 use super::drop_down::{Item, Owner, opens};
 use super::status_bar::language_name;
@@ -216,50 +216,86 @@ fn editor(app: App) -> impl IntoView {
         help(
             app,
             (texts::E_AUTO_INDENT, texts::H_AUTO_INDENT),
-            |s| s.auto_indent,
-            |s, on| s.auto_indent = on,
+            |s| s.typing.auto_indent,
+            |s, on| s.typing.auto_indent = on,
         ),
         help(
             app,
             (texts::E_SMART_INDENT, texts::H_SMART_INDENT),
-            |s| s.smart_indent,
-            |s, on| s.smart_indent = on,
+            |s| s.typing.smart_indent,
+            |s, on| s.typing.smart_indent = on,
         ),
         help(
             app,
             (texts::E_BRACE, texts::H_BRACE),
-            |s| s.brace_completion,
-            |s, on| s.brace_completion = on,
+            |s| s.typing.brace_completion,
+            |s, on| s.typing.brace_completion = on,
         ),
         help(
             app,
             (texts::E_BACKSPACE, texts::H_BACKSPACE),
-            |s| s.backspace_unindents,
-            |s, on| s.backspace_unindents = on,
+            |s| s.typing.backspace_unindents,
+            |s, on| s.typing.backspace_unindents = on,
         ),
         help(
             app,
             (texts::E_SELECTION, texts::H_SELECTION),
-            |s| s.selection_completion,
-            |s, on| s.selection_completion = on,
+            |s| s.typing.selection_completion,
+            |s, on| s.typing.selection_completion = on,
         ),
     ));
-    page((row(app, texts::SET_FONT_SIZE, size), example, group(app, texts::INDENT_OPTIONS, indent)))
+    let letters = move |by: isize| {
+        app.draft.update(|s| {
+            let (least, most) = Completion::LETTERS.into_inner();
+            let letters = &mut s.completion.letters;
+            *letters = letters.saturating_add_signed(by).clamp(least, most);
+        });
+    };
+    let letters = Stack::horizontal()
+        .children((
+            Label::new(move || app.t(texts::E_LETTERS)).style(|s| s.width(290.0)),
+            small_button(app, icons::MINUS, texts::LESS, move || letters(-1)),
+            Label::new(move || app.draft.with(|s| s.completion.letters))
+                .style(|s| s.width(24.0).justify_center()),
+            small_button(app, icons::PLUS, texts::MORE, move || letters(1)),
+        ))
+        .style(|s| s.items_center().gap(4.0).height(28.0));
+    let completion = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_COMPLETION, texts::H_COMPLETION),
+            |s| s.completion.on,
+            |s, on| s.completion.on = on,
+        ),
+        help(
+            app,
+            (texts::E_CASE, texts::H_CASE),
+            |s| s.completion.case_sensitive,
+            |s, on| s.completion.case_sensitive = on,
+        ),
+        letters,
+    ));
+    page((
+        row(app, texts::SET_FONT_SIZE, size),
+        example,
+        group(app, texts::INDENT_OPTIONS, indent),
+        group(app, texts::CODE_COMPLETION, completion),
+    ))
 }
 
 /// One of the things that the editor does by itself: its name in Code::Blocks, and what it means.
 fn help(
     app: App,
     (name, meaning): (Text, Text),
-    on: impl Fn(&Typing) -> bool + Copy + 'static,
-    change: impl Fn(&mut Typing, bool) + 'static,
+    on: impl Fn(&Settings) -> bool + Copy + 'static,
+    change: impl Fn(&mut Settings, bool) + 'static,
 ) -> impl IntoView {
     let meaning = Label::new(move || app.t(meaning)).style(move |s| s.color(app.colours().muted));
     let text = Stack::horizontal()
         .children((Label::new(move || app.t(name)).style(|s| s.width(190.0)), meaning))
         .style(|s| s.items_center().gap(8.0));
-    let on = move || app.draft.with(|s| on(&s.typing));
-    tick_row(app, text, on, move |on| app.draft.update(|s| change(&mut s.typing, on)))
+    let on = move || app.draft.with(on);
+    tick_row(app, text, on, move |on| app.draft.update(|s| change(s, on)))
 }
 
 fn tests(app: App) -> impl IntoView {

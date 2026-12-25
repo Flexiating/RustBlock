@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::complete::Completion;
 use crate::typing::Typing;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +145,7 @@ pub struct Settings {
     pub light: bool,
     pub font_size: usize,
     pub typing: Typing,
+    pub completion: Completion,
 }
 
 impl Default for Settings {
@@ -156,6 +158,7 @@ impl Default for Settings {
             light: false,
             font_size: 14,
             typing: Typing::default(),
+            completion: Completion::default(),
         }
     }
 }

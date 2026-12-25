@@ -50,6 +50,8 @@ pub struct TabData {
     /// Where the lines with a breakpoint start.
     pub breakpoints: RwSignal<Vec<usize>>,
     pub tests: Tests,
+    /// Goes up when the student wants to see the names that fit.
+    pub asked: RwSignal<u64>,
     /// Set once its view is made.
     pub editor: RwSignal<Option<Editor>>,
     /// Where the cursor starts, or was in the last session.
@@ -89,6 +91,7 @@ impl TabData {
                 id,
                 tests,
                 breakpoints: RwSignal::new(Vec::new()),
+                asked: RwSignal::new(0),
                 path: RwSignal::new(path),
                 number,
                 doc: Rc::new(TextDocument::new(scope, text.clone())),

@@ -15,6 +15,7 @@ mod tab;
 mod texts;
 mod theme;
 mod title_bar;
+mod typist;
 mod ui;
 
 use std::cell::Cell;

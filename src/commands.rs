@@ -36,6 +36,8 @@ pub enum Command {
     CommentLines,
     Uncomment,
     Duplicate,
+    /// Shows the names that fit the word at the cursor.
+    Complete,
     /// Builds first, if needed.
     Run,
     /// Runs what was built last, whatever the code is now.
@@ -160,6 +162,7 @@ const TABLE: &[Entry] = &[
         Letter('/'),
     ),
     entry(Command::Duplicate, texts::M_DUPLICATE, texts::DUPLICATE, true, false, Letter('d')),
+    entry(Command::Complete, texts::M_COMPLETE, texts::COMPLETE, false, false, Press::None),
     entry(Command::Run, texts::M_BUILD_RUN, texts::BUILD_RUN, false, false, Named(NamedKey::F9)),
     entry(Command::RunLast, texts::M_RUN, texts::RUN_LAST, true, false, Named(NamedKey::F10)),
     entry(Command::Build, texts::M_BUILD, texts::BUILD, true, false, Named(NamedKey::F9)),
@@ -248,6 +251,10 @@ pub fn find(key: &Key, held: Modifiers) -> Option<Command> {
         let shift = held.contains(Modifiers::SHIFT);
         return TABS.iter().find(|(_, back)| *back == shift).map(|(command, _)| *command);
     }
+    // Not in the table, because Mac keeps the space with its main key for itself.
+    if *key == Key::Character(" ".into()) && held == Modifiers::CONTROL {
+        return Some(Command::Complete);
+    }
     TABLE.iter().find(|entry| entry.modifiers() == held && entry.is_key(key)).map(|e| e.command)
 }
 
@@ -283,7 +290,7 @@ pub fn can(app: App, command: Command) -> bool {
         Redo if app.graph_in_front() => app.graph.can_redo(),
         Save | SaveAll | SaveAs | GoToLine | Undo | Redo | Cut | Copy | Paste | SelectAll
         | Find | Replace | FindNext | FindPrevious | Comment | CommentLines | Uncomment
-        | Duplicate | Tests => app.active.get().is_some(),
+        | Duplicate | Complete | Tests => app.active.get().is_some(),
         NewFile | OpenFile | OpenFolder | QuickOpen | FindInFiles | GraphEditor | Watches
         | Sidebar | Panel | Theme | Compiler | Environment | EditorSettings | DebuggerSettings
         | ZoomIn | ZoomOut | About | Quit => true,
@@ -359,6 +366,9 @@ impl Command {
         let Some(entry) = self.entry() else {
             return if self == Self::NextTab { "Ctrl+Tab" } else { "Ctrl+Shift+Tab" }.into();
         };
+        if self == Self::Complete {
+            return "Ctrl+Space".into();
+        }
         let parts = if MAC {
             [(entry.shift, "⇧"), (entry.main, "⌘")]
         } else {
@@ -407,7 +417,7 @@ pub fn groups() -> Vec<Group> {
                 &[Undo, Redo],
                 &[Cut, Copy, Paste, SelectAll],
                 &[CommentLines, Uncomment, Comment],
-                &[Duplicate],
+                &[Duplicate, Complete],
             ],
         ),
         (texts::MENU_VIEW, 'v', &[&[Sidebar, Panel, Tests], &[ZoomIn, ZoomOut], &[Theme]]),
@@ -568,6 +578,7 @@ mod tests {
             assert_eq!(find(&Key::Character(key.into()), main), None, "{key}");
         }
         assert_eq!(find(&Key::Character("s".into()), none), None);
+        assert_eq!(find(&Key::Character(" ".into()), Modifiers::CONTROL), Some(Complete));
         assert_eq!(Run.keys(), "F9");
         assert_eq!(Copy.keys(), if MAC { "⌘C" } else { "Ctrl+C" });
         assert_eq!(SaveAs.keys(), "");

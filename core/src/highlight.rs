@@ -33,7 +33,7 @@ pub enum State {
 
 pub type Span = (Range<usize>, Kind);
 
-const CPP_KEYWORDS: &[&str] = &[
+pub(crate) const CPP_KEYWORDS: &[&str] = &[
     "alignas",
     "alignof",
     "and",
@@ -107,7 +107,7 @@ const CPP_KEYWORDS: &[&str] = &[
     "while",
     "xor",
 ];
-const CPP_TYPES: &[&str] = &[
+pub(crate) const CPP_TYPES: &[&str] = &[
     "array",
     "auto",
     "bitset",
@@ -148,13 +148,13 @@ const CPP_TYPES: &[&str] = &[
     "void",
     "wchar_t",
 ];
-const PYTHON_KEYWORDS: &[&str] = &[
+pub(crate) const PYTHON_KEYWORDS: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
     "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
     "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
     "with", "yield",
 ];
-const PYTHON_TYPES: &[&str] = &[
+pub(crate) const PYTHON_TYPES: &[&str] = &[
     "bool",
     "bytes",
     "complex",

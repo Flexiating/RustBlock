@@ -874,6 +874,7 @@ impl App {
             Command::CommentLines => tab.iter().for_each(|tab| change_lines(tab, edit::comment)),
             Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
             Command::Duplicate => tab.iter().for_each(duplicate),
+            Command::Complete => tab.iter().for_each(|tab| tab.asked.update(|n| *n += 1)),
             Command::Run => self.launch(What::Run),
             Command::RunLast => self.launch(What::RunLast),
             Command::Build => self.launch(What::Build),

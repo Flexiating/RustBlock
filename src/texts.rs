@@ -68,6 +68,7 @@ texts! {
     M_COMMENT: "Comment", "Comment";
     M_UNCOMMENT: "Uncomment", "Uncomment";
     M_TOGGLE_COMMENT: "Toggle comment", "Toggle comment";
+    M_COMPLETE: "Complete code", "Complete code";
     M_DUPLICATE: "Duplicate line", "Duplicate line";
     M_MANAGEMENT: "Management", "Management";
     M_LOGS: "Logs", "Logs";
@@ -139,6 +140,7 @@ texts! {
     COMMENT: "Ghi chú các dòng", "Comment the lines";
     UNCOMMENT: "Bỏ ghi chú các dòng", "Uncomment the lines";
     TOGGLE_COMMENT: "Bật hoặc tắt ghi chú", "Toggle comment";
+    COMPLETE: "Gợi ý tên biến, hàm và từ khóa", "Suggest names and keywords";
     DUPLICATE: "Nhân đôi dòng", "Duplicate the line";
     BUILD_RUN: "Biên dịch rồi chạy", "Compile, then run";
     RUN_LAST: "Chạy bản đã biên dịch gần nhất", "Run what was compiled last";
@@ -365,6 +367,14 @@ texts! {
     H_BRACE: "Tự thêm ) ] } \" ' và ; sau struct, class", "Adds ) ] } \" ' and the ; after struct and class";
     H_BACKSPACE: "Backspace xóa cả một bậc thụt đầu dòng", "Backspace takes away a whole step of indentation";
     H_SELECTION: "Chọn code rồi gõ ( [ { \" để bao quanh nó", "Choose code and type ( [ { \" to put them around it";
+    CODE_COMPLETION: "Code completion", "Code completion";
+    E_COMPLETION: "Code completion", "Code completion";
+    E_CASE: "Case sensitive", "Case sensitive";
+    E_LETTERS: "Autolaunch after typing # letters", "Autolaunch after typing # letters";
+    H_COMPLETION: "Hiện danh sách tên trong lúc gõ", "Shows a list of names while typing";
+    H_CASE: "Phân biệt chữ hoa và chữ thường", "Capital and small letters are different";
+    LESS: "Giảm", "Less";
+    MORE: "Tăng", "More";
     SET_FONT_SIZE: "Cỡ chữ của code", "Code text size";
 
     // Status bar
