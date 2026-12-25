@@ -19,7 +19,7 @@ pub enum Layout {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
-    /// The drawing as in a link, which has the limits of the editor.
+    /// The drawing as in a link.
     graph: String,
     pub header: bool,
     pub layout: Layout,
@@ -38,7 +38,7 @@ impl Kept {
 
     /// Nothing when there is no drawing or it is damaged.
     pub fn graph(&self) -> Option<Graph> {
-        link::decode(&self.graph)
+        link::read(&self.graph)
     }
 
     pub fn load(path: &Path) -> Self {
@@ -53,7 +53,19 @@ impl Kept {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MAX_EDGES;
     use super::*;
+
+    #[test]
+    fn the_largest_drawing_is_back() {
+        let mut graph = Graph::default();
+        while graph.add_node(1.0, 2.0).is_some() {}
+        for at in 0..MAX_EDGES {
+            let edge = graph.add_edge(at % 200, (at + 1) % 200).unwrap();
+            graph.edges[edge].weight = Some("ệ".repeat(12));
+        }
+        assert!(Kept::new(&graph, true, Layout::Fixed).graph() == Some(graph));
+    }
 
     #[test]
     fn a_drawing_is_back_and_a_damaged_one_is_none() {

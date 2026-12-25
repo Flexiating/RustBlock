@@ -44,9 +44,11 @@ pub fn encode(graph: &Graph) -> String {
 
 /// `None` when the code is damaged or beyond a limit. Nothing in it is trusted.
 pub fn decode(code: &str) -> Option<Graph> {
-    if code.is_empty() || code.len() > MAX_CODE {
-        return None;
-    }
+    if code.len() > MAX_CODE { None } else { read(code) }
+}
+
+/// The same for the drawing that is kept here, which may be longer than a link.
+pub(super) fn read(code: &str) -> Option<Graph> {
     let all: Value = serde_json::from_slice(&from_code(code)?).ok()?;
     let [version, directed, nodes, edges, ..] = all.as_array()?.as_slice() else { return None };
     let (nodes, edges) = (nodes.as_array()?, edges.as_array()?);

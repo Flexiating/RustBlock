@@ -1149,3 +1149,13 @@ fn the_compiler_is_chosen_with_the_keys_over_the_settings() {
     page.key(NamedKey::Escape, none);
     assert!(page.overlay().is_none());
 }
+
+#[test]
+fn a_test_keeps_what_is_pasted_into_it() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    page.app.add_test(&tab);
+    page.step();
+    floem::Clipboard::set_contents("3 1\n4".into()).unwrap();
+    page.command("v");
+    assert_eq!(tab.tests.opened().unwrap().input.get_untracked(), "3 1\n4");
+}

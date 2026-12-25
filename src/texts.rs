@@ -400,7 +400,6 @@ texts! {
     G_WEIGHTS_HELP: "Theo thứ tự đỉnh: {}. Dấu - là đỉnh không có trọng số. Thuật toán chỉ dùng trọng số cạnh.", "In node order: {}. A - is a node without a weight. Algorithms use edge weights only.";
     G_WEIGHTS_MANY: "Có {} số nhưng chỉ có {} đỉnh", "There are {} numbers for {} nodes";
     G_WEIGHTS_NAME: "Mỗi trọng số dài tối đa 12 ký tự", "Each weight has at most 12 characters";
-    G_NODE_COLOUR: "Màu đỉnh", "Node colour";
     G_NO_COLOUR: "Không màu", "No colour";
     G_CLEAR_COLOURS: "Bỏ hết màu", "Clear colours";
     G_COLOURS_HIDDEN: "Màu bạn tô hiện lại khi chọn Không chạy", "Your colours come back when you choose None";
@@ -410,7 +409,6 @@ texts! {
     G_BLUE: "Lam", "Blue";
     G_PURPLE: "Tím", "Purple";
     G_PINK: "Hồng", "Pink";
-    G_SELECTED_NODE: "Đỉnh đang chọn", "Selected node";
     G_SELECTED_EDGE: "Cạnh {} {}", "Edge {} {}";
     G_NAME: "Tên", "Name";
     G_WEIGHT: "Trọng số", "Weight";
@@ -418,7 +416,6 @@ texts! {
     G_REMOVE: "Xoá", "Delete";
     G_NAME_ERROR: "Tên phải khác các đỉnh khác, tối đa 12 ký tự, không có dấu cách", "The name must differ from other nodes, up to 12 characters, no spaces";
     G_RANDOM: "Tạo ngẫu nhiên", "Random graph";
-    G_KIND: "Loại", "Kind";
     G_K_TREE: "Cây", "Tree";
     G_K_CONNECTED: "Liên thông", "Connected";
     G_K_DAG: "DAG", "DAG";

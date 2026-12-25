@@ -630,11 +630,9 @@ pub fn small_editor(
         style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
     });
     if let Some(doc) = ed.doc().text_document() {
-        doc.add_on_update(move |update| {
-            if let Some(ed) = update.editor {
-                changed(ed.text().to_string());
-            }
-        });
+        // An update does not always say from which editor it is: pasting doesn't.
+        let text = doc.clone();
+        doc.add_on_update(move |_| changed(text.text().to_string()));
     }
     editor.style(move |s| {
         let c = app.colours();
