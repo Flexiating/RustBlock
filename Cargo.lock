@@ -855,7 +855,6 @@ dependencies = [
 [[package]]
 name = "floem_tiny_skia_renderer"
 version = "0.3.0"
-source = "git+https://github.com/lapce/floem?rev=555c1c54462236268739b0bf7b1922f0e68191e1#555c1c54462236268739b0bf7b1922f0e68191e1"
 dependencies = [
  "anyhow",
  "floem_renderer",
