@@ -379,24 +379,76 @@ fn one_can_read_while_a_program_prints() {
     page.wait(|app| !app.jobs.is_busy());
 }
 
+/// A page whose Output panel is laid out, with no program.
+fn with_output() -> Page {
+    let (mut page, _) = Page::with("a.cpp", "");
+    page.app.panel.set(Some(Panel::Output));
+    page.wait(|app| {
+        let editor = app.jobs.output_editor.get_untracked();
+        editor.is_some_and(|editor| editor.viewport.get_untracked().height() > 0.0)
+    });
+    page
+}
+
 #[test]
-fn a_long_talk_with_a_program_stays_in_view() {
-    let (mut page, _) = Page::with(
-        "a.cpp",
-        "#include <iostream>\nint main() { std::string s; while (std::cin >> s) std::cout << \"got \" << s << std::endl; }",
-    );
-    page.key(NamedKey::F9, Modifiers::empty());
-    page.wait(|app| app.jobs.running().is_some());
-    for i in 0..20 {
-        page.write(&format!("w{i}\n"));
-        let answer = format!("got w{i}");
-        page.wait(move |app| app.jobs.output.get_untracked().text().to_string().contains(&answer));
-        page.step();
-        let editor = page.app.jobs.output_editor.get_untracked().unwrap();
-        let end = (editor.last_vline().get() + 1) as f64 * f64::from(editor.line_height(0));
-        let shown = editor.viewport.get_untracked().y1;
-        assert!(shown >= end - 1.0, "after {i}: {shown} of {end}");
+fn an_answer_below_the_view_scrolls_into_it() {
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    let mut text = String::new();
+    for i in 0..40 {
+        // What a person types ends its line only with the answer.
+        for part in [format!("b{i}"), format!("\ngot b{i}\n")] {
+            text += &part;
+            jobs.show_output(&text);
+            page.step();
+            page.step();
+            let editor = jobs.output_editor.get_untracked().unwrap();
+            let end = (editor.last_vline().get() + 1) as f64 * f64::from(editor.line_height(0));
+            let shown = editor.viewport.get_untracked().y1;
+            assert!(shown >= end - 1.0, "after {part:?}: {shown} of {end}");
+        }
     }
-    page.app.run(Command::Stop);
-    page.wait(|app| !app.jobs.is_busy());
+}
+
+#[test]
+fn new_output_leaves_a_reader_in_place() {
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    let mut text: String = (0..200).map(|i| format!("{i}\n")).collect();
+    jobs.show_output(&text);
+    page.step();
+    page.step();
+    page.window.scroll_up(600.0, 650.0, 400.0);
+    for _ in 0..10 {
+        page.step();
+    }
+    let top = || jobs.output_editor.get_untracked().unwrap().viewport.get_untracked().y0;
+    let reading = top();
+    assert!(!jobs.follow.get_untracked() && reading > 1000.0, "{reading}");
+    // The end of a program shows its last output, wherever the person reads. The cursor is at 0.
+    text += "the end\n";
+    jobs.show_output(&text);
+    for _ in 0..10 {
+        page.step();
+        assert_eq!(top(), reading);
+    }
+}
+
+#[test]
+fn as_many_lines_as_before_are_drawn_again() {
+    let mut page = with_output();
+    let jobs = page.app.jobs;
+    // A long output loses its first lines, so other text comes to the same places.
+    let text = |from: usize| -> String { (from..from + 200).map(|i| format!("{i}\n")).collect() };
+    jobs.show_output(&text(1000));
+    for _ in 0..100 {
+        page.step();
+    }
+    for i in 0..5 {
+        page.window.clear_paint_request();
+        jobs.show_output(&text(1200 + i));
+        page.window.process_update_no_paint();
+        assert!(page.window.paint_requested(), "{i}");
+        page.step();
+    }
 }

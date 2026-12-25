@@ -140,14 +140,14 @@ pub fn output(app: App) -> impl IntoView {
         .on_event_with_config(listener::PointerWheel, FIRST, move |_, wheel| {
             // At once, or new output takes the view back to the end.
             if wheel.scroll_delta(None, None).y < 0.0 {
-                app.jobs.follow.set(false);
+                app.hold_output();
             } else {
                 app.output_moved();
             }
             EventPropagation::Continue
         })
         .on_event_with_config(listener::PointerDown, FIRST, move |_, _| {
-            app.jobs.follow.set(false);
+            app.hold_output();
             EventPropagation::Continue
         })
         .on_event_with_config(listener::PointerUp, FIRST, move |_, _| {

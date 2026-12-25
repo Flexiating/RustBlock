@@ -67,6 +67,8 @@ pub struct Jobs {
     pub follow: RwSignal<bool>,
     /// How often [`Jobs::chase_end`] still looks. 0 when it is not needed.
     chasing: RwSignal<u32>,
+    /// How often [`App::output_moved`] still looks. 0 when it is not needed.
+    settling: RwSignal<u32>,
     source: RwSignal<Option<PathBuf>>,
     /// Messages of earlier jobs are ignored.
     id: RwSignal<u64>,
@@ -83,6 +85,7 @@ impl Jobs {
             output_cut: RwSignal::new(false),
             follow: RwSignal::new(true),
             chasing: RwSignal::new(0),
+            settling: RwSignal::new(0),
             source: RwSignal::new(None),
             id: RwSignal::new(0),
         }
@@ -99,7 +102,7 @@ impl Jobs {
         })
     }
 
-    fn show_output(self, text: &str) {
+    pub fn show_output(self, text: &str) {
         let doc = self.output.get_untracked();
         let old = doc.text();
         // Only what is new, because the old lines are already laid out.
@@ -119,6 +122,14 @@ impl Jobs {
             &text[same..],
             EditType::Other,
         );
+        if let Some(editor) = self.output_editor.get_untracked() {
+            let place = editor.viewport.get_untracked().origin().to_vec2();
+            // Floem's editor measures itself again only when the lines in view change, so without
+            // this it misses new lines below them.
+            editor.doc_signal().update(|_| ());
+            // That also takes the view to the cursor.
+            editor.scroll_to.set(Some(place));
+        }
         self.show_end();
         // About two seconds from the last output.
         let runs = self.chasing.get_untracked() > 0;
@@ -360,11 +371,34 @@ impl App {
         }
     }
 
-    /// The person scrolled or clicked: having the end in view means following it.
+    /// The person wants to look at what is in view now.
+    pub fn hold_output(self) {
+        self.jobs.settling.set(0);
+        self.jobs.follow.set(false);
+    }
+
+    /// The person scrolled or clicked: having the end in view means following it. A wheel's scroll
+    /// glides there, so this looks for half a second.
     pub fn output_moved(self) {
+        let runs = self.jobs.settling.get_untracked() > 0;
+        self.jobs.settling.set(16);
+        if !runs {
+            self.look_for_end();
+        }
+    }
+
+    fn look_for_end(self) {
         Timer::after(Duration::from_millis(30), move || {
+            let left = self.jobs.settling.get_untracked();
+            if left == 0 {
+                return;
+            }
             if self.jobs.is_at_end() {
+                self.jobs.settling.set(0);
                 self.follow_output();
+            } else {
+                self.jobs.settling.set(left - 1);
+                self.look_for_end();
             }
         });
     }
