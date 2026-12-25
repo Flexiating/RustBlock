@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use floem::prelude::*;
 use floem::style::{CursorStyle, FlexWrap};
+use floem::taffy::Overflow;
+use floem::unit::LengthAuto;
 
 use super::widgets::icon;
 use super::{LOGO, icons};
@@ -15,8 +17,14 @@ const COLUMN: f64 = 340.0;
 
 pub fn start_page(app: App) -> impl IntoView {
     let left = Stack::vertical().children((
-        Svg::new(LOGO)
-            .style(move |s| s.size(190.0, 138.0).margin_left(12.0).color(app.colours().logo)),
+        // Without hiding what is outside, Floem scrolls as far as the picture's own size.
+        Svg::new(LOGO).style(move |s| {
+            s.size(190.0, 138.0)
+                .margin_left(12.0)
+                .overflow_x(Overflow::Hidden)
+                .overflow_y(Overflow::Hidden)
+                .color(app.colours().logo)
+        }),
         Label::new("RustBlock").style(|s| s.font_size(30.0).margin_left(12.0).margin_top(12.0)),
         Label::new(move || app.t(texts::TAGLINE)).style(move |s| {
             s.font_size(14.0).color(app.colours().muted).margin_left(12.0).margin_bottom(20.0)
@@ -36,13 +44,16 @@ pub fn start_page(app: App) -> impl IntoView {
         .style(move |s| s.width(COLUMN).apply_if(app.recent.with(Vec::is_empty), |s| s.hide()));
     let both = Stack::horizontal().children((left, right)).style(|s| {
         s.width_full()
-            .min_height_full()
             .flex_wrap(FlexWrap::Wrap)
             .items_center()
             .justify_center()
-            .gap(56.0)
+            .column_gap(56.0)
+            .row_gap(24.0)
     });
-    Scroll::new(both)
+    let middle = Stack::vertical()
+        .children((both,))
+        .style(|s| s.width_full().min_height_full().justify_center());
+    Scroll::new(middle)
         .style(move |s| s.size_full().apply_if(app.active.get().is_some(), |s| s.hide()))
 }
 
@@ -65,9 +76,9 @@ fn file(app: App, path: PathBuf) -> impl IntoView {
         .children((
             icon(icons::FILE_CODE, 15.0).style(muted),
             Label::new(name).style(|s| s.font_size(14.0).max_width(200.0).text_ellipsis()),
-            Label::new(folder).style(muted).style(|s| {
-                s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).justify_end().text_ellipsis()
-            }),
+            Label::new(folder)
+                .style(muted)
+                .style(|s| s.margin_left(LengthAuto::Auto).min_width(0.0).text_ellipsis()),
         ))
         .style(move |s| row(s, app).height(30.0).gap(10.0))
         .on_click(move |_| app.open_recent(&path))
