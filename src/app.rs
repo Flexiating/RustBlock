@@ -11,15 +11,17 @@ use floem::FileDialog;
 use floem::prelude::*;
 use floem::reactive::ChannelSignal;
 use floem::views::editor::core::buffer::rope_text::RopeText;
+use rustblock_core::debug::Go;
 use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
 use rustblock_core::session::{self, Session, Store};
 use rustblock_core::settings::Settings;
 use rustblock_core::toolchain::{self, Compiler, Python};
-use rustblock_core::{Language, compile, quick_open};
+use rustblock_core::{Language, compile, quick_open, samples};
 
 use crate::commands::Command;
+use crate::debug::Debug;
 use crate::find::Find;
-use crate::jobs::{JobMessage, Jobs};
+use crate::jobs::{JobMessage, Jobs, What};
 use crate::tab::{Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
 use crate::theme::{DARK, LIGHT, Palette};
@@ -31,6 +33,7 @@ const RECOVERY_DELAY: Duration = Duration::from_secs(3);
 pub enum Panel {
     Problems,
     Output,
+    Debug,
 }
 
 /// What lies over the window.
@@ -110,6 +113,10 @@ pub struct App {
     pub tools: RwSignal<Option<Tools>>,
     pub find: Find,
     pub jobs: Jobs,
+    pub debug: Debug,
+    /// The tests on the right.
+    pub tests: RwSignal<bool>,
+    pub tests_width: RwSignal<f64>,
     inner: RwSignal<Rc<Inner>>,
 }
 
@@ -146,6 +153,9 @@ impl App {
             tools: RwSignal::new(None),
             find: Find::new(),
             jobs: Jobs::new(),
+            debug: Debug::new(),
+            tests: RwSignal::new(false),
+            tests_width: RwSignal::new(320.0),
             inner: RwSignal::new(Rc::new(inner)),
         };
         app.restore(session);
@@ -164,7 +174,10 @@ impl App {
         }
         self.find_tools();
         let cache = self.folders().cache;
-        std::thread::spawn(move || compile::forget_old_builds(&cache));
+        std::thread::spawn(move || {
+            compile::forget_old_builds(&cache);
+            samples::forget_old_folders(&cache);
+        });
         self.find.start(self);
         // A new folder, or one that was opened in the list.
         Effect::new(move |_| {
@@ -412,9 +425,11 @@ impl App {
                     if self.folder.with_untracked(Option::is_none) {
                         self.folder.set(path.parent().map(Path::to_path_buf));
                     }
+                    tab.tests.renamed(tab.path.get_untracked().as_deref(), &path);
                     tab.path.set(Some(path));
                     self.refresh_rows();
                 }
+                self.save_tests(tab);
                 self.keep_unsaved();
                 then();
             }
@@ -498,6 +513,7 @@ impl App {
             self.focus_editor();
         }
         if let Some(tab) = self.tabs.try_update(|tabs| tabs.remove(at)) {
+            self.save_tests(&tab);
             tab.end();
         }
         self.keep_unsaved();
@@ -538,6 +554,11 @@ impl App {
                     format: tab.format.get(),
                     stamp: tab.stamp.get(),
                     cursor: tab.offset(),
+                    // Of a file with a name, they are beside it.
+                    tests: tab
+                        .path
+                        .with_untracked(Option::is_none)
+                        .then(|| tab.tests.snapshot(None)),
                 })
                 .collect(),
         }
@@ -588,6 +609,9 @@ impl App {
                 None => self.add_tab(old.path, file),
             };
             tab.start.set(old.cursor.min(tab.text().len()));
+            if let Some(tests) = &old.tests {
+                tab.tests.fill(tests, None);
+            }
             ids.push(Some(tab.id));
         }
         let active =
@@ -660,8 +684,19 @@ impl App {
             Command::FindNext => self.find.step(self, true),
             Command::FindPrevious => self.find.step(self, false),
             Command::Comment => tab.iter().for_each(toggle_comment),
-            Command::Run => self.build(true),
-            Command::Build => self.build(false),
+            Command::Run => self.launch(What::Run),
+            Command::Build => self.launch(What::Build),
+            Command::Test => self.launch(What::Test(None)),
+            Command::Tests => self.tests.update(|open| *open = !*open),
+            Command::Debug => self.debug(Go::Continue),
+            Command::StepOver => self.debug(Go::Next),
+            Command::StepInto => self.debug(Go::Into),
+            Command::StepOut => self.debug(Go::Out),
+            Command::Breakpoint => {
+                if let Some(tab) = &tab {
+                    self.toggle_breakpoint(tab, tab.text().line_of_offset(tab.offset()));
+                }
+            }
             Command::Stop => self.stop(),
             Command::Sidebar => self.sidebar.update(|open| *open = !*open),
             Command::Panel => {
@@ -693,6 +728,7 @@ impl App {
             self.close(id);
             return false;
         }
+        self.tabs.with_untracked(|tabs| tabs.iter().for_each(|tab| self.save_tests(tab)));
         self.stop();
         true
     }

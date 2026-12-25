@@ -108,6 +108,7 @@ pub enum UiLanguage {
 #[serde(default)]
 pub struct Settings {
     pub compiler: CompilerSettings,
+    pub time_limit_ms: u32,
     pub language: UiLanguage,
     pub light: bool,
     pub font_size: usize,
@@ -117,6 +118,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             compiler: CompilerSettings::default(),
+            time_limit_ms: 1000,
             language: UiLanguage::default(),
             light: false,
             font_size: 14,
@@ -125,7 +127,14 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub const TIME_LIMIT_MS: std::ops::RangeInclusive<u32> = 100..=60_000;
     pub const FONT_SIZE: std::ops::RangeInclusive<usize> = 10..=32;
+
+    pub fn time_limit(&self) -> std::time::Duration {
+        let limit = self.time_limit_ms;
+        let limit = limit.clamp(*Self::TIME_LIMIT_MS.start(), *Self::TIME_LIMIT_MS.end());
+        std::time::Duration::from_millis(limit.into())
+    }
 
     /// The saved settings. A file that can't be read is set aside, never overwritten.
     pub fn load(path: &Path) -> Self {

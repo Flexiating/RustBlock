@@ -5,8 +5,8 @@ use floem::style::CursorStyle;
 use rustblock_core::diagnostics::Severity;
 use rustblock_core::run::{Crash, Ending};
 
-use super::icons;
-use super::widgets::{divider, icon, small_button};
+use super::widgets::{Edge, divider, icon, small_button};
+use super::{debug_panel, icons};
 use crate::app::{App, Panel};
 use crate::jobs::{Problem, Status};
 use crate::output;
@@ -36,7 +36,7 @@ pub fn panel(app: App) -> impl IntoView {
         let c = app.colours();
         let bad = matches!(
             app.jobs.status.get(),
-            Status::BuildFailed | Status::Ended(Ending::Crashed(..), _)
+            Status::BuildFailed | Status::Ended(Ending::Crashed(..), _) | Status::Paused(Some(_))
         );
         s.color(if bad { c.danger } else { c.muted })
             .flex_shrink(1.0)
@@ -54,6 +54,8 @@ pub fn panel(app: App) -> impl IntoView {
                 Box::new(move || app.jobs.problems.with(Vec::len)),
             ),
             title(Panel::Output, texts::OUTPUT, Box::new(|| 0)),
+            title(Panel::Debug, texts::DEBUG, Box::new(|| 0)),
+            debug_panel::steps(app),
             Empty::new().style(|s| s.flex_grow(1.0)),
             status,
             copy,
@@ -85,8 +87,9 @@ pub fn panel(app: App) -> impl IntoView {
         .style(|s| s.padding_left(16.0))
         .style(shown(Panel::Output));
     let problems = Stack::new().children(problems(app)).style(shown(Panel::Problems));
-    let edge = divider(app, false, app.panel_height, 96.0..=640.0);
-    Stack::vertical().children((edge, header, output, problems)).style(move |s| {
+    let debug = Stack::new().children(debug_panel::debug_panel(app)).style(shown(Panel::Debug));
+    let edge = divider(app, Edge::Top, app.panel_height, 96.0..=640.0);
+    Stack::vertical().children((edge, header, output, problems, debug)).style(move |s| {
         let c = app.colours();
         s.width_full()
             .height(app.panel_height.get())
@@ -155,6 +158,14 @@ fn status_text(app: App) -> String {
         Status::Running => app.t(texts::RUNNING).into(),
         Status::Built => app.t(texts::BUILT).into(),
         Status::BuildFailed => app.t(texts::BUILD_FAILED).into(),
+        Status::Testing => return app.t(texts::TESTING).into(),
+        // Without answers there is nothing to count.
+        Status::Tested(_, 0) => return String::new(),
+        Status::Tested(passed, all) => {
+            return fill(app.t(texts::TESTED), &[&passed.to_string(), &all.to_string()]);
+        }
+        Status::Paused(None) => app.t(texts::PAUSED).into(),
+        Status::Paused(Some(crash)) => app.t(crash_text(crash)).into(),
         Status::Ended(ending, took) => {
             let seconds = format!("{:.2}", took.as_secs_f64());
             match ending {
@@ -163,15 +174,7 @@ fn status_text(app: App) -> String {
                     fill(app.t(texts::FINISHED), &[&seconds, &exit_code(code)])
                 }
                 Ending::Crashed(crash, _) => {
-                    let text = match crash {
-                        Crash::Memory => texts::CRASH_MEMORY,
-                        Crash::StackOverflow => texts::CRASH_STACK,
-                        Crash::DivisionByZero => texts::CRASH_DIVISION,
-                        Crash::Aborted => texts::CRASH_ABORT,
-                        Crash::Trap => texts::CRASH_TRAP,
-                        Crash::MissingLibrary => texts::CRASH_LIBRARY,
-                    };
-                    fill(app.t(text), &[&seconds])
+                    fill(app.t(texts::CRASHED_AFTER), &[app.t(crash_text(crash)), &seconds])
                 }
             }
         }
@@ -179,7 +182,18 @@ fn status_text(app: App) -> String {
     if app.jobs.output_cut.get() { format!("{text} {}", app.t(texts::OUTPUT_CUT)) } else { text }
 }
 
+pub fn crash_text(crash: Crash) -> Text {
+    match crash {
+        Crash::Memory => texts::CRASH_MEMORY,
+        Crash::StackOverflow => texts::CRASH_STACK,
+        Crash::DivisionByZero => texts::CRASH_DIVISION,
+        Crash::Aborted => texts::CRASH_ABORT,
+        Crash::Trap => texts::CRASH_TRAP,
+        Crash::MissingLibrary => texts::CRASH_LIBRARY,
+    }
+}
+
 /// Windows shows the large codes of its own errors in hexadecimal, which is what one searches for.
-fn exit_code(code: u32) -> String {
+pub fn exit_code(code: u32) -> String {
     if code > 0xffff { format!("{code:#x}") } else { code.to_string() }
 }

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::files::{Format, Stamp};
+use crate::samples::Samples;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,6 +20,8 @@ pub struct Tab {
     /// The file that `unsaved` was typed into.
     pub stamp: Option<Stamp>,
     pub cursor: usize,
+    /// Only of a new file, because the others have theirs beside them.
+    pub tests: Option<Samples>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

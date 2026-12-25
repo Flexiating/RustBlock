@@ -77,7 +77,9 @@ The window follows VS Code: files on the left, code in the middle, tests on the 
 | Run all tests | Ctrl+Shift+T |
 | Start or continue debugging | F8 |
 | Next line / step into | F7 / Shift+F7 |
+| Step out | Ctrl+F7 |
 | Breakpoint | F5 |
+| Show the sample tests | Ctrl+T |
 | Open file by name | Ctrl+P |
 | Comment line | Ctrl+/ |
 

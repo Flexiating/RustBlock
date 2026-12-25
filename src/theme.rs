@@ -23,6 +23,8 @@ pub struct Palette {
     /// Behind text that was searched for, and the match that is current.
     pub found: Color,
     pub found_now: Color,
+    /// Behind the line where a debugged program waits.
+    pub paused: Color,
     /// Behind a row that the pointer is on.
     pub hover: Color,
     /// Behind the row or option that is chosen.
@@ -57,6 +59,7 @@ pub static DARK: Palette = Palette {
     selection: rgb(0x3a3a3e),
     found: faint(0xe3b341, 0x40),
     found_now: faint(0xff751f, 0x80),
+    paused: faint(0xe3b341, 0x2e),
     hover: faint(0xffffff, 0x0d),
     chosen: rgb(0x232325),
     shade: faint(0x000000, 0x80),
@@ -80,6 +83,7 @@ pub static LIGHT: Palette = Palette {
     selection: rgb(0xd9d9dd),
     found: faint(0xe3b341, 0x59),
     found_now: faint(0xff751f, 0x80),
+    paused: faint(0xe3b341, 0x47),
     hover: faint(0x000000, 0x0a),
     chosen: rgb(0xe6e6e8),
     shade: faint(0x000000, 0x40),

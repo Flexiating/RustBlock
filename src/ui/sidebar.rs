@@ -4,7 +4,7 @@ use floem::prelude::*;
 use floem::style::CursorStyle;
 
 use super::icons;
-use super::widgets::{divider, icon, small_button, text_button};
+use super::widgets::{Edge, divider, icon, small_button, text_button};
 use crate::app::{App, Row};
 use crate::commands::Command;
 use crate::texts;
@@ -69,7 +69,7 @@ pub fn sidebar(app: App) -> impl IntoView {
     let content = Stack::vertical()
         .children((header, list, nothing))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
-    let edge = divider(app, true, app.sidebar_width, 144.0..=480.0);
+    let edge = divider(app, Edge::Right, app.sidebar_width, 144.0..=480.0);
     Stack::horizontal().children((content, edge)).style(move |s| {
         let c = app.colours();
         s.width(app.sidebar_width.get())

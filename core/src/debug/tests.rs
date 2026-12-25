@@ -210,3 +210,29 @@ fn can_be_stopped_at_any_time() {
         }
     }
 }
+
+#[test]
+fn large_arrays_show_their_start_quickly() {
+    let code = "#include <bits/stdc++.h>\nusing namespace std;\nconst int N = 100005;\nint a[N], big[50000000];\nlong long dp[5005][5005];\nvector<int> adj[N];\nchar s[N];\nstring names[N];\nint main() {\n    a[0] = 7; dp[0][1] = 8; adj[1] = {2, 3}; strcpy(s, \"xin\"); names[2] = \"b\";\n    int here[1000] = {4};\n    here[1]++;\n    return here[0];\n}\n";
+    for tool in tools() {
+        let bench = Bench::new(&tool, code, Some(""), &[12]);
+        let pause = bench.pause();
+        let starts = |name: &str, start: &str| {
+            let of = if name == "here" { &pause.locals } else { &pause.globals };
+            let value = value(of, name);
+            assert!(value.starts_with(start), "{tool:?} {name}: {value}");
+        };
+        starts("a", "{7, 0");
+        starts("big", "{0");
+        starts("dp", "{{0, 8, 0");
+        starts("adj", "{{}, {2, 3}, {}");
+        starts("s", "\"xin\"");
+        starts("names", "{\"\", \"\", \"b\"");
+        starts("here", "{4, 0");
+        let started = std::time::Instant::now();
+        bench.go(Go::Next);
+        let took = started.elapsed();
+        println!("{tool:?} {took:?}");
+        assert!(took < Duration::from_secs(5), "{tool:?} {took:?}");
+    }
+}

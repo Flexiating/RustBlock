@@ -1,5 +1,6 @@
 //! What the window shows. Colours come from `theme`, texts from `texts`.
 
+mod debug_panel;
 mod dialog;
 mod find_bar;
 mod panel;
@@ -10,6 +11,7 @@ mod status_bar;
 mod tab_bar;
 #[cfg(test)]
 mod tests;
+mod tests_pane;
 mod widgets;
 
 use std::time::Duration;
@@ -60,6 +62,13 @@ mod icons {
         CHECK: "check";
         PLUS: "plus";
         MINUS: "minus";
+        TESTS: "list-checks";
+        TRASH: "trash-2";
+        BUG: "bug";
+        CONTINUE: "step-forward";
+        STEP_OVER: "redo-dot";
+        STEP_INTO: "arrow-down-to-dot";
+        STEP_OUT: "arrow-up-from-dot";
     }
 }
 
@@ -90,7 +99,7 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         .children((tab_bar::tab_bar(app), find_bar::find_bar(app), editors(app), panel::panel(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     let main = Stack::horizontal()
-        .children((rail(app), sidebar::sidebar(app), middle))
+        .children((rail(app), sidebar::sidebar(app), middle, tests_pane::tests_pane(app)))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full());
 
     Stack::vertical()

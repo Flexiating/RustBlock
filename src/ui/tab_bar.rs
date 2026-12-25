@@ -3,9 +3,10 @@
 use floem::prelude::*;
 use floem::style::CursorStyle;
 use floem::ui_events::pointer::PointerButton;
+use rustblock_core::Language;
 
 use super::icons;
-use super::widgets::{button_look, hint, icon};
+use super::widgets::{button_look, hint, icon, icon_button};
 use crate::app::App;
 use crate::commands::Command;
 use crate::tab::Tab;
@@ -18,19 +19,35 @@ pub fn tab_bar(app: App) -> impl IntoView {
     let tabs = Scroll::new(tabs)
         .scroll_style(|s| s.hide_bars(true).vertical_scroll_as_horizontal(true))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
-    Stack::horizontal().children((tabs, run_button(app))).style(move |s| {
-        let c = app.colours();
-        s.width_full()
-            .height(40.0)
-            .flex_shrink(0.0)
-            .items_center()
-            .gap(8.0)
-            .padding_right(8.0)
-            .background(c.sidebar)
-            .border_bottom(1.0)
-            .border_color(c.border)
-            .apply_if(app.active.get().is_none(), |s| s.hide())
-    })
+    let debug = Stack::new()
+        .children(icon_button(app, icons::BUG, Command::Debug, move || app.is_debugging()))
+        .style(move |s| {
+            let cpp = app.follow_active_tab().is_some_and(|tab| {
+                tab.path.track();
+                tab.language() == Language::Cpp
+            });
+            s.apply_if(!cpp, |s| s.hide())
+        });
+    Stack::horizontal()
+        .children((
+            tabs,
+            icon_button(app, icons::TESTS, Command::Tests, move || app.tests.get()),
+            debug,
+            run_button(app),
+        ))
+        .style(move |s| {
+            let c = app.colours();
+            s.width_full()
+                .height(40.0)
+                .flex_shrink(0.0)
+                .items_center()
+                .gap(4.0)
+                .padding_right(8.0)
+                .background(c.sidebar)
+                .border_bottom(1.0)
+                .border_color(c.border)
+                .apply_if(app.active.get().is_none(), |s| s.hide())
+        })
 }
 
 fn tab_view(app: App, tab: Tab) -> impl IntoView {

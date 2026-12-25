@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use floem::kurbo::Circle;
 use floem::prelude::*;
 use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned};
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
@@ -19,9 +20,12 @@ use floem::views::editor::id::EditorId;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
 use floem::views::editor::layout::{LineExtraStyle, TextLayoutLine};
 use floem::views::editor::phantom_text::PhantomTextLine;
-use floem::views::editor::text::{Document, DocumentPhantom, PreeditData, Styling, WrapMethod};
+use floem::views::editor::text::{
+    Document, DocumentPhantom, PreeditData, SimpleStylingBuilder, Styling, WrapMethod,
+};
 use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
+use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
 use rustblock_core::edit;
 use rustblock_core::highlight::States;
@@ -150,6 +154,17 @@ impl Styling for CodeStyle {
                 };
                 add(range.start, range.end, None, Some(colour));
             }
+        }
+        if marks.now.is_some_and(|now| text.line_of_offset(now.min(text.len())) == line) {
+            layout.extra_style.push(LineExtraStyle {
+                x: 0.0,
+                y: 0.0,
+                width: None,
+                height,
+                bg_color: Some(self.palette.paused),
+                under_line: None,
+                wave_line: None,
+            });
         }
         layout.extra_style.extend(styles);
     }
@@ -371,10 +386,12 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         keys.handle_keypress(ed, press)
     })
     .use_doc(Rc::new(CodeDocument(tab.doc.clone())));
-    let editor = look(editor, app, WrapMethod::None);
+    // The strip with the breakpoints is on the left.
+    let editor = look(editor, app, WrapMethod::None).editor_style(|s| s.gutter_left_padding(0.0));
 
     let ed = editor.editor().clone();
     ed.cursor.set(caret(tab.start.get()));
+    let ed_strip = ed.clone();
     calm_cursor(&ed);
     tab.editor.set(Some(ed.clone()));
 
@@ -403,6 +420,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
 
     let id = tab.id;
+    let strip = breakpoints(app, tab.clone(), ed_strip);
     let click_ed = tab.editor.get_untracked();
     // Else the smallest move of the hand after a double click cuts the chosen word.
     let editor = editor.on_event_cont(listener::PointerDown, move |_, press| {
@@ -412,12 +430,119 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             ed.active.set(false);
         }
     });
-    editor.style(move |s| {
+    let editor = editor.style(move |s| {
         let c = app.colours();
-        s.size_full()
+        s.flex_grow(1.0)
+            .flex_basis(0.0)
+            .min_width(0.0)
+            .height_full()
             .color(c.foreground)
             .background(c.background)
             .class(GutterClass, |s| s.background(c.background))
-            .apply_if(app.active.get() != Some(id), |s| s.hide())
+    });
+    Stack::horizontal()
+        .children((strip, editor))
+        .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))
+}
+
+/// The strip left of the line numbers. A click sets or removes a breakpoint.
+fn breakpoints(app: App, tab: Tab, ed: Editor) -> impl IntoView {
+    const WIDTH: f64 = 20.0;
+    const RADIUS: f64 = 5.0;
+    let over = RwSignal::new(None::<usize>);
+    // Code lines are never wrapped here, so all have the same height.
+    let height = {
+        let ed = ed.clone();
+        move || f64::from(ed.line_height(0))
+    };
+    let line_at = {
+        let (height, viewport) = (height.clone(), ed.viewport);
+        move |y: f64| ((y + viewport.get_untracked().y0) / height()).max(0.0) as usize
+    };
+    let (paint_tab, style_tab) = (tab.clone(), tab.clone());
+    let viewport = ed.viewport;
+    let move_at = line_at.clone();
+    Canvas::new(move |cx, size| {
+        app.settings.with(|s| s.font_size);
+        paint_tab.edits.track();
+        let text = paint_tab.text();
+        let (top, height) = (viewport.get().y0, height());
+        let mut dot = |line: usize, colour: Color| {
+            let y = (line as f64 + 0.5) * height - top;
+            if y > -RADIUS && y < size.height + RADIUS {
+                cx.fill(&Circle::new((WIDTH / 2.0 + 2.0, y), RADIUS), colour, 0.0);
+            }
+        };
+        let colour = app.colours().danger;
+        let lines = paint_tab.breakpoint_lines(&text);
+        if let Some(line) = over.get().filter(|l| *l <= text.last_line() && !lines.contains(l)) {
+            dot(line, colour.multiply_alpha(0.35));
+        }
+        lines.into_iter().for_each(|line| dot(line, colour));
     })
+    .style(move |s| {
+        style_tab.path.track();
+        let cpp = style_tab.language() == Language::Cpp;
+        s.width(WIDTH)
+            .flex_shrink(0.0)
+            .height_full()
+            .background(app.colours().background)
+            .apply_if(cpp, |s| s.cursor(floem::style::CursorStyle::Pointer))
+    })
+    .on_event_cont(listener::PointerMove, move |_, moved| {
+        let line = move_at(moved.current.logical_point().y);
+        if over.get_untracked() != Some(line) {
+            over.set(Some(line));
+        }
+    })
+    .on_event_cont(listener::PointerLeave, move |_, _| over.set(None))
+    .on_event_stop(listener::PointerDown, move |_, press| {
+        app.toggle_breakpoint(&tab, line_at(press.state.logical_point().y));
+    })
+}
+
+/// A field for several lines of text. `changed` gets the new text after each edit.
+pub fn small_editor(app: App, text: &str, changed: impl Fn(String) + 'static) -> TextEditor {
+    let keys = Rc::new(keymap());
+    let editor = TextEditor::with_key_handler(text, move |ed, press| {
+        if let Some(command) = commands::find(&press.key, press.modifiers) {
+            app.run(command);
+            return CommandExecuted::Yes;
+        }
+        if is_paste(&press.key, press.modifiers) {
+            paste(&ed.get_untracked());
+            return CommandExecuted::Yes;
+        }
+        keys.handle_keypress(ed, press)
+    });
+    let editor = look(editor, app, WrapMethod::EditorWidth).editor_style(|s| {
+        s.hide_gutter(true).current_line_color(Color::TRANSPARENT).scroll_beyond_last_line(false)
+    });
+    let ed = editor.editor().clone();
+    calm_cursor(&ed);
+    let style_ed = ed.clone();
+    Effect::new(move |_| {
+        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
+    });
+    if let Some(doc) = ed.doc().text_document() {
+        doc.add_on_update(move |update| {
+            if let Some(ed) = update.editor {
+                changed(ed.text().to_string());
+            }
+        });
+    }
+    editor.style(move |s| {
+        let c = app.colours();
+        s.size_full().color(c.foreground).background(c.background)
+    })
+}
+
+/// Text without colours, a little smaller than the code.
+pub fn plain_style(font_size: usize) -> Rc<dyn Styling> {
+    Rc::new(
+        SimpleStylingBuilder::default()
+            .font_size(font_size.saturating_sub(1))
+            .font_family(vec![FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace])
+            .build(),
+    )
 }

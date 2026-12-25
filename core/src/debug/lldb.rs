@@ -13,13 +13,15 @@ use crate::compile::DEBUG_NAME;
 /// Parts of parts of parts. Each level costs one question for every part.
 const MAX_DEPTH: usize = 4;
 /// Questions for the variables of one pause.
-const MAX_QUESTIONS: usize = 200;
+const MAX_QUESTIONS: usize = 400;
+const MAX_QUESTIONS_EACH: usize = 50;
 
 #[derive(Default)]
 pub struct Lldb {
     number: u64,
     thread: u64,
     questions: usize,
+    asked: usize,
     /// The numbers of the functions in the last list of calls.
     frames: Vec<u64>,
     at_main: bool,
@@ -170,6 +172,12 @@ impl Backend for Lldb {
 }
 
 impl Lldb {
+    /// Each answer takes a moment, and an array of vectors has many. No variable may use up the
+    /// time of all.
+    fn may_ask(&self) -> bool {
+        self.asked < MAX_QUESTIONS_EACH && self.questions < MAX_QUESTIONS
+    }
+
     fn scope(&mut self, link: &mut Link, frame: usize, name: &str) -> Answer<Vec<Variable>> {
         let Some(&id) = self.frames.get(frame) else { return Ok(Vec::new()) };
         let scopes = self.ask(link, "scopes", &json!({ "frameId": id }))?;
@@ -183,6 +191,7 @@ impl Lldb {
 
     fn parts(&mut self, link: &mut Link, reference: u64, depth: usize) -> Answer<Vec<Variable>> {
         self.questions += 1;
+        self.asked += 1;
         let which = json!({ "variablesReference": reference, "start": 0, "count": MAX_PARTS });
         let answer = self.ask(link, "variables", &which)?;
         let mut all: Vec<Variable> = Vec::new();
@@ -190,13 +199,20 @@ impl Lldb {
             let name = found["name"].as_str().unwrap_or("");
             // LLDB tells two variables with the same name apart. The inner one comes last.
             let name = name.split(" @ ").next().unwrap_or(name).trim_start_matches("::");
+            // A mark of the compiler on globals that hold a `string`.
+            let name = name.strip_suffix("[abi:cxx11]").unwrap_or(name);
+            if depth == 0 {
+                self.asked = 0;
+            }
             let kind = tidy_kind(found["type"].as_str().unwrap_or(""));
             let value = found["value"].as_str().unwrap_or("");
             let inside = found["variablesReference"].as_u64().filter(|inside| *inside > 0);
             // A string has parts that nobody wants to see, and so has what a pointer leads to.
-            let whole = value.contains('"') || kind.ends_with('*') || kind.starts_with("string");
+            let whole = value.contains('"')
+                || kind.ends_with('*')
+                || (kind.starts_with("string") && !kind.ends_with(']'));
             let mut variable = match inside {
-                Some(inside) if !whole && depth < MAX_DEPTH && self.questions < MAX_QUESTIONS => {
+                Some(inside) if !whole && depth < MAX_DEPTH && self.may_ask() => {
                     let mut parts = self.parts(link, inside, depth + 1)?;
                     if kind.contains("map<") && !kind.starts_with("pair<") {
                         parts = parts.into_iter().map(keyed).collect();
@@ -208,7 +224,7 @@ impl Lldb {
                     Variable::whole(name, parts)
                 }
                 Some(_) if !whole => Variable::leaf(name, "{…}"),
-                _ => Variable::leaf(name, after_address(value)),
+                _ => Variable::leaf(name, text_only(value)),
             };
             if depth == 0 {
                 variable.kind = kind;
@@ -222,8 +238,12 @@ impl Lldb {
     }
 }
 
-/// A `char *` is shown with where it points to.
-fn after_address(value: &str) -> &str {
+/// A `char *` is shown with where it points to, and a text that ends before its array with `...`.
+fn text_only(value: &str) -> &str {
+    let value = match value.strip_suffix("...") {
+        Some(text) if text.ends_with('"') && text.len() < MAX_PARTS => text,
+        _ => value,
+    };
     match value.split_once(" \"") {
         Some((address, _)) if address.starts_with("0x") => &value[address.len() + 1..],
         _ => value,

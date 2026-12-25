@@ -8,7 +8,7 @@ use floem::prelude::*;
 use floem::style::CursorStyle;
 use rustblock_core::Language;
 use rustblock_core::compile::{self, System};
-use rustblock_core::settings::{CompilerSettings, Optimisation, Standard, UiLanguage};
+use rustblock_core::settings::{CompilerSettings, Optimisation, Settings, Standard, UiLanguage};
 use rustblock_core::toolchain::{Compiler, Family};
 
 use super::icons;
@@ -90,11 +90,25 @@ pub fn settings_page(app: App) -> impl IntoView {
         compiler(Box::new(move |c| c.extra.clone_from(&options)));
     });
 
+    let limit = RwSignal::new(String::new());
+    Effect::new(move |_| {
+        let ms = app.settings.with(|s| s.time_limit_ms);
+        if seconds(&limit.get_untracked()) != Some(ms) {
+            limit.set((f64::from(ms) / 1000.0).to_string());
+        }
+    });
+    Effect::new(move |_| {
+        if let Some(ms) = seconds(&limit.get()) {
+            app.change_settings(|s| s.time_limit_ms = ms);
+        }
+    });
+
     let restore = text_button(app, texts::SET_DEFAULTS, false, move || {
         // Which compiler it is belongs to the computer, not to the options.
         compiler(Box::new(|c| {
             *c = CompilerSettings { compiler: c.compiler.take(), ..CompilerSettings::default() }
         }));
+        app.change_settings(|s| s.time_limit_ms = Settings::default().time_limit_ms);
     });
     let section = move |text: Text| {
         Label::new(move || app.t(text)).style(|s| s.font_size(15.0).flex_grow(1.0))
@@ -107,6 +121,7 @@ pub fn settings_page(app: App) -> impl IntoView {
         row(app, texts::SET_OPTIMISATION, optimisation),
         row(app, texts::SET_WARNINGS, warnings),
         row(app, texts::SET_STACK, field(app, TextInput::new(stack)).style(|s| s.width(80.0))),
+        row(app, texts::SET_LIMIT, field(app, TextInput::new(limit)).style(|s| s.width(80.0))),
         row(
             app,
             texts::SET_EXTRA,
@@ -174,6 +189,12 @@ pub fn settings_page(app: App) -> impl IntoView {
     let id = content.id();
     Timer::next_frame(move || id.request_focus());
     over_window(app, content, false)
+}
+
+/// `1.5` or `1,5` seconds in milliseconds, if a test may take that long.
+fn seconds(text: &str) -> Option<u32> {
+    let ms = (text.trim().replace(',', ".").parse::<f64>().ok()? * 1000.0).round() as u32;
+    Settings::TIME_LIMIT_MS.contains(&ms).then_some(ms)
 }
 
 fn row(app: App, text: Text, value: impl IntoView + 'static) -> impl IntoView {

@@ -339,12 +339,9 @@ fn try_run(
     } else {
         difference(&sample.answer, &output).map_or(Verdict::Passed, Verdict::Wrong)
     };
-    Ok(Outcome {
-        verdict,
-        took: end.took,
-        output,
-        errors: String::from_utf8_lossy(&errors).into_owned(),
-    })
+    // How long it would have taken, nobody knows.
+    let took = if verdict == Verdict::TooSlow { limit } else { end.took };
+    Ok(Outcome { verdict, took, output, errors: String::from_utf8_lossy(&errors).into_owned() })
 }
 
 /// Reads up to `most` bytes on another thread, and says whether there were more.

@@ -58,6 +58,13 @@ texts! {
     RUN: "Chạy", "Run";
     BUILD: "Chỉ biên dịch", "Compile only";
     STOP: "Dừng", "Stop";
+    TEST_ALL: "Chạy mọi test", "Run all tests";
+    TESTS: "Test mẫu", "Sample tests";
+    DEBUG_GO: "Gỡ lỗi, chạy tiếp", "Debug, continue";
+    STEP_OVER: "Dòng kế tiếp", "Next line";
+    STEP_INTO: "Vào trong hàm", "Step into";
+    STEP_OUT: "Ra khỏi hàm", "Step out";
+    BREAKPOINT: "Đặt hoặc bỏ điểm dừng", "Toggle breakpoint";
     SIDEBAR: "Danh sách tệp", "File list";
     PANEL: "Bảng kết quả", "Results panel";
     SETTINGS: "Cài đặt", "Settings";
@@ -114,14 +121,68 @@ texts! {
     BUILD_FAILED: "Biên dịch lỗi", "Did not compile";
     STOPPED: "Đã dừng sau {} giây", "Stopped after {} s";
     FINISHED: "Chạy xong sau {} giây, mã thoát {}", "Finished in {} s, exit code {}";
-    CRASH_MEMORY: "Truy cập sai vùng nhớ, hoặc đệ quy quá sâu ({} giây)", "Wrong memory access, or recursion too deep ({} s)";
-    CRASH_STACK: "Tràn stack, thường do đệ quy quá sâu ({} giây)", "Stack overflow, usually from deep recursion ({} s)";
-    CRASH_DIVISION: "Chia cho 0 ({} giây)", "Division by zero ({} s)";
-    CRASH_ABORT: "Chương trình tự hủy, thường do exception hoặc assert ({} giây)", "Program aborted, usually an exception or assert ({} s)";
-    CRASH_TRAP: "Chia cho 0, hoặc một hàm thiếu return ({} giây)", "Division by zero, or a function without its return ({} s)";
-    CRASH_LIBRARY: "Thiếu thư viện của trình biên dịch ({} giây)", "A library of the compiler is missing ({} s)";
+    CRASHED_AFTER: "{} ({} giây)", "{} ({} s)";
+    CRASH_MEMORY: "Truy cập sai vùng nhớ, hoặc đệ quy quá sâu", "Wrong memory access, or recursion too deep";
+    CRASH_STACK: "Tràn stack, thường do đệ quy quá sâu", "Stack overflow, usually from deep recursion";
+    CRASH_DIVISION: "Chia cho 0", "Division by zero";
+    CRASH_ABORT: "Chương trình tự hủy, thường do exception hoặc assert", "Program aborted, usually an exception or assert";
+    CRASH_TRAP: "Chia cho 0, hoặc một hàm thiếu return", "Division by zero, or a function without its return";
+    CRASH_LIBRARY: "Thiếu thư viện của trình biên dịch", "A library of the compiler is missing";
     OUTPUT_CUT: "(chỉ giữ 5000 dòng cuối)", "(only the last 5000 lines are kept)";
     PB_DS: "Trình biên dịch của Apple không có ext/pb_ds", "Apple’s compiler does not have ext/pb_ds";
+
+    TESTING: "Đang chạy test", "Running tests";
+    TESTED: "Đúng {} trên {} test", "{} of {} tests passed";
+    PAUSED: "Tạm dừng", "Paused";
+
+    // Tests
+    ADD_TEST: "Thêm test", "Add test";
+    NO_TESTS: "Thêm dữ liệu vào và đáp án mẫu của đề, rồi chạy tất cả cùng lúc", "Add the sample inputs and answers of a problem, then run them all at once";
+    TEST_NAME: "Test {}", "Test {}";
+    KEYBOARD: "Bàn phím", "Keyboard";
+    USE_FILES: "Tệp", "Files";
+    BAD_NAMES: "Hai tên phải khác nhau và không có dấu / hay \\", "The two names must differ and have no / or \\";
+    TEST_INPUT: "Dữ liệu vào", "Input";
+    TEST_ANSWER: "Đáp án", "Expected answer";
+    TEST_OUTPUT: "Chương trình in ra", "Program output";
+    TEST_ERRORS: "Thông báo lỗi", "Error messages";
+    RUN_TEST: "Chạy test này", "Run this test";
+    DEBUG_TEST: "Gỡ lỗi với test này", "Debug with this test";
+    DELETE: "Xóa", "Delete";
+    DELETE_TEST_TITLE: "Xóa test {}?", "Delete test {}?";
+    DELETE_TEST_BODY: "Dữ liệu vào và đáp án của test này sẽ mất", "Its input and expected answer are lost";
+    TESTS_NOT_SAVED: "Không lưu được test", "Could not save the tests";
+    WAITING: "Đang chờ", "Waiting";
+    TEST_RUNS: "Đang chạy", "Running";
+    PASSED: "Đúng", "Passed";
+    WRONG: "Sai kết quả", "Wrong answer";
+    RAN: "Đã chạy", "Ran";
+    NO_FILE: "Không có tệp {}", "No file {}";
+    TOO_SLOW: "Quá thời gian", "Too slow";
+    CRASHED: "Lỗi khi chạy", "Crashed";
+    BAD_EXIT: "Mã thoát {}", "Exit code {}";
+    TOO_MUCH: "In ra quá nhiều", "Too much output";
+    TEST_STOPPED: "Đã dừng", "Stopped";
+    TEST_FAILED: "Không chạy được", "Could not run";
+    DIFFERENT: "Từ thứ {}: cần {}, nhận được {}", "Word {}: expected {}, got {}";
+    MISSING_WORD: "Thiếu từ thứ {}: {}", "Word {} is missing: {}";
+    EXTRA_WORD: "Thừa từ thứ {}: {}", "Word {} is too much: {}";
+    CUT: "(chỉ hiện phần đầu)", "(only the start is shown)";
+
+    // Debugger
+    DEBUG: "Gỡ lỗi", "Debug";
+    DEBUG_HINT: "Bấm vào lề trái của một dòng để đặt điểm dừng, rồi nhấn F8", "Click left of a line to set a breakpoint, then press F8";
+    DEBUG_RUNNING: "Chương trình đang chạy", "The program is running";
+    LOCALS: "Biến trong hàm", "Local variables";
+    GLOBALS: "Biến toàn cục", "Global variables";
+    NO_VARIABLES: "Không có biến nào ở đây", "No variables here";
+    CALLS: "Các hàm đang gọi", "Calls";
+    DEBUG_CPP_TITLE: "Chỉ gỡ lỗi được C++", "Only C++ can be debugged";
+    DEBUG_CPP_BODY: "Với Python, hãy dùng print để xem giá trị của biến", "With Python, use print to see the values of variables";
+    DEBUG_FAILED: "Trình gỡ lỗi không chạy được", "The debugger did not work";
+    NO_DEBUGGER_TITLE: "Không tìm thấy trình gỡ lỗi", "No debugger found";
+    NO_DEBUGGER_BODY: "Trình biên dịch đang dùng không có GDB đi kèm", "The compiler in use comes without GDB";
+    NO_DEBUGGER_APPLE: "Cập nhật bộ công cụ dòng lệnh của Apple trong Cài đặt phần mềm", "Update Apple’s command line tools in Software Update";
 
     // Problems before running
     CANT_RUN_TITLE: "Không chạy được loại tệp này", "This kind of file can’t run";
@@ -141,6 +202,7 @@ texts! {
     SET_OPTIMISATION: "Tối ưu", "Optimisation";
     SET_WARNINGS: "Cảnh báo", "Warnings";
     SET_STACK: "Bộ nhớ stack (MB)", "Stack memory (MB)";
+    SET_LIMIT: "Giới hạn mỗi test (giây)", "Limit for a test (seconds)";
     SET_EXTRA: "Tùy chọn thêm", "Extra options";
     SET_COMPILER: "Trình biên dịch", "Compiler";
     SET_COMPILER_DEFAULT: "Tự chọn", "Automatic";

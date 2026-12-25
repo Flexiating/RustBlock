@@ -4,10 +4,12 @@
 
 mod app;
 mod commands;
+mod debug;
 mod editor;
 mod find;
 mod jobs;
 mod output;
+mod samples;
 mod tab;
 mod texts;
 mod theme;

@@ -8,6 +8,7 @@ use floem::prelude::*;
 use floem::reactive::{DiagnosticHook, DiagnosticKind, on_diagnostic};
 use rustblock_core::files::Folders;
 use rustblock_core::run::Ending;
+use rustblock_core::samples::Verdict;
 use rustblock_core::session::Store;
 use tempfile::TempDir;
 
@@ -15,6 +16,7 @@ use super::window_view;
 use crate::app::{App, Overlay, Panel};
 use crate::commands::Command;
 use crate::jobs::Status;
+use crate::samples::State;
 use crate::tab::Tab;
 
 const MAIN: Modifiers =
@@ -486,4 +488,167 @@ fn a_selection_in_the_output_survives_new_output() {
     jobs.show_output("a");
     page.step();
     assert!(selected().is_none_or(|(a, b)| a.max(b) <= 1), "{:?}", selected());
+}
+
+const DOUBLES: &str = "#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    int n;\n    cin >> n;\n    int twice = n * 2;\n    cout << twice << '\\n';\n}\n";
+
+fn verdicts(tab: &Tab) -> Vec<Option<Verdict>> {
+    let all = tab.tests.list.get_untracked();
+    all.iter()
+        .map(|test| match test.state.get_untracked() {
+            State::Done(outcome) => Some(outcome.verdict.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn writes_tests_and_runs_them_all() {
+    let (mut page, tab) = Page::with("đôi.cpp", DOUBLES);
+    // Without tests, the keys show where to add one.
+    let all = MAIN | Modifiers::SHIFT;
+    page.window.key_press(Key::Character("T".into()), Code::Unidentified, all);
+    page.step();
+    assert!(page.app.tests.get_untracked() && !page.app.jobs.is_busy());
+    for (input, answer) in [("21", "42"), ("5", "11")] {
+        page.app.add_test(&tab);
+        page.step();
+        // The keyboard is in the new input at once.
+        page.write(input);
+        let test = tab.tests.opened().unwrap();
+        assert_eq!(test.input.get_untracked(), input);
+        test.answer.set(answer.into());
+        page.app.tests_changed(&tab);
+    }
+    assert_eq!(tab.text().to_string(), DOUBLES);
+    tab.tests.open.set(None);
+    page.app.run(Command::Test);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(page.app.jobs.status.get_untracked(), Status::Tested(1, 2));
+    let seen = verdicts(&tab);
+    assert_eq!(seen[0], Some(Verdict::Passed));
+    assert!(matches!(seen[1], Some(Verdict::Wrong(_))), "{seen:?}");
+    // The wrong one is shown.
+    let second = tab.tests.list.with_untracked(|all| all[1]);
+    assert_eq!(tab.tests.open.get_untracked(), Some(second.id));
+    page.step();
+
+    // They are still there after closing the file.
+    let path = tab.path.get_untracked().unwrap();
+    page.app.close(tab.id);
+    page.step();
+    let tab = page.app.open(&path).unwrap();
+    page.step();
+    let samples = tab.tests.snapshot(Some(&path));
+    assert_eq!(samples.tests.len(), 2);
+    assert_eq!(samples.tests[1].answer, "11");
+}
+
+#[test]
+fn a_changed_test_forgets_its_result_and_an_error_stops_all() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    page.app.add_test(&tab);
+    page.step();
+    page.write("1");
+    page.app.run(Command::Test);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(verdicts(&tab), [Some(Verdict::Ran)]);
+    page.write("2");
+    assert_eq!(verdicts(&tab), [None]);
+
+    tab.select(0..0);
+    tab.focus();
+    page.step();
+    page.write("!");
+    page.app.run(Command::Test);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Problems));
+    assert_eq!(tab.tests.list.with_untracked(|all| all[0].state.get_untracked()), State::New);
+}
+
+#[test]
+fn tests_of_a_new_file_are_back_after_a_restart() {
+    let mut page = Page::new();
+    page.app.run(Command::NewFile);
+    page.step();
+    let tab = page.app.active_tab().unwrap();
+    page.app.run(Command::Tests);
+    page.app.add_test(&tab);
+    page.step();
+    page.write("7");
+    let kept = tab.tests.snapshot(None);
+    assert_eq!(kept.tests[0].input, "7");
+    assert!(page.app.may_leave());
+    let Page { window, home, .. } = page;
+    drop(window);
+    let store = (0..200).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        Store::open(&home.path().join("data")).ok().filter(|store| !store.load().tabs.is_empty())
+    });
+    let page = Page::from(home, store);
+    assert_eq!(page.app.active_tab().unwrap().tests.snapshot(None), kept);
+}
+
+#[test]
+fn debugs_from_a_breakpoint_line_by_line() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    tab.select(DOUBLES.find("int twice").unwrap()..DOUBLES.find("int twice").unwrap());
+    page.key(NamedKey::F5, Modifiers::empty());
+    // The breakpoint stays with its line.
+    tab.select(0..0);
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(crate::debug::lines(&tab).into_iter().collect::<Vec<_>>(), [7]);
+
+    page.key(NamedKey::F8, Modifiers::empty());
+    page.wait(|app| app.is_debugging());
+    page.write("21\n");
+    page.wait(|app| app.debug.pause.with_untracked(Option::is_some));
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Debug));
+    let pause = page.app.debug.pause.get_untracked().unwrap();
+    assert_eq!((pause.frames[0].line, pause.locals[0].value.as_str()), (7, "21"));
+    let now = tab.marks.borrow().now.unwrap();
+    assert_eq!(tab.text().to_string()[now..].lines().next(), Some("    int twice = n * 2;"));
+
+    page.key(NamedKey::F7, Modifiers::empty());
+    page.wait(|app| {
+        app.debug.pause.with_untracked(|p| p.as_ref().is_some_and(|p| p.frames[0].line == 8))
+    });
+    let pause = page.app.debug.pause.get_untracked().unwrap();
+    assert!(pause.locals.iter().any(|v| v.name == "twice" && v.value == "42"));
+    page.key(NamedKey::F8, Modifiers::empty());
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(page.output().contains("42"), "{}", page.output());
+    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Output));
+    assert_eq!(tab.marks.borrow().now, None);
+}
+
+#[test]
+fn debugs_with_the_open_test_and_stops() {
+    let (mut page, tab) = Page::with("a.cpp", DOUBLES);
+    page.app.run(Command::Tests);
+    page.app.add_test(&tab);
+    page.step();
+    page.write("4");
+    // Without a breakpoint it stops at the start.
+    page.key(NamedKey::F8, Modifiers::empty());
+    let paused = |app: App| app.debug.pause.with_untracked(Option::is_some);
+    page.wait(paused);
+    for line in [5, 6, 7] {
+        page.key(NamedKey::F7, Modifiers::empty());
+        page.wait(move |app| {
+            app.debug.pause.with_untracked(|p| p.as_ref().is_some_and(|p| p.frames[0].line >= line))
+        });
+    }
+    let pause = page.app.debug.pause.get_untracked().unwrap();
+    assert!(pause.locals.iter().any(|v| v.name == "twice" && v.value == "8"), "{pause:?}");
+    page.app.run(Command::Stop);
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(!paused(page.app));
+}
+
+#[test]
+fn python_is_not_debugged() {
+    let (mut page, _) = Page::with("a.py", "print(1)\n");
+    page.key(NamedKey::F8, Modifiers::empty());
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
 }

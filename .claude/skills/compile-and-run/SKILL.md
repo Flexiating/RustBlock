@@ -5,7 +5,7 @@ description: Use when changing how RustBlock compiles, runs, stops, tests or deb
 
 # Compile and run
 
-Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs` and `terminal.rs`, and what the window does with both in `src/jobs.rs`. Sample tests and debugging are not built yet; their sections say how they should work.
+Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs` and `terminal.rs`, sample tests in `core/src/samples.rs`, debugging in `core/src/debug/`, and what the window does with all of them in `src/jobs.rs` and `src/debug.rs`.
 
 ## Compile command
 Pass arguments as a list to the process, never as one shell string: paths contain spaces and Vietnamese letters.
@@ -52,17 +52,23 @@ Test each on its own system with a recursion one million calls deep.
 - Show the exit code, and explain the common crashes (stack overflow, division by zero, memory access).
 
 ## Sample tests
-- On Mac the first run of a new program took about 0.3 s instead of 0.01 s, probably because the system checks the file. Do not count that towards the time limit.
+- The time limit counts processor time, because on Mac the first run of a new program waits about 0.3 s, probably while the system checks the file. A program that only sleeps is stopped a little after the limit.
 - Stored in `.rustblock/` beside the code.
 - Each run uses a new temporary folder, removed afterwards, also after a crash or Stop. The student's own files are never touched.
 - **Keyboard and screen:** input goes to stdin, stdout is compared.
 - **Files:** write the input as the `.INP` name, run, read the `.OUT` name. `bai1.cpp` starts with `BAI1.INP` and `BAI1.OUT`; both can be changed. A missing `.OUT` file gets its own message, not just "wrong answer".
 - **Comparing:** split both sides on whitespace and compare the words in order, like the site's `tokens` checker.
-- **Results:** pass, wrong answer, too slow, crashed. Compiling does not count towards the time limit (1 second by default).
+- **Results:** pass, wrong answer, too slow, crashed. A test without an answer only runs. A result disappears when its test is edited. Compiling does not count towards the time limit (1 second by default).
 - Run tests one after another, because parallel runs distort the times on two cores.
 
 ## Debugging
-GDB on Windows, LLDB on Mac, behind one interface in our code. Input comes from the chosen sample test, or is typed if there is none.
+- GDB (its MI messages) with GCC on Windows and Linux, `lldb-dap` on Mac, behind `Backend` in `core/src/debug/mod.rs`. The tests run both on Linux when `/usr/bin/lldb-dap-18` is there.
+- **The debugged program is a copy.** `build_for_debugger` copies the code to `rustblock-code.cpp`, so that a debugger never has to find a breakpoint in a path with Vietnamese letters. Errors get the real name back.
+- **Input and output go through named pipes**, not through the debugger. `core/assets/debug-start.cpp` is compiled in and opens them before `main`, so the output looks the same with both debuggers and on both systems.
+- Input comes from the open test when the Tests panel is shown, in a temporary folder like a test. Otherwise it is typed, and the program runs in the file's folder.
+- Contest programs have arrays of millions. Never ask for a whole array: GDB is asked for `a[0]@101`, and LLDB for the first 100 parts, with a limit on the number of questions for each variable.
+- F8 without a breakpoint, and F7, stop at the start of `main`.
+- After a step, the window waits half a second before it shows the program as running. Otherwise every step would flicker.
 
 ## Check a change with
-Paths with spaces and Vietnamese letters · a compile error · a warning only · an endless loop, silent and printing · one million calls deep · output without a final line break · Windows line endings · a missing `.OUT` file.
+Paths with spaces and Vietnamese letters · a compile error · a warning only · an endless loop, silent and printing · one million calls deep · output without a final line break · Windows line endings · a missing `.OUT` file · debugging with typed input, with a test, and with global arrays of 100,000 and more.

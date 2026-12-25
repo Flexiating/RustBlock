@@ -17,6 +17,8 @@ use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
 use rustblock_core::files::{Format, Loaded, Stamp};
 
+use crate::samples::Tests;
+
 pub type TabId = u64;
 
 /// Places in the text that are drawn in a special way, in bytes.
@@ -27,6 +29,8 @@ pub struct Marks {
     pub found_now: Option<usize>,
     /// With the number of the problem in the Problems list.
     pub problems: Vec<(usize, Range<usize>, Severity)>,
+    /// In the line where a debugged program waits.
+    pub now: Option<usize>,
 }
 
 pub struct TabData {
@@ -43,6 +47,9 @@ pub struct TabData {
     /// The text as it is on the disk.
     saved: RefCell<Rope>,
     pub marks: RefCell<Marks>,
+    /// Where the lines with a breakpoint start.
+    pub breakpoints: RwSignal<Vec<usize>>,
+    pub tests: Tests,
     /// Set once its view is made.
     pub editor: RwSignal<Option<Editor>>,
     /// Where the cursor starts, or was in the last session.
@@ -76,9 +83,12 @@ impl TabData {
             // New files end their lines as the computer does.
             None => (Rope::from(""), Format { crlf: cfg!(windows), bom: false }, None),
         };
+        let tests = Tests::new(scope, path.as_deref());
         let tab = scope.enter(|| {
             Rc::new(Self {
                 id,
+                tests,
+                breakpoints: RwSignal::new(Vec::new()),
                 path: RwSignal::new(path),
                 number,
                 doc: Rc::new(TextDocument::new(scope, text.clone())),
@@ -102,6 +112,18 @@ impl TabData {
                 for (_, range, _) in &mut marks.problems {
                     range.start = moved.transform(range.start, true);
                     range.end = moved.transform(range.end, false).max(range.start);
+                }
+                if let Some(now) = &mut marks.now {
+                    *now = moved.transform(*now, true);
+                }
+                drop(marks);
+                if tab.breakpoints.with_untracked(|all| !all.is_empty()) {
+                    let mut all = tab.breakpoints.get_untracked();
+                    let old = all.clone();
+                    all.iter_mut().for_each(|at| *at = moved.transform(*at, true));
+                    if all != old {
+                        tab.breakpoints.set(all);
+                    }
                 }
             }
             tab.update_dirty();
@@ -168,6 +190,31 @@ impl TabData {
             *self.marks.borrow_mut() = marks;
             self.doc.cache_rev().update(|rev| *rev += 1);
         }
+    }
+
+    /// The lines with a breakpoint, from 0, in order.
+    pub fn breakpoint_lines(&self, text: &Rope) -> Vec<usize> {
+        let mut lines: Vec<usize> = self
+            .breakpoints
+            .with(|all| all.iter().map(|at| text.line_of_offset((*at).min(text.len()))).collect());
+        lines.sort_unstable();
+        lines.dedup();
+        lines
+    }
+
+    pub fn toggle_breakpoint(&self, line: usize) {
+        let text = self.text();
+        if line > text.last_line() {
+            return;
+        }
+        let mut lines = Effect::untrack(|| self.breakpoint_lines(&text));
+        match lines.iter().position(|other| *other == line) {
+            Some(at) => {
+                lines.remove(at);
+            }
+            None => lines.push(line),
+        }
+        self.breakpoints.set(lines.into_iter().map(|line| text.offset_of_line(line)).collect());
     }
 
     pub fn offset(&self) -> usize {

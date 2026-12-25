@@ -4,7 +4,6 @@ use std::rc::Rc;
 
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::prelude::*;
-use floem::text::FamilyOwned;
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::cursor::Cursor;
 use floem::views::editor::core::editor::EditType;
@@ -13,15 +12,13 @@ use floem::views::editor::core::xi_rope::{Interval, Rope, RopeDelta};
 use floem::views::editor::id::EditorId;
 use floem::views::editor::keypress::KeypressMap;
 use floem::views::editor::phantom_text::PhantomTextLine;
-use floem::views::editor::text::{
-    Document, DocumentPhantom, PreeditData, SimpleStylingBuilder, WrapMethod,
-};
+use floem::views::editor::text::{Document, DocumentPhantom, PreeditData, WrapMethod};
 use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 
 use crate::app::App;
 use crate::commands;
-use crate::editor::{CODE_FONT, calm_cursor, clipboard_text, is_paste, look};
+use crate::editor::{calm_cursor, clipboard_text, is_paste, look, plain_style};
 
 const FIRST: EventCallbackConfig = EventCallbackConfig { phases: Phases::CAPTURE };
 
@@ -168,12 +165,7 @@ pub fn output(app: App) -> impl IntoView {
     app.jobs.output_editor.set(Some(ed.clone()));
     let style_ed = ed.clone();
     Effect::new(move |_| {
-        style_ed.update_styling(Rc::new(
-            SimpleStylingBuilder::default()
-                .font_size(app.settings.with(|s| s.font_size.saturating_sub(1)))
-                .font_family(vec![FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace])
-                .build(),
-        ));
+        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
     });
     editor
         // Before the parts inside, which keep these to themselves when they scroll.

@@ -75,6 +75,23 @@ pub fn icon_button(
     hint(app, button, move || format!("{}  {}", app.t(command.text()), command.keys()))
 }
 
+/// A smaller icon button for a command that is not always possible.
+pub fn command_button(
+    app: App,
+    svg: &'static str,
+    command: Command,
+    can: impl Fn() -> bool + Copy + 'static,
+) -> impl IntoView {
+    let button = Stack::new()
+        .children(icon(svg, 16.0).style(move |s| {
+            let c = app.colours();
+            s.color(if can() { c.foreground } else { c.muted.multiply_alpha(0.5) })
+        }))
+        .style(move |s| square(s, app.colours(), 24.0).border_radius(6.0))
+        .on_click(move |_| app.run(command));
+    hint(app, button, move || format!("{}  {}", app.t(command.text()), command.keys()))
+}
+
 fn square(s: Style, c: &'static Palette, size: f64) -> Style {
     s.size(size, size)
         .flex_shrink(0.0)
@@ -258,10 +275,18 @@ pub fn box_look(s: Style, c: &'static Palette) -> Style {
     s.background(c.surface).border(1.0).border_color(c.border).border_radius(12.0)
 }
 
-/// A line between two parts that can be dragged to change `size`, which grows to the right, or up.
+/// Where a part has the line that changes its size.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+}
+
+/// A line between two parts that can be dragged to change the `size` of the one it belongs to.
 pub fn divider(
     app: App,
-    vertical: bool,
+    edge: Edge,
     size: RwSignal<f64>,
     limits: RangeInclusive<f64>,
 ) -> impl IntoView {
@@ -272,11 +297,15 @@ pub fn divider(
     // In the window, because the line itself moves.
     let place = move |local: Point| {
         let at = id.visual_transform() * local;
-        if vertical { at.x } else { -at.y }
+        match edge {
+            Edge::Left => -at.x,
+            Edge::Right => at.x,
+            Edge::Top => -at.y,
+        }
     };
     line.style(move |s| {
         let c = app.colours();
-        let s = if vertical {
+        let s = if edge != Edge::Top {
             s.width(4.0).height_full().cursor(CursorStyle::ColResize)
         } else {
             s.height(4.0).width_full().cursor(CursorStyle::RowResize)

@@ -26,6 +26,13 @@ pub enum Command {
     Comment,
     Run,
     Build,
+    Test,
+    Tests,
+    Debug,
+    StepOver,
+    StepInto,
+    StepOut,
+    Breakpoint,
     Stop,
     Sidebar,
     Panel,
@@ -85,6 +92,13 @@ const TABLE: &[Entry] = &[
     entry(Command::Comment, texts::COMMENT, true, false, Letter('/')),
     entry(Command::Run, texts::RUN, false, false, Named(NamedKey::F9)),
     entry(Command::Build, texts::BUILD, true, false, Named(NamedKey::F9)),
+    entry(Command::Test, texts::TEST_ALL, true, true, Letter('t')),
+    entry(Command::Tests, texts::TESTS, true, false, Letter('t')),
+    entry(Command::Debug, texts::DEBUG_GO, false, false, Named(NamedKey::F8)),
+    entry(Command::StepOver, texts::STEP_OVER, false, false, Named(NamedKey::F7)),
+    entry(Command::StepInto, texts::STEP_INTO, false, true, Named(NamedKey::F7)),
+    entry(Command::StepOut, texts::STEP_OUT, true, false, Named(NamedKey::F7)),
+    entry(Command::Breakpoint, texts::BREAKPOINT, false, false, Named(NamedKey::F5)),
     // Shift+F9 also switches on Apple's drawing statistics. Cmd+. stops things on Mac.
     entry(
         Command::Stop,
@@ -142,6 +156,9 @@ impl Entry {
                 format!("Key{}", letter.to_ascii_uppercase()).parse().unwrap_or(Code::Unidentified)
             }
             Named(NamedKey::F3) => Code::F3,
+            Named(NamedKey::F5) => Code::F5,
+            Named(NamedKey::F7) => Code::F7,
+            Named(NamedKey::F8) => Code::F8,
             Named(NamedKey::F9) => Code::F9,
             Named(_) => Code::Unidentified,
         };
@@ -193,8 +210,11 @@ pub fn menu_bar(app: App) -> Menu {
             &[&[NewFile, OpenFile, OpenFolder, QuickOpen], &[Save, SaveAs, CloseTab]],
         ),
         (texts::MENU_EDIT, &[&[Find, Replace, FindNext, FindPrevious], &[Comment, GoToLine]]),
-        (texts::MENU_VIEW, &[&[Sidebar, Panel], &[ZoomIn, ZoomOut]]),
-        (texts::MENU_RUN, &[&[Run, Build, Stop]]),
+        (texts::MENU_VIEW, &[&[Sidebar, Tests, Panel], &[ZoomIn, ZoomOut]]),
+        (
+            texts::MENU_RUN,
+            &[&[Run, Build, Test, Stop], &[Debug, StepOver, StepInto, StepOut, Breakpoint]],
+        ),
     ];
     let app_group: (&str, &[&[Command]]) = ("RustBlock", &[&[Settings], &[Quit]]);
     let all = std::iter::once(app_group).chain(groups.map(|(text, parts)| (app.t(text), parts)));

@@ -57,6 +57,8 @@ impl Backend for Gdb {
                 "-gdb-set confirm off",
                 "-gdb-set pagination off",
                 "-gdb-set width 0",
+                "-gdb-set max-value-size 8388608",
+                "-gdb-set print null-stop on",
                 "-gdb-set charset UTF-8",
                 "-gdb-set print sevenbit-strings off",
                 "-gdb-set print static-members off",
@@ -141,12 +143,13 @@ impl Backend for Gdb {
             if name.is_empty() || all.iter().any(|other| other.name == name) {
                 continue;
             }
+            let kind = values::tidy_kind(variable["type"].as_str().unwrap_or(""));
             let value = match variable["value"].as_str() {
                 Some(value) => value.to_string(),
-                None => self.value(link, name),
+                None => self.start(link, name, &kind),
             };
             let mut shown = values::from_gdb(name, &value);
-            shown.kind = values::tidy_kind(variable["type"].as_str().unwrap_or(""));
+            shown.kind = kind;
             all.push(shown);
         }
         Ok(all)
@@ -163,7 +166,7 @@ impl Backend for Gdb {
         let shown = known
             .iter()
             .map(|(name, kind)| {
-                let value = self.value(link, name);
+                let value = self.start(link, name, kind);
                 Variable { kind: kind.clone(), ..values::from_gdb(name.as_str(), &value) }
             })
             .collect();
@@ -199,12 +202,43 @@ impl Backend for Gdb {
 }
 
 impl Gdb {
+    fn start(&mut self, link: &mut Link, name: &str, kind: &str) -> String {
+        let asked = start_of(name, kind);
+        let mut value = self.value(link, &asked);
+        // Many equal values count as one, so GDB may not say that there are more.
+        if asked != name && value.ends_with('}') && !value.ends_with("...}") {
+            value.pop();
+            value.push_str("...}");
+        }
+        value
+    }
+
     fn value(&mut self, link: &mut Link, expression: &str) -> String {
         match self.ask(link, &format!("-data-evaluate-expression {}", quote(expression))) {
             Ok(answer) => answer["value"].as_str().unwrap_or("").into(),
+            // One row of it is already too large.
+            Err(error) if error.contains("max-value-size") => "…".into(),
             Err(error) => format!("<{error}>"),
         }
     }
+}
+
+/// GDB reads an array completely before it shows the start, and those of contest programs are large.
+/// So this asks for no more than what is shown, and one more, which makes GDB write `...`.
+fn start_of(name: &str, kind: &str) -> String {
+    const ELEMENTS: usize = 500_000;
+    let sizes = &kind[kind.rfind('>').unwrap_or(0)..];
+    let sizes: Option<Vec<usize>> = sizes
+        .split('[')
+        .skip(1)
+        .map(|size| size.trim_end().strip_suffix(']')?.parse().ok())
+        .collect();
+    let Some((&count, inner)) = sizes.as_deref().and_then(<[usize]>::split_first) else {
+        return name.into();
+    };
+    let row = inner.iter().fold(1_usize, |all, size| all.saturating_mul(*size)).max(1);
+    let shown = (ELEMENTS / row).clamp(1, MAX_PARTS + 1);
+    if count > shown { format!("{name}[0]@{shown}") } else { name.into() }
 }
 
 /// The variables of the student's file in the answer to `info variables`, with their types.
@@ -232,6 +266,8 @@ fn own_globals(text: &str) -> Vec<(String, String)> {
 /// `a` and `int [10]` for `int a[10]`.
 fn declaration(text: &str) -> Option<(String, String)> {
     let text = text.strip_prefix("static ").unwrap_or(text);
+    // A mark of GCC on globals that hold a `string`.
+    let text = &text.replace("[abi:cxx11]", "");
     let end = text.find('[').filter(|at| !text[..*at].contains('<')).unwrap_or(text.len());
     // In `vector<int> a[5]` the brackets come after the last `>`.
     let end = match text.rfind('>') {
@@ -410,6 +446,22 @@ fn unescape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_for_the_start_of_large_arrays() {
+        for (kind, asked) in [
+            ("int", "a"),
+            ("vector<int>", "a"),
+            ("int [100]", "a"),
+            ("int [100005]", "a[0]@101"),
+            ("vector<int> [100005]", "a[0]@101"),
+            ("int [2000][10000]", "a[0]@50"),
+            ("int [2][100000000]", "a[0]@1"),
+            ("int (&)[100005]", "a[0]@101"),
+        ] {
+            assert_eq!(start_of("a", kind), asked, "{kind}");
+        }
+    }
 
     #[test]
     fn reads_messages() {
