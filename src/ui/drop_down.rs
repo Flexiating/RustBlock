@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use floem::kurbo::Point;
+use floem::kurbo::{Point, Rect, Size};
 use floem::prelude::*;
 use floem::style::{CursorStyle, Style};
 use floem::view::ViewId;
@@ -16,8 +16,13 @@ use crate::commands::{self, Command};
 const ROW: f64 = 26.0;
 const LINE: f64 = 9.0;
 const PADDING: f64 = 4.0;
-/// Between a menu and the right end of the window.
+const BORDER: f64 = 1.0;
+/// Between a menu and the ends of the window.
 const EDGE: f64 = 6.0;
+/// Between a menu and what opens it.
+const GAP: f64 = 2.0;
+/// A menu that is higher scrolls. No menu with a fixed number of rows is.
+const HIGHEST: f64 = 20.0 * ROW;
 /// Room for a path.
 const SUBMENU: f64 = 440.0;
 
@@ -75,6 +80,17 @@ impl Item {
         Self::Row(Row { name, keys: String::new(), can: true, ticked, action })
     }
 
+    /// A row that only says something.
+    pub fn disabled(name: impl Into<String>) -> Self {
+        Self::Row(Row {
+            name: name.into(),
+            keys: String::new(),
+            can: false,
+            ticked: false,
+            action: Rc::new(|| ()),
+        })
+    }
+
     fn can(&self) -> bool {
         match self {
             Self::Line => false,
@@ -95,12 +111,42 @@ impl Item {
     }
 }
 
+/// Of the rows, without what is around them.
+fn rows_height(items: &[Item]) -> f64 {
+    items.iter().map(Item::height).sum()
+}
+
+/// Of a menu that shows all its rows.
+fn full_height(items: &[Item]) -> f64 {
+    rows_height(items) + 2.0 * (PADDING + BORDER)
+}
+
+/// The top and the height of a menu that wants to be `wanted` high. It goes down from `below`, or
+/// up from `above` when it does not fit there and has more room above.
+fn place(wanted: f64, above: f64, below: f64, window: f64) -> (f64, f64) {
+    let wanted = wanted.min(HIGHEST);
+    let (up, down) = ((above - EDGE).max(0.0), (window - EDGE - below).max(0.0));
+    if wanted <= down || down >= up {
+        (below, wanted.min(down))
+    } else {
+        let height = wanted.min(up);
+        (above - height, height)
+    }
+}
+
+/// The same for the menu beside, which begins at `top` and moves up as far as it has to.
+fn place_beside(wanted: f64, top: f64, window: f64) -> (f64, f64) {
+    let height = wanted.min(HIGHEST).min((window - 2.0 * EDGE).max(0.0));
+    (top.min(window - EDGE - height).max(0.0), height)
+}
+
 #[derive(Clone)]
 struct Open {
     owner: Owner,
     items: Rc<[Item]>,
     corner: Point,
     width: f64,
+    height: f64,
     /// What opened it. In a dialog, that gets the keyboard back.
     from: ViewId,
 }
@@ -112,6 +158,9 @@ pub struct Menus {
     row: RwSignal<Option<usize>>,
     /// The row in the menu beside, while that has the keyboard.
     beside: RwSignal<Option<usize>>,
+    /// The row to which the keyboard went last, and whether it is in the menu beside. The menu
+    /// scrolls to it, and not to a row that the pointer is on.
+    reached: RwSignal<Option<(bool, usize)>>,
     /// The words of the menu bar, under which its menus open.
     pub words: RwSignal<Vec<ViewId>>,
     /// Everything in the window.
@@ -124,6 +173,7 @@ impl Menus {
             open: RwSignal::new(None),
             row: RwSignal::new(None),
             beside: RwSignal::new(None),
+            reached: RwSignal::new(None),
             words: RwSignal::new(Vec::new()),
             window: RwSignal::new(None),
         }
@@ -133,10 +183,38 @@ impl Menus {
         self.open.with(|open| open.as_ref().map(|open| open.owner))
     }
 
+    /// Opens a menu down from `corner`.
     pub fn show(self, owner: Owner, items: Vec<Item>, from: ViewId, corner: Point, width: f64) {
+        self.show_at(owner, items, from, corner, 0.0, width);
+    }
+
+    /// `above`: where the menu ends when it opens upward.
+    fn show_at(
+        self,
+        owner: Owner,
+        items: Vec<Item>,
+        from: ViewId,
+        corner: Point,
+        above: f64,
+        width: f64,
+    ) {
+        let window = self.window_size().height;
+        let (top, height) = place(full_height(&items), above, corner.y, window);
+        let corner = Point::new(corner.x, top);
         self.row.set(None);
         self.beside.set(None);
-        self.open.set(Some(Open { owner, items: items.into(), corner, width, from }));
+        self.reached.set(None);
+        self.open.set(Some(Open { owner, items: items.into(), corner, width, height, from }));
+    }
+
+    fn window_size(self) -> Size {
+        self.window.get_untracked().map_or(Size::ZERO, |window| window.visual_rect().size())
+    }
+
+    /// The keyboard goes to a row.
+    fn reach(self, now: RwSignal<Option<usize>>, at: usize) {
+        now.set(Some(at));
+        self.reached.set(Some((now == self.beside, at)));
     }
 
     pub fn close(self) {
@@ -179,7 +257,7 @@ impl Menus {
                 (None, false) => count - by,
             });
             if let Some(next) = order.into_iter().find(|at| items[*at].can()) {
-                now.set(Some(next));
+                self.reach(now, next);
             }
         });
     }
@@ -211,7 +289,7 @@ impl Menus {
             Key::Named(NamedKey::ArrowDown) => self.step(true),
             Key::Named(NamedKey::ArrowUp) => self.step(false),
             Key::Named(NamedKey::ArrowRight | NamedKey::Enter) if submenu && !beside => {
-                self.beside.set(Some(0));
+                self.reach(self.beside, 0);
             }
             Key::Named(NamedKey::ArrowLeft) => menu_bar::turn(app, false),
             Key::Named(NamedKey::ArrowRight) => menu_bar::turn(app, true),
@@ -240,7 +318,7 @@ impl Menus {
                 items[*at].can() && items[*at].name().to_lowercase().starts_with(&letter)
             };
             if let Some(next) = order.into_iter().find(fits) {
-                now.set(Some(next));
+                self.reach(now, next);
             }
         });
     }
@@ -262,8 +340,42 @@ pub fn opens(
         let place = id.visual_rect();
         let window = app.window_width.get_untracked();
         let left = place.x0.min(window - width - EDGE).max(0.0);
-        app.menus.show(owner, Effect::untrack(&items), id, Point::new(left, place.y1 + 2.0), width);
+        let corner = Point::new(left, place.y1 + GAP);
+        app.menus.show_at(owner, Effect::untrack(&items), id, corner, place.y0 - GAP, width);
     })
+}
+
+/// A box that shows what is chosen and opens a menu to choose something else.
+pub fn choice_box(
+    app: App,
+    owner: Owner,
+    width: f64,
+    text: impl Fn() -> String + 'static,
+    items: impl Fn() -> Vec<Item> + 'static,
+) -> Stack {
+    let text =
+        Label::new(text).style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).text_ellipsis());
+    let view = Stack::horizontal()
+        .children((
+            text,
+            icon(icons::CHEVRON_DOWN, 14.0).style(move |s| s.color(app.colours().muted)),
+        ))
+        .style(move |s| {
+            let c = app.colours();
+            s.width(width)
+                .height(26.0)
+                .flex_shrink(0.0)
+                .items_center()
+                .gap(4.0)
+                .padding_horiz(8.0)
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(c.border)
+                .background(c.background)
+                .cursor(CursorStyle::Pointer)
+                .hover(|s| s.border_color(c.muted))
+        });
+    opens(app, view, owner, width, items)
 }
 
 /// The open menu, over everything else.
@@ -275,16 +387,24 @@ pub fn drop_down(app: App) -> impl IntoView {
         let top = if matches!(open.owner, Owner::Bar(_)) { menu_bar::HEIGHT } else { 0.0 };
         let around = Empty::new()
             .style(move |s| s.fixed().inset(0.0).inset_top(top))
-            .on_event_stop(listener::PointerDown, move |_, _| menus.leave(app));
+            .on_event_stop(listener::PointerDown, move |_, _| menus.leave(app))
+            // Its place was for the size from before.
+            .on_event_cont(listener::WindowResized, move |_, _| menus.close());
         let corner = open.corner;
-        let main = list(app, open.items.clone(), corner, open.width, false);
+        let seen = RwSignal::new(0.0);
+        let main = list(app, open.items.clone(), corner, (open.width, open.height), false)
+            .on_scroll(move |part| seen.set(part.y0));
         let beside = Stack::new().children(move || {
             let row = menus.row.get();
             match row.and_then(|at| open.items.get(at)) {
                 Some(Item::More(_, items)) => {
-                    let above: f64 = open.items[..row.unwrap_or(0)].iter().map(Item::height).sum();
-                    let corner = corner + (open.width - 2.0, above);
-                    vec![list(app, items.clone(), corner, SUBMENU, true)]
+                    let above = rows_height(&open.items[..row.unwrap_or(0)]);
+                    let top = corner.y + above - seen.get_untracked();
+                    let window = menus.window_size();
+                    let (top, height) = place_beside(full_height(items), top, window.height);
+                    let left = (corner.x + open.width - 2.0).min(window.width - SUBMENU - EDGE);
+                    let corner = Point::new(left.max(0.0), top);
+                    vec![list(app, items.clone(), corner, (SUBMENU, height), true)]
                 }
                 _ => Vec::new(),
             }
@@ -293,9 +413,29 @@ pub fn drop_down(app: App) -> impl IntoView {
     })
 }
 
-fn list(app: App, items: Rc<[Item]>, corner: Point, width: f64, beside: bool) -> impl IntoView {
+fn list(
+    app: App,
+    items: Rc<[Item]>,
+    corner: Point,
+    (width, height): (f64, f64),
+    beside: bool,
+) -> Scroll {
     let rows = items.iter().cloned().enumerate().map(|(at, item)| row(app, at, item, beside));
-    Stack::vertical().children(rows.collect::<Vec<_>>()).style(move |s| {
+    let rows = Stack::vertical()
+        .children(rows.collect::<Vec<_>>())
+        .style(|s| s.width_full().padding(PADDING));
+    // At first what is chosen can be seen.
+    let ticked = items.iter().position(|item| matches!(item, Item::Row(row) if row.ticked));
+    let to = move || {
+        let reached = app.menus.reached.get();
+        let Some(at) = reached.filter(|(there, _)| *there == beside).map(|(_, at)| at).or(ticked)
+        else {
+            return Rect::ZERO;
+        };
+        let top = PADDING + rows_height(&items[..at]);
+        Rect::new(0.0, top - PADDING, 0.0, top + items[at].height() + PADDING)
+    };
+    Scroll::new(rows).ensure_visible(to).style(move |s| {
         let c = app.colours();
         s.fixed()
             // Before what lies around it.
@@ -303,9 +443,9 @@ fn list(app: App, items: Rc<[Item]>, corner: Point, width: f64, beside: bool) ->
             .inset_left(corner.x)
             .inset_top(corner.y)
             .width(width)
-            .padding(PADDING)
+            .height(height)
             .background(c.bar)
-            .border(1.0)
+            .border(BORDER)
             .border_color(c.border)
             .border_radius(6.0)
     })
@@ -368,4 +508,31 @@ fn row(app: App, at: usize, item: Item, beside: bool) -> Box<dyn View> {
             menus.choose(&item);
         })
         .into_any()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_opens_where_it_has_room_and_stays_in_the_window() {
+        // As before, when there is room.
+        assert_eq!(place(100.0, 38.0, 68.0, 700.0), (68.0, 100.0));
+        // At the bottom of the window.
+        assert_eq!(place(100.0, 600.0, 630.0, 700.0), (500.0, 100.0));
+        // Neither has room enough: the larger one, and it scrolls.
+        assert_eq!(place(500.0, 200.0, 230.0, 400.0), (6.0, 194.0));
+        assert_eq!(place(500.0, 100.0, 130.0, 400.0), (130.0, 264.0));
+        // Two hundred rows.
+        assert_eq!(place(5210.0, 38.0, 68.0, 2000.0), (68.0, HIGHEST));
+        // A window with no room at all.
+        assert_eq!(place(100.0, 2.0, 30.0, 20.0), (30.0, 0.0));
+    }
+
+    #[test]
+    fn the_menu_beside_moves_up_to_fit() {
+        assert_eq!(place_beside(100.0, 50.0, 700.0), (50.0, 100.0));
+        assert_eq!(place_beside(100.0, 650.0, 700.0), (594.0, 100.0));
+        assert_eq!(place_beside(900.0, 50.0, 400.0), (6.0, 388.0));
+    }
 }
