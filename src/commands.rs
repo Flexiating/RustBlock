@@ -239,6 +239,12 @@ pub fn find(key: &Key, held: Modifiers) -> Option<Command> {
     TABLE.iter().find(|entry| entry.modifiers() == held && entry.is_key(key)).map(|e| e.command)
 }
 
+/// Alt with a letter, which opens a menu on Windows. AltGr, which types letters, is Ctrl and Alt.
+pub fn opens_menu(key: &Key, held: Modifiers) -> bool {
+    let held = held & (Modifiers::CONTROL | Modifiers::META | Modifiers::ALT);
+    held == Modifiers::ALT && matches!(key, Key::Character(_))
+}
+
 impl Entry {
     fn modifiers(&self) -> Modifiers {
         let mut all = Modifiers::empty();
@@ -417,6 +423,16 @@ fn recent(app: App, menu: Submenu) -> Submenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alt_with_a_letter_opens_a_menu() {
+        let letter = Key::Character("d".into());
+        assert!(opens_menu(&letter, Modifiers::ALT));
+        assert!(opens_menu(&letter, Modifiers::ALT | Modifiers::SHIFT));
+        assert!(!opens_menu(&letter, Modifiers::empty()));
+        assert!(!opens_menu(&letter, Modifiers::CONTROL | Modifiers::ALT));
+        assert!(!opens_menu(&Key::Named(NamedKey::ArrowUp), Modifiers::ALT));
+    }
 
     #[test]
     fn no_key_does_two_things() {

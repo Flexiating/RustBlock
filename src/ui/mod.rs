@@ -103,7 +103,12 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         );
     });
     if cfg!(any(windows, target_os = "macos")) {
-        Effect::new(move |_| window.set_menu(commands::menu_bar(app)));
+        // Only for what the menus show, and not for each change of the settings.
+        let shown = Memo::new(move |_| (app.settings.with(|s| s.language), app.recent.get()));
+        Effect::new(move |_| {
+            shown.track();
+            window.set_menu(Effect::untrack(|| commands::menu_bar(app)));
+        });
     }
 
     let middle = Stack::vertical()
@@ -118,8 +123,14 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         ))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_height(0.0).width_full());
 
-    Stack::vertical()
-        .children((toolbar::toolbar(app), main, status_bar::status_bar(app), overlay(app)))
+    let all = Stack::vertical().children((
+        toolbar::toolbar(app),
+        main,
+        status_bar::status_bar(app),
+        overlay(app),
+    ));
+    // Windows opens the menu by itself, but the letter would be typed as well.
+    widgets::keys_first(all, |key, held| cfg!(windows) && commands::opens_menu(key, held))
         .style(move |s| {
             let c = app.colours();
             s.size_full()

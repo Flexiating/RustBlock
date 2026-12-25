@@ -44,7 +44,7 @@ src/ui/         the views (toolbar, sidebar for Management, panel for Logs & oth
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program
-vendor/         a changed copy of one small Floem crate, see its README
+vendor/         changed copies of one small Floem crate and of the menu crate, see the README
 docs/           the design, and measurements
 ```
 Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.
