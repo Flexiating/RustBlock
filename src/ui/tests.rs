@@ -194,7 +194,7 @@ fn an_error_leads_to_its_line() {
     let (mut page, tab) = Page::with("a.cpp", "int main() {\n    return y;\n}\n");
     page.key(NamedKey::F9, Modifiers::empty());
     page.wait(|app| !app.jobs.is_busy());
-    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Problems));
+    assert_eq!(page.app.panel.get_untracked(), Panel::Messages);
     assert_eq!(page.app.jobs.problems.with_untracked(Vec::len), 1);
     page.app.go_to_problem(0);
     page.step();
@@ -349,7 +349,7 @@ fn the_file_list_follows_the_pointer() {
     page.window.pointer_move(edge + 80.0, 400.0);
     page.window.pointer_up(edge + 80.0, 400.0);
     page.step();
-    assert_eq!(page.app.sidebar_width.get_untracked(), 288.0);
+    assert_eq!(page.app.sidebar_width.get_untracked(), 280.0);
 }
 
 #[test]
@@ -390,7 +390,7 @@ fn one_can_read_while_a_program_prints() {
 /// A page whose Output panel is laid out, with no program.
 fn with_output() -> Page {
     let (mut page, _) = Page::with("a.cpp", "");
-    page.app.panel.set(Some(Panel::Output));
+    page.app.show_panel(Panel::Program);
     page.wait(|app| {
         let editor = app.jobs.output_editor.get_untracked();
         editor.is_some_and(|editor| editor.viewport.get_untracked().height() > 0.0)
@@ -565,7 +565,7 @@ fn a_changed_test_forgets_its_result_and_an_error_stops_all() {
     page.write("!");
     page.app.run(Command::Test);
     page.wait(|app| !app.jobs.is_busy());
-    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Problems));
+    assert_eq!(page.app.panel.get_untracked(), Panel::Messages);
     assert_eq!(tab.tests.list.with_untracked(|all| all[0].state.get_untracked()), State::New);
 }
 
@@ -606,7 +606,7 @@ fn debugs_from_a_breakpoint_line_by_line() {
     page.wait(|app| app.is_debugging());
     page.write("21\n");
     page.wait(|app| app.debug.pause.with_untracked(Option::is_some));
-    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Debug));
+    assert_eq!(page.app.panel.get_untracked(), Panel::Debugger);
     let pause = page.app.debug.pause.get_untracked().unwrap();
     assert_eq!((pause.frames[0].line, pause.locals[0].value.as_str()), (7, "21"));
     let now = tab.marks.borrow().now.unwrap();
@@ -621,7 +621,7 @@ fn debugs_from_a_breakpoint_line_by_line() {
     page.key(NamedKey::F8, Modifiers::empty());
     page.wait(|app| !app.jobs.is_busy());
     assert!(page.output().contains("42"), "{}", page.output());
-    assert_eq!(page.app.panel.get_untracked(), Some(Panel::Output));
+    assert_eq!(page.app.panel.get_untracked(), Panel::Program);
     assert_eq!(tab.marks.borrow().now, None);
 }
 
@@ -654,4 +654,162 @@ fn python_is_not_debugged() {
     let (mut page, _) = Page::with("a.py", "print(1)\n");
     page.key(NamedKey::F8, Modifiers::empty());
     assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+}
+
+#[test]
+fn builds_rebuilds_and_runs_the_last_program() {
+    let (mut page, tab) = Page::with("a.cpp", "#include <cstdio>\nint main() { puts(\"one\"); }\n");
+    let log = |page: &Page| -> Vec<String> {
+        page.app.jobs.build_log.with_untracked(|all| all.iter().map(|l| l.text.clone()).collect())
+    };
+    // Not built yet: it asks, and Enter builds and runs.
+    page.key(NamedKey::F10, MAIN);
+    page.wait(|app| app.overlay.with_untracked(Option::is_some));
+    page.key(NamedKey::Enter, Modifiers::empty());
+    page.wait(|app| matches!(app.jobs.status.get_untracked(), Status::Ended(..)));
+    assert!(page.output().starts_with("one"), "{}", page.output());
+
+    page.key(NamedKey::F9, MAIN);
+    page.wait(|app| !app.jobs.is_busy());
+    assert_eq!(page.app.panel.get_untracked(), Panel::BuildLog);
+    assert!(log(&page).contains(&"Target is up to date.".to_string()));
+    page.key(NamedKey::F11, MAIN);
+    page.wait(|app| !app.jobs.is_busy());
+    let all = log(&page);
+    assert!(all[0].contains("Build file: a.cpp") && all[1].contains("-O2"), "{all:?}");
+    assert!(all.last().unwrap().starts_with("0 error(s), 0 warning(s)"), "{all:?}");
+
+    // What was typed since is neither built nor saved.
+    let path = tab.path.get_untracked().unwrap();
+    tab.focus();
+    page.step();
+    page.write("wrong");
+    page.key(NamedKey::F10, MAIN);
+    page.wait(|app| matches!(app.jobs.status.get_untracked(), Status::Ended(..)));
+    assert!(page.output().starts_with("one"), "{}", page.output());
+    assert!(tab.dirty.get_untracked() && !read(&path).contains("wrong"));
+}
+
+#[test]
+fn a_program_says_how_it_ended() {
+    let (mut page, _) =
+        Page::with("a.cpp", "#include <cstdio>\nint main() { printf(\"hi\"); return 3; }");
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| !app.jobs.is_busy());
+    let output = page.output();
+    assert!(output.starts_with("hi\n\nProcess returned 3 (0x3)   execution time : "), "{output}");
+    assert_eq!(page.app.panel.get_untracked(), Panel::Program);
+}
+
+#[test]
+fn comments_and_duplicates_lines() {
+    let (mut page, tab) = Page::with("a.cpp", "a;\n  b;\n");
+    let shift = MAIN | Modifiers::SHIFT;
+    let mut press = |letter: &str, held| {
+        page.window.key_press(Key::Character(letter.into()), Code::Unidentified, held);
+        page.step();
+    };
+    tab.select(0..6);
+    press("C", shift);
+    assert_eq!(tab.text().to_string(), "//a;\n//  b;\n");
+    press("X", shift);
+    assert_eq!(tab.text().to_string(), "a;\n  b;\n");
+    tab.select(4..4);
+    press("d", MAIN);
+    assert_eq!(tab.text().to_string(), "a;\n  b;\n  b;\n");
+    assert_eq!(tab.selection(), 4..4);
+    tab.select(0..1);
+    press("d", MAIN);
+    assert_eq!(tab.text().to_string(), "aa;\n  b;\n  b;\n");
+    page.app.run(Command::Undo);
+    page.step();
+    assert_eq!(tab.text().to_string(), "a;\n  b;\n  b;\n");
+    page.app.run(Command::Redo);
+    page.step();
+    assert_eq!(tab.text().to_string(), "aa;\n  b;\n  b;\n");
+}
+
+#[test]
+fn saves_every_file() {
+    let (mut page, one) = Page::with("a.cpp", "");
+    page.write("1");
+    let two = page.open("b.cpp", "");
+    page.write("2");
+    page.window.key_press(Key::Character("S".into()), Code::Unidentified, MAIN | Modifiers::SHIFT);
+    page.step();
+    for (tab, text) in [(one, "1"), (two, "2")] {
+        assert!(!tab.dirty.get_untracked());
+        assert_eq!(read(&tab.path.get_untracked().unwrap()), text);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_end_of_the_input_still_reaches_a_program() {
+    let code = "#include <cstdio>\nint main() { while (getchar() != EOF); puts(\"end\"); }";
+    let (mut page, tab) = Page::with("a.cpp", code);
+    page.key(NamedKey::F9, Modifiers::empty());
+    page.wait(|app| app.jobs.running().is_some());
+    page.step();
+    page.window.key_press(Key::Character("d".into()), Code::Unidentified, Modifiers::CONTROL);
+    page.wait(|app| !app.jobs.is_busy());
+    assert!(page.output().contains("end"), "{}", page.output());
+    assert_eq!(tab.text().to_string(), code);
+}
+
+#[test]
+fn keys_in_the_find_field_leave_the_code_alone() {
+    let (mut page, tab) = Page::with("a.cpp", "a b");
+    page.write("x");
+    page.command("f");
+    page.write("find");
+    page.command("a");
+    page.command("x");
+    page.command("z");
+    assert_eq!(tab.text().to_string(), "xa b");
+    page.write("b");
+    assert!(page.app.find.wanted.get_untracked().ends_with('b'));
+}
+
+#[test]
+fn panes_and_recent_files_are_back_after_a_restart() {
+    let mut page = Page::new();
+    let a = page.file("a.cpp", "");
+    let b = page.file("b.cpp", "");
+    page.app.open(&a);
+    page.app.open(&b);
+    page.app.open(&a);
+    page.key(NamedKey::F2, Modifiers::SHIFT);
+    page.key(NamedKey::F2, Modifiers::empty());
+    assert!(!page.app.logs.get_untracked() && !page.app.sidebar.get_untracked());
+    page.app.tests_width.set(300.0);
+    page.step();
+    assert!(page.app.may_leave());
+    let Page { window, home, .. } = page;
+    drop(window);
+    let page = Page::at(home);
+    assert_eq!(page.app.recent.get_untracked(), [a, b]);
+    assert!(!page.app.logs.get_untracked() && !page.app.sidebar.get_untracked());
+    assert_eq!(page.app.tests_width.get_untracked(), 300.0);
+}
+
+#[test]
+fn two_windows_share_the_recent_files() {
+    let first = Page::new();
+    let (a, b) = (first.file("a.cpp", ""), first.file("b.cpp", ""));
+    let Page { window, app, home, endless, _hook } = first;
+    let folder = home.path().to_path_buf();
+    let store = Store::open(&folder.join("data")).ok();
+    app.open(&a);
+    let _keep = (window, endless, _hook);
+    let second = Page::from(home, store);
+    second.app.open(&b);
+    app.open(&second.file("c.cpp", ""));
+    let names: Vec<_> = app
+        .recent
+        .get_untracked()
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["c.cpp", "b.cpp", "a.cpp"]);
 }

@@ -283,6 +283,18 @@ fn paste(ed: &Editor) {
     }
 }
 
+/// What the menu and the toolbar do with the code. The keys for these go to whatever has the
+/// keyboard instead.
+pub fn edit_command(tab: &Tab, command: &EditorCommand) {
+    let Some(ed) = tab.editor.get_untracked() else { return };
+    if *command == EditorCommand::Edit(EditCommand::ClipboardPaste) {
+        paste(&ed);
+    } else {
+        ed.doc().run_command(&ed, command, None, Modifiers::empty());
+    }
+    tab.focus();
+}
+
 /// Floem's keys, with what is missing for writing code.
 fn keymap() -> KeypressMap {
     let mut map = KeypressMap::default();

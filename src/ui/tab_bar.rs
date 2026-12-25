@@ -125,7 +125,9 @@ fn run_button(app: App) -> impl IntoView {
                 .children((
                     play,
                     stop,
-                    Label::new(move || app.t(if busy() { texts::STOP } else { texts::RUN })),
+                    Label::new(move || {
+                        app.t(if busy() { texts::STOP } else { texts::M_BUILD_RUN })
+                    }),
                     Label::new(Command::Run.keys()).style(move |s| {
                         s.font_size(11.0)
                             .color(app.colours().on_primary.multiply_alpha(0.75))

@@ -42,7 +42,7 @@ pub struct TabData {
     pub dirty: RwSignal<bool>,
     /// Goes up with every edit.
     pub edits: RwSignal<u64>,
-    pub format: Cell<Format>,
+    pub format: RwSignal<Format>,
     pub stamp: Cell<Option<Stamp>>,
     /// The text as it is on the disk.
     saved: RefCell<Rope>,
@@ -94,7 +94,7 @@ impl TabData {
                 doc: Rc::new(TextDocument::new(scope, text.clone())),
                 dirty: RwSignal::new(false),
                 edits: RwSignal::new(0),
-                format: Cell::new(format),
+                format: RwSignal::new(format),
                 stamp: Cell::new(stamp),
                 saved: RefCell::new(text),
                 marks: RefCell::default(),

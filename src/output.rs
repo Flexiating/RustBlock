@@ -1,4 +1,4 @@
-//! The Output panel: what the program prints, with a keyboard that goes to the program.
+//! The Program log: what the program prints, with a keyboard that goes to the program.
 
 use std::rc::Rc;
 
@@ -119,7 +119,11 @@ impl Document for OutputDocument {
 pub fn output(app: App) -> impl IntoView {
     let keys = Rc::new(KeypressMap::default());
     let editor = TextEditor::with_key_handler("", move |ed, press| {
-        if let Some(command) = commands::find(&press.key, press.modifiers) {
+        // The end of the input for a program, and nothing else while one runs.
+        let ends_input = press.modifiers == Modifiers::CONTROL
+            && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("d"))
+            && app.jobs.running().is_some();
+        if !ends_input && let Some(command) = commands::find(&press.key, press.modifiers) {
             app.run(command);
             return CommandExecuted::Yes;
         }

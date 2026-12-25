@@ -91,7 +91,7 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
             name.map_or_else(|| "RustBlock".into(), |name| format!("{name} - RustBlock")),
         );
     });
-    if cfg!(target_os = "macos") {
+    if cfg!(any(windows, target_os = "macos")) {
         Effect::new(move |_| window.set_menu(commands::menu_bar(app)));
     }
 
@@ -160,7 +160,7 @@ fn rail(app: App) -> impl IntoView {
             icon_button(app, icons::FILES, Command::Sidebar, move || app.sidebar.get()),
             icon_button(app, icons::SEARCH, Command::Find, move || app.find.open.get()),
             Empty::new().style(|s| s.flex_grow(1.0)),
-            icon_button(app, icons::SETTINGS, Command::Settings, || false),
+            icon_button(app, icons::SETTINGS, Command::Compiler, || false),
         ))
         .style(move |s| {
             let c = app.colours();

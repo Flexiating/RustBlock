@@ -332,7 +332,7 @@ fn result_view(app: App, outcome: &Outcome) -> impl IntoView {
         let end = text.char_indices().nth(MAX_SHOWN).map(|(at, _)| at);
         let shown = text[..end.unwrap_or(text.len())].trim_end().replace('\r', "");
         let title = Label::new(move || {
-            let cut = if end.is_some() { app.t(texts::CUT) } else { "" };
+            let cut = if end.is_some() { app.t(texts::SHOWN_CUT) } else { "" };
             format!("{} {cut}", app.t(name)).trim_end().to_string()
         })
         .style(move |s| s.font_size(12.0).color(app.colours().muted).margin_top(4.0));

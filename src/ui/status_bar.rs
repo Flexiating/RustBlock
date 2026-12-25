@@ -24,7 +24,7 @@ pub fn status_bar(app: App) -> impl IntoView {
     };
     let compiler = part(Stack::new().children(Label::new(move || compile_text(app))))
         .style(move |s| s.apply_if(compile_text(app).is_empty(), |s| s.hide()))
-        .on_click(move |_| app.run(Command::Settings));
+        .on_click(move |_| app.run(Command::Compiler));
     let notice = Label::new(move || app.notice.get().map_or("", |text| app.t(text)));
     let place = Label::new(move || place_text(app));
     let theme = part(Stack::new().children((

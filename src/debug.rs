@@ -94,7 +94,7 @@ impl App {
             debug::Event::Output => self.new_output(),
             debug::Event::Ended(ending, took) => {
                 self.clear_debug();
-                self.panel.set(Some(Panel::Output));
+                self.show_panel(Panel::Program);
                 self.job_ended(ending, took);
             }
             debug::Event::Failed(error) => {
@@ -124,7 +124,7 @@ impl App {
         let line = pause.frames.get(pause.frame).map_or(0, |frame| frame.line);
         self.jobs.status.set(Status::Paused(pause.crash));
         debug.pause.set(Some(pause));
-        self.panel.set(Some(Panel::Debug));
+        self.show_panel(Panel::Debugger);
         if self.debug.typed.get_untracked() {
             self.new_output();
         }
@@ -153,7 +153,7 @@ impl App {
                 tab.mark(|marks| marks.now = None);
             }
             if debug.typed.get_untracked() {
-                self.panel.set(Some(Panel::Output));
+                self.show_panel(Panel::Program);
                 self.focus_output();
             }
         });

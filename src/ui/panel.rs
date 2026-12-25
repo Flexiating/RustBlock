@@ -22,7 +22,7 @@ pub fn panel(app: App) -> impl IntoView {
         })
         .style(move |s| {
             let c = app.colours();
-            let now = app.panel.get() == Some(which);
+            let now = app.panel.get() == which;
             s.height_full()
                 .items_center()
                 .border_bottom(2.0)
@@ -30,7 +30,7 @@ pub fn panel(app: App) -> impl IntoView {
                 .color(if now { c.foreground } else { c.muted })
                 .cursor(CursorStyle::Pointer)
         })
-        .on_click(move |_| app.panel.set(Some(which)))
+        .on_click(move |_| app.panel.set(which))
     };
     let status = Label::new(move || status_text(app)).style(move |s| {
         let c = app.colours();
@@ -45,22 +45,22 @@ pub fn panel(app: App) -> impl IntoView {
     });
     let copy = Stack::new()
         .children(small_button(app, icons::COPY, texts::COPY, move || output::copy(app)))
-        .style(move |s| s.apply_if(app.panel.get() != Some(Panel::Output), |s| s.hide()));
+        .style(move |s| s.apply_if(app.panel.get() != Panel::Program, |s| s.hide()));
     let header = Stack::horizontal()
         .children((
             title(
-                Panel::Problems,
-                texts::PROBLEMS,
+                Panel::Messages,
+                texts::BUILD_MESSAGES,
                 Box::new(move || app.jobs.problems.with(Vec::len)),
             ),
-            title(Panel::Output, texts::OUTPUT, Box::new(|| 0)),
-            title(Panel::Debug, texts::DEBUG, Box::new(|| 0)),
+            title(Panel::Program, texts::PROGRAM, Box::new(|| 0)),
+            title(Panel::Debugger, texts::DEBUGGER, Box::new(|| 0)),
             debug_panel::steps(app),
             Empty::new().style(|s| s.flex_grow(1.0)),
             status,
             copy,
             small_button(app, icons::CLOSE, texts::CLOSE, move || {
-                app.panel.set(None);
+                app.logs.set(false);
                 app.focus_editor();
             }),
         ))
@@ -79,15 +79,15 @@ pub fn panel(app: App) -> impl IntoView {
                 .flex_basis(0.0)
                 .min_height(0.0)
                 .width_full()
-                .apply_if(app.panel.get() != Some(which), |s| s.hide())
+                .apply_if(app.panel.get() != which, |s| s.hide())
         }
     };
     let output = Stack::new()
         .children(output::output(app))
         .style(|s| s.padding_left(16.0))
-        .style(shown(Panel::Output));
-    let problems = Stack::new().children(problems(app)).style(shown(Panel::Problems));
-    let debug = Stack::new().children(debug_panel::debug_panel(app)).style(shown(Panel::Debug));
+        .style(shown(Panel::Program));
+    let problems = Stack::new().children(problems(app)).style(shown(Panel::Messages));
+    let debug = Stack::new().children(debug_panel::debug_panel(app)).style(shown(Panel::Debugger));
     let edge = divider(app, Edge::Top, app.panel_height, 96.0..=640.0);
     Stack::vertical().children((edge, header, output, problems, debug)).style(move |s| {
         let c = app.colours();
@@ -97,7 +97,7 @@ pub fn panel(app: App) -> impl IntoView {
             .background(c.background)
             .border_top(1.0)
             .border_color(c.border)
-            .apply_if(app.panel.get().is_none() || app.active.get().is_none(), |s| s.hide())
+            .apply_if(!app.logs.get(), |s| s.hide())
     })
 }
 
@@ -156,7 +156,6 @@ fn status_text(app: App) -> String {
         Status::None => return String::new(),
         Status::Building => app.t(texts::BUILDING).into(),
         Status::Running => app.t(texts::RUNNING).into(),
-        Status::Built => app.t(texts::BUILT).into(),
         Status::BuildFailed => app.t(texts::BUILD_FAILED).into(),
         Status::Testing => return app.t(texts::TESTING).into(),
         // Without answers there is nothing to count.
@@ -170,9 +169,8 @@ fn status_text(app: App) -> String {
             let seconds = format!("{:.2}", took.as_secs_f64());
             match ending {
                 Ending::Stopped => fill(app.t(texts::STOPPED), &[&seconds]),
-                Ending::Finished(code) => {
-                    fill(app.t(texts::FINISHED), &[&seconds, &exit_code(code)])
-                }
+                // The program's log says it.
+                Ending::Finished(_) => String::new(),
                 Ending::Crashed(crash, _) => {
                     fill(app.t(texts::CRASHED_AFTER), &[app.t(crash_text(crash)), &seconds])
                 }

@@ -39,47 +39,122 @@ macro_rules! texts {
 }
 
 texts! {
-    // Commands
+    // Menus. What Code::Blocks has is called the same in both languages.
+    MENU_APP: "RustBlock", "RustBlock";
+    MENU_FILE: "File", "File";
+    MENU_EDIT: "Edit", "Edit";
+    MENU_VIEW: "View", "View";
+    MENU_SEARCH: "Search", "Search";
+    MENU_BUILD: "Build", "Build";
+    MENU_DEBUG: "Debug", "Debug";
+    MENU_TOOLS: "Tools", "Tools";
+    MENU_SETTINGS: "Settings", "Settings";
+    MENU_HELP: "Help", "Help";
+    M_NEW: "New file", "New file";
+    M_OPEN: "Open...", "Open...";
+    M_OPEN_FOLDER: "Open folder...", "Open folder...";
+    M_RECENT: "Recent files", "Recent files";
+    M_SAVE: "Save file", "Save file";
+    M_SAVE_AS: "Save file as...", "Save file as...";
+    M_SAVE_ALL: "Save all files", "Save all files";
+    M_CLOSE: "Close file", "Close file";
+    M_QUIT: "Quit", "Quit";
+    M_UNDO: "Undo", "Undo";
+    M_REDO: "Redo", "Redo";
+    M_CUT: "Cut", "Cut";
+    M_COPY: "Copy", "Copy";
+    M_PASTE: "Paste", "Paste";
+    M_SELECT_ALL: "Select all", "Select all";
+    M_COMMENT: "Comment", "Comment";
+    M_UNCOMMENT: "Uncomment", "Uncomment";
+    M_TOGGLE_COMMENT: "Toggle comment", "Toggle comment";
+    M_DUPLICATE: "Duplicate line", "Duplicate line";
+    M_MANAGEMENT: "Management", "Management";
+    M_LOGS: "Logs", "Logs";
+    M_FIND: "Find...", "Find...";
+    M_REPLACE: "Replace...", "Replace...";
+    M_FIND_NEXT: "Find next", "Find next";
+    M_FIND_PREVIOUS: "Find previous", "Find previous";
+    M_GO_TO_LINE: "Goto line...", "Goto line...";
+    M_BUILD: "Build", "Build";
+    M_RUN: "Run", "Run";
+    M_BUILD_RUN: "Build and run", "Build and run";
+    M_REBUILD: "Rebuild", "Rebuild";
+    M_ABORT: "Abort", "Abort";
+    M_DEBUG: "Start / Continue", "Start / Continue";
+    M_STEP_OVER: "Next line", "Next line";
+    M_STEP_INTO: "Step into", "Step into";
+    M_STEP_OUT: "Step out", "Step out";
+    M_BREAKPOINT: "Toggle breakpoint", "Toggle breakpoint";
+    M_STOP_DEBUGGER: "Stop debugger", "Stop debugger";
+    M_COMPILER: "Compiler...", "Compiler...";
+    M_ENVIRONMENT: "Environment...", "Environment...";
+
+    // Panes
+    LOGS: "Logs & others", "Logs & others";
+    BUILD_LOG: "Build log", "Build log";
+    BUILD_MESSAGES: "Build messages", "Build messages";
+    PROGRAM: "Program", "Program";
+    DEBUGGER: "Debugger", "Debugger";
+    OPEN_FILES: "Open files", "Open files";
+    COL_FILE: "File", "File";
+    COL_LINE: "Line", "Line";
+    COL_MESSAGE: "Message", "Message";
+
+    // What the commands do
     NEW_FILE: "Tệp mới", "New file";
     OPEN_FILE: "Mở tệp", "Open file";
     OPEN_FOLDER: "Mở thư mục", "Open folder";
-    SAVE: "Lưu", "Save";
+    SAVE_FILE: "Lưu tệp này", "Save this file";
     SAVE_AS: "Lưu thành", "Save as";
+    SAVE_ALL: "Lưu mọi tệp", "Save every file";
     CLOSE_TAB: "Đóng tệp", "Close file";
     NEXT_TAB: "Tệp kế tiếp", "Next file";
     PREVIOUS_TAB: "Tệp trước", "Previous file";
     QUICK_OPEN: "Mở tệp theo tên", "Open file by name";
     GO_TO_LINE: "Đi tới dòng", "Go to line";
+    UNDO: "Hoàn tác", "Undo";
+    REDO: "Làm lại", "Redo";
+    CUT: "Cắt", "Cut";
+    COPY: "Chép", "Copy";
+    PASTE: "Dán", "Paste";
+    SELECT_ALL: "Chọn tất cả", "Select all";
     FIND: "Tìm", "Find";
     REPLACE: "Thay thế", "Replace";
     FIND_NEXT: "Kết quả kế tiếp", "Next match";
     FIND_PREVIOUS: "Kết quả trước", "Previous match";
-    COMMENT: "Bật hoặc tắt chú thích", "Toggle comment";
-    RUN: "Chạy", "Run";
-    BUILD: "Chỉ biên dịch", "Compile only";
+    COMMENT: "Ghi chú các dòng", "Comment the lines";
+    UNCOMMENT: "Bỏ ghi chú các dòng", "Uncomment the lines";
+    TOGGLE_COMMENT: "Bật hoặc tắt ghi chú", "Toggle comment";
+    DUPLICATE: "Nhân đôi dòng", "Duplicate the line";
+    BUILD_RUN: "Biên dịch rồi chạy", "Compile, then run";
+    RUN_LAST: "Chạy bản đã biên dịch gần nhất", "Run what was compiled last";
+    BUILD: "Biên dịch, không chạy", "Compile without running";
+    REBUILD: "Biên dịch lại từ đầu", "Compile again from scratch";
     STOP: "Dừng", "Stop";
     TEST_ALL: "Chạy mọi test", "Run all tests";
     TESTS: "Test mẫu", "Sample tests";
     DEBUG_GO: "Gỡ lỗi, chạy tiếp", "Debug, continue";
     STEP_OVER: "Dòng kế tiếp", "Next line";
-    STEP_INTO: "Vào trong hàm", "Step into";
-    STEP_OUT: "Ra khỏi hàm", "Step out";
+    STEP_INTO: "Vào trong hàm", "Step into the function";
+    STEP_OUT: "Ra khỏi hàm", "Step out of the function";
     BREAKPOINT: "Đặt hoặc bỏ điểm dừng", "Toggle breakpoint";
-    SIDEBAR: "Danh sách tệp", "File list";
-    PANEL: "Bảng kết quả", "Results panel";
-    SETTINGS: "Cài đặt", "Settings";
+    SIDEBAR: "Các tệp", "Files";
+    PANEL: "Khung kết quả", "Results";
+    THEME: "Đổi nền tối, sáng", "Dark or light theme";
     ZOOM_IN: "Phóng to chữ", "Larger text";
     ZOOM_OUT: "Thu nhỏ chữ", "Smaller text";
+    ABOUT: "Về RustBlock", "About RustBlock";
     QUIT: "Thoát RustBlock", "Quit RustBlock";
-    MENU_FILE: "Tệp", "File";
-    MENU_EDIT: "Sửa", "Edit";
-    MENU_VIEW: "Hiển thị", "View";
-    MENU_RUN: "Chạy", "Run";
+
+    // About
+    ABOUT_BODY: "Phiên bản {}\nTrình soạn thảo C++ và Python của Minhfxb CP, bố cục quen thuộc với người dùng Code::Blocks. RustBlock không thuộc dự án Code::Blocks.\nMã nguồn mở theo giấy phép GPL 3.", "Version {}\nThe C++ and Python editor of Minhfxb CP, laid out for people who know Code::Blocks. RustBlock is not part of the Code::Blocks project.\nOpen source under the GPL 3 licence.";
 
     // Files
     FILES: "Tệp", "Files";
     NO_FOLDER: "Mở một thư mục để thấy các tệp trong đó", "Open a folder to see its files";
     UNTITLED: "Chưa đặt tên {}", "Untitled {}";
+    SAVE: "Lưu", "Save";
     CLOSE: "Đóng", "Close";
     CANCEL: "Hủy", "Cancel";
     DONT_SAVE: "Không lưu", "Don’t save";
@@ -111,16 +186,11 @@ texts! {
     REPLACE_ALL: "Thay tất cả", "Replace all";
 
     // Results
-    PROBLEMS: "Lỗi", "Problems";
-    OUTPUT: "Kết quả chạy", "Output";
     NO_PROBLEMS: "Không có lỗi nào", "No problems";
-    COPY: "Chép", "Copy";
     BUILDING: "Đang biên dịch", "Compiling";
     RUNNING: "Đang chạy, có thể gõ dữ liệu vào đây", "Running, you can type input here";
-    BUILT: "Biên dịch xong", "Compiled";
     BUILD_FAILED: "Biên dịch lỗi", "Did not compile";
     STOPPED: "Đã dừng sau {} giây", "Stopped after {} s";
-    FINISHED: "Chạy xong sau {} giây, mã thoát {}", "Finished in {} s, exit code {}";
     CRASHED_AFTER: "{} ({} giây)", "{} ({} s)";
     CRASH_MEMORY: "Truy cập sai vùng nhớ, hoặc đệ quy quá sâu", "Wrong memory access, or recursion too deep";
     CRASH_STACK: "Tràn stack, thường do đệ quy quá sâu", "Stack overflow, usually from deep recursion";
@@ -168,10 +238,9 @@ texts! {
     DIFFERENT: "Từ thứ {}: cần {}, nhận được {}", "Word {}: expected {}, got {}";
     MISSING_WORD: "Thiếu từ thứ {}: {}", "Word {} is missing: {}";
     EXTRA_WORD: "Thừa từ thứ {}: {}", "Word {} is too much: {}";
-    CUT: "(chỉ hiện phần đầu)", "(only the start is shown)";
+    SHOWN_CUT: "(chỉ hiện phần đầu)", "(only the start is shown)";
 
     // Debugger
-    DEBUG: "Gỡ lỗi", "Debug";
     DEBUG_HINT: "Bấm vào lề trái của một dòng để đặt điểm dừng, rồi nhấn F8", "Click left of a line to set a breakpoint, then press F8";
     DEBUG_RUNNING: "Chương trình đang chạy", "The program is running";
     LOCALS: "Biến trong hàm", "Local variables";
@@ -186,6 +255,9 @@ texts! {
     NO_DEBUGGER_APPLE: "Cập nhật bộ công cụ dòng lệnh của Apple trong Cài đặt phần mềm", "Update Apple’s command line tools in Software Update";
 
     // Problems before running
+    NOT_BUILT_TITLE: "Tệp này chưa được biên dịch", "This file has not been built yet";
+    NOT_BUILT_BODY: "Biên dịch ngay bây giờ rồi chạy?", "Build it now, then run it?";
+    RECENT_GONE: "Tệp không còn ở {}", "The file is no longer at {}";
     CANT_RUN_TITLE: "Không chạy được loại tệp này", "This kind of file can’t run";
     CANT_RUN_BODY: "Lưu tệp với đuôi .cpp hoặc .py", "Save the file with a name that ends in .cpp or .py";
     START_FAILED: "Không chạy được chương trình", "Could not start the program";
@@ -198,6 +270,7 @@ texts! {
     DOWNLOAD: "Mở trang tải", "Open the download page";
 
     // Settings
+    SETTINGS: "Cài đặt", "Settings";
     SET_CPP: "Biên dịch C++", "Compiling C++";
     SET_STANDARD: "Phiên bản C++", "C++ version";
     SET_OPTIMISATION: "Tối ưu", "Optimisation";

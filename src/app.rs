@@ -10,13 +10,16 @@ use std::time::Duration;
 use floem::FileDialog;
 use floem::prelude::*;
 use floem::reactive::ChannelSignal;
+use floem::views::editor::command::Command as EditorCommand;
 use floem::views::editor::core::buffer::rope_text::RopeText;
+use floem::views::editor::core::command::{EditCommand, MultiSelectionCommand};
 use rustblock_core::debug::Go;
 use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
+use rustblock_core::remember::Window;
 use rustblock_core::session::{self, Session, Store};
 use rustblock_core::settings::Settings;
 use rustblock_core::toolchain::{self, Compiler, Python};
-use rustblock_core::{Language, compile, quick_open, samples};
+use rustblock_core::{Language, compile, edit, quick_open, samples};
 
 use crate::commands::Command;
 use crate::debug::Debug;
@@ -29,11 +32,16 @@ use crate::theme::{DARK, LIGHT, Palette};
 /// Unsaved text is written to the recovery file this long after an edit, so a crash loses no more.
 const RECOVERY_DELAY: Duration = Duration::from_secs(3);
 
+/// The panes are kept this long after a change, so that dragging one does not write all the time.
+const WINDOW_DELAY: Duration = Duration::from_secs(1);
+const WINDOW_FILE: &str = "window.json";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
-    Problems,
-    Output,
-    Debug,
+    BuildLog,
+    Messages,
+    Program,
+    Debugger,
 }
 
 /// What lies over the window.
@@ -85,6 +93,7 @@ struct Inner {
     next_tab: Cell<TabId>,
     rows_wanted: Cell<u64>,
     recovery_waits: Cell<bool>,
+    window_waits: Cell<bool>,
     receiver: RefCell<Option<std::sync::mpsc::Receiver<Message>>>,
 }
 
@@ -103,8 +112,12 @@ pub struct App {
     pub all_files: RwSignal<Vec<PathBuf>>,
     pub sidebar: RwSignal<bool>,
     pub sidebar_width: RwSignal<f64>,
-    pub panel: RwSignal<Option<Panel>>,
+    /// The logs at the bottom, and which one is in front.
+    pub logs: RwSignal<bool>,
+    pub panel: RwSignal<Panel>,
     pub panel_height: RwSignal<f64>,
+    /// The files that were open lately, the last one first.
+    pub recent: RwSignal<Vec<PathBuf>>,
     pub overlay: RwSignal<Option<Overlay>>,
     /// What quick open starts with.
     pub quick_open_text: RwSignal<String>,
@@ -124,6 +137,7 @@ impl App {
     /// `store` is `None` when unsaved work can't be kept, for example on a full disk.
     pub fn new(folders: Folders, store: Option<Store>) -> Self {
         let settings = Settings::load(&folders.data.join("settings.json"));
+        let window = Window::load(&folders.data.join(WINDOW_FILE));
         let (sender, receiver) = channel();
         let session = store.as_ref().map(Store::load).unwrap_or_default();
         let inner = Inner {
@@ -133,6 +147,7 @@ impl App {
             next_tab: Cell::new(1),
             rows_wanted: Cell::new(0),
             recovery_waits: Cell::new(false),
+            window_waits: Cell::new(false),
             receiver: RefCell::new(Some(receiver)),
         };
         let app = Self {
@@ -143,10 +158,12 @@ impl App {
             open_folders: RwSignal::new(HashSet::new()),
             rows: RwSignal::new(Vec::new()),
             all_files: RwSignal::new(Vec::new()),
-            sidebar: RwSignal::new(true),
-            sidebar_width: RwSignal::new(208.0),
-            panel: RwSignal::new(None),
-            panel_height: RwSignal::new(216.0),
+            sidebar: RwSignal::new(window.management),
+            sidebar_width: RwSignal::new(window.management_width),
+            logs: RwSignal::new(window.logs),
+            panel: RwSignal::new(Panel::BuildLog),
+            panel_height: RwSignal::new(window.logs_height),
+            recent: RwSignal::new(window.recent),
             overlay: RwSignal::new(None),
             quick_open_text: RwSignal::new(String::new()),
             notice: RwSignal::new(None),
@@ -154,8 +171,8 @@ impl App {
             find: Find::new(),
             jobs: Jobs::new(),
             debug: Debug::new(),
-            tests: RwSignal::new(false),
-            tests_width: RwSignal::new(320.0),
+            tests: RwSignal::new(window.tests),
+            tests_width: RwSignal::new(window.tests_width),
             inner: RwSignal::new(Rc::new(inner)),
         };
         app.restore(session);
@@ -185,6 +202,69 @@ impl App {
             self.open_folders.track();
             self.refresh_rows();
         });
+        Effect::new(move |before: Option<()>| {
+            for open in [self.sidebar, self.logs, self.tests] {
+                open.track();
+            }
+            for size in [self.sidebar_width, self.panel_height, self.tests_width] {
+                size.track();
+            }
+            if before.is_some() && !self.inner().window_waits.replace(true) {
+                Timer::after(WINDOW_DELAY, move || self.keep_window());
+            }
+        });
+    }
+
+    /// Keeps the panes for the next start.
+    fn keep_window(self) {
+        self.inner().window_waits.set(false);
+        self.change_window(|window| {
+            window.management = self.sidebar.get_untracked();
+            window.management_width = self.sidebar_width.get_untracked();
+            window.logs = self.logs.get_untracked();
+            window.logs_height = self.panel_height.get_untracked();
+            window.tests = self.tests.get_untracked();
+            window.tests_width = self.tests_width.get_untracked();
+        });
+    }
+
+    /// Reads the file first, because another RustBlock may have changed it.
+    fn change_window(self, change: impl FnOnce(&mut Window)) -> Window {
+        let path = self.folders().data.join(WINDOW_FILE);
+        let mut window = Window::load(&path);
+        change(&mut window);
+        // Not being able to keep this is no reason to stop someone's work.
+        let _ = window.save(&path);
+        window
+    }
+
+    fn remember_file(self, path: &Path) {
+        if self.recent.with_untracked(|recent| recent.first().is_none_or(|first| first != path)) {
+            self.recent.set(self.change_window(|window| window.opened(path.into())).recent);
+        }
+    }
+
+    /// Opens a file of the list of recent ones, or takes it from the list when it is gone.
+    pub fn open_recent(self, path: &Path) {
+        if self.overlay.with_untracked(Option::is_some) {
+            return;
+        }
+        if path.exists() {
+            self.open(path);
+            return;
+        }
+        self.recent
+            .set(self.change_window(|window| window.recent.retain(|old| old != path)).recent);
+        let folder = path.parent().unwrap_or(path).display().to_string();
+        self.say(
+            fill(self.t(texts::OPEN_FAILED), &[&shown_name(path)]),
+            fill(self.t(texts::RECENT_GONE), &[&folder]),
+        );
+    }
+
+    pub fn show_panel(self, panel: Panel) {
+        self.panel.set(panel);
+        self.logs.set(true);
     }
 
     fn inner(self) -> Rc<Inner> {
@@ -333,6 +413,7 @@ impl App {
             tabs.iter().find(|tab| tab.path.with_untracked(|p| p.as_ref() == Some(&path))).cloned()
         });
         if let Some(tab) = same {
+            self.remember_file(&path);
             self.activate(tab.id);
             return Some(tab);
         }
@@ -341,6 +422,7 @@ impl App {
                 if self.folder.with_untracked(Option::is_none) {
                     self.folder.set(path.parent().map(Path::to_path_buf));
                 }
+                self.remember_file(&path);
                 let tab = self.add_tab(Some(path), Some(file));
                 self.activate(tab.id);
                 self.keep_unsaved();
@@ -415,10 +497,20 @@ impl App {
         });
     }
 
+    /// Saves one file after the other, because each may ask something. Cancelling ends it.
+    fn save_all(self) {
+        let next = self
+            .tabs
+            .with_untracked(|tabs| tabs.iter().find(|tab| tab.dirty.get_untracked()).cloned());
+        if let Some(tab) = next {
+            self.save(&tab, move || self.save_all());
+        }
+    }
+
     fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
         let text = tab.text();
         let known = tab.stamp.get().filter(|_| check);
-        match files::save(&path, &text.to_string(), tab.format.get(), known) {
+        match files::save(&path, &text.to_string(), tab.format.get_untracked(), known) {
             Ok(stamp) => {
                 tab.was_saved(text, Some(stamp));
                 if tab.path.get_untracked().as_ref() != Some(&path) {
@@ -426,6 +518,7 @@ impl App {
                         self.folder.set(path.parent().map(Path::to_path_buf));
                     }
                     tab.tests.renamed(tab.path.get_untracked().as_deref(), &path);
+                    self.remember_file(&path);
                     tab.path.set(Some(path));
                     self.refresh_rows();
                 }
@@ -551,7 +644,7 @@ impl App {
                 .map(|tab| session::Tab {
                     path: tab.path.get_untracked(),
                     unsaved: tab.dirty.get_untracked().then(|| tab.text().to_string()),
-                    format: tab.format.get(),
+                    format: tab.format.get_untracked(),
                     stamp: tab.stamp.get(),
                     cursor: tab.offset(),
                     // Of a file with a name, they are beside it.
@@ -653,6 +746,11 @@ impl App {
             return;
         }
         let tab = self.active_tab();
+        let edit = |command| {
+            if let Some(tab) = &tab {
+                crate::editor::edit_command(tab, &command);
+            }
+        };
         match command {
             Command::NewFile => self.new_file(),
             Command::OpenFile => {
@@ -673,6 +771,7 @@ impl App {
                 });
             }
             Command::Save => tab.iter().for_each(|tab| self.save(tab, || {})),
+            Command::SaveAll => self.save_all(),
             Command::SaveAs => tab.iter().for_each(|tab| self.save_as(tab, || {})),
             Command::CloseTab => tab.iter().for_each(|tab| self.close(tab.id)),
             Command::NextTab => self.step_tab(true),
@@ -683,9 +782,22 @@ impl App {
             Command::Replace => self.find.show(self, true),
             Command::FindNext => self.find.step(self, true),
             Command::FindPrevious => self.find.step(self, false),
-            Command::Comment => tab.iter().for_each(toggle_comment),
+            Command::Undo => edit(EditorCommand::Edit(EditCommand::Undo)),
+            Command::Redo => edit(EditorCommand::Edit(EditCommand::Redo)),
+            Command::Cut => edit(EditorCommand::Edit(EditCommand::ClipboardCut)),
+            Command::Copy => edit(EditorCommand::Edit(EditCommand::ClipboardCopy)),
+            Command::Paste => edit(EditorCommand::Edit(EditCommand::ClipboardPaste)),
+            Command::SelectAll => {
+                edit(EditorCommand::MultiSelection(MultiSelectionCommand::SelectAll));
+            }
+            Command::Comment => tab.iter().for_each(|tab| change_lines(tab, edit::toggle_comment)),
+            Command::CommentLines => tab.iter().for_each(|tab| change_lines(tab, edit::comment)),
+            Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
+            Command::Duplicate => tab.iter().for_each(duplicate),
             Command::Run => self.launch(What::Run),
+            Command::RunLast => self.launch(What::RunLast),
             Command::Build => self.launch(What::Build),
+            Command::Rebuild => self.launch(What::Rebuild),
             Command::Test => self.launch(What::Test(None)),
             Command::Tests => self.tests.update(|open| *open = !*open),
             Command::Debug => self.debug(Go::Continue),
@@ -700,13 +812,17 @@ impl App {
             Command::Stop => self.stop(),
             Command::Sidebar => self.sidebar.update(|open| *open = !*open),
             Command::Panel => {
-                let open = self.panel.get_untracked().is_some();
-                self.panel.set((!open).then_some(Panel::Output));
+                self.logs.update(|open| *open = !*open);
                 self.focus_editor();
             }
-            Command::Settings => self.overlay.set(Some(Overlay::Settings)),
+            Command::Theme => self.change_settings(|s| s.light = !s.light),
+            Command::Compiler | Command::Environment => self.overlay.set(Some(Overlay::Settings)),
             Command::ZoomIn => self.zoom(1),
             Command::ZoomOut => self.zoom(-1),
+            Command::About => self.say(
+                self.t(texts::ABOUT).into(),
+                fill(self.t(texts::ABOUT_BODY), &[env!("CARGO_PKG_VERSION")]),
+            ),
             Command::Quit => {
                 if self.may_leave() {
                     Application::quit();
@@ -729,6 +845,9 @@ impl App {
             return false;
         }
         self.tabs.with_untracked(|tabs| tabs.iter().for_each(|tab| self.save_tests(tab)));
+        if self.inner().window_waits.get() {
+            self.keep_window();
+        }
         self.stop();
         true
     }
@@ -769,7 +888,10 @@ fn shown_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-fn toggle_comment(tab: &Tab) {
+type Edits = Vec<(std::ops::Range<usize>, String)>;
+
+/// Changes the lines that are selected, with one of the comment functions of `edit`.
+fn change_lines(tab: &Tab, change: fn(&str, &str) -> Edits) {
     if tab.language() == Language::Other {
         return;
     }
@@ -778,9 +900,22 @@ fn toggle_comment(tab: &Tab) {
     let start = text.offset_of_line(text.line_of_offset(selection.start));
     let end = text.line_end_offset(text.line_of_offset(selection.end), true);
     let block = text.slice_to_cow(start..end).into_owned();
-    let marker = rustblock_core::edit::comment_marker(tab.language());
-    let edits = rustblock_core::edit::toggle_comment(&block, marker);
+    let edits = change(&block, edit::comment_marker(tab.language()));
     tab.replace(
         edits.into_iter().map(|(range, new)| (range.start + start..range.end + start, new)),
     );
+}
+
+/// Puts the selection behind itself, or the line below itself.
+fn duplicate(tab: &Tab) {
+    let text = tab.text();
+    let selection = tab.selection();
+    let (at, new) = if selection.is_empty() {
+        let line = TabData::line_range(&text, text.line_of_offset(selection.start));
+        (line.end, format!("\n{}", text.slice_to_cow(line)))
+    } else {
+        (selection.end, text.slice_to_cow(selection.clone()).into_owned())
+    };
+    tab.replace([(at..at, new)]);
+    tab.select(selection);
 }
