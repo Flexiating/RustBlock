@@ -60,6 +60,7 @@ pub fn arguments(
             all.push(flag.into());
         }
     }
+    all.extend(settings.define_arguments());
     all.extend(settings.extra_arguments());
     match system {
         System::Windows => all.push(format!("-Wl,--stack,{}", settings.stack_bytes()).into()),
@@ -81,6 +82,7 @@ pub fn arguments(
     } else {
         all.push(source.into());
     }
+    all.extend(settings.linker_arguments());
     all.push("-o".into());
     all.push(output.into());
     all
@@ -439,12 +441,14 @@ mod tests {
             wextra: true,
             wshadow: true,
             stack_mb: 256,
-            extra: "-DLOCAL".into(),
+            extra: "-march=native".into(),
+            defines: "LOCAL".into(),
+            linker: "-lm".into(),
             compiler: None,
         };
         assert_eq!(
             shown(&all, &gcc(8), System::Windows),
-            "g++ -std=c++2a -Ofast -Wextra -Wshadow -DLOCAL -Wl,--stack,268435456 \"bài 1.cpp\" -o p"
+            "g++ -std=c++2a -Ofast -Wextra -Wshadow -DLOCAL -march=native -Wl,--stack,268435456 \"bài 1.cpp\" -lm -o p"
         );
     }
 

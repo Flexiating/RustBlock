@@ -36,7 +36,7 @@ struct Bench {
 
 fn tools() -> Vec<DebugTool> {
     let compiler = toolchain::compiler(None).expect("a C++ compiler");
-    let mut all: Vec<_> = toolchain::debugger(&compiler).into_iter().collect();
+    let mut all: Vec<_> = toolchain::debugger(&compiler, None).into_iter().collect();
     // Both can be tested on Linux, where RustBlock is developed.
     let lldb = PathBuf::from("/usr/bin/lldb-dap-18");
     if lldb.is_file() {
@@ -73,6 +73,8 @@ impl Bench {
             temporary: None,
             breakpoints: lines.iter().copied().collect(),
             stop_at_main: lines.is_empty(),
+            run_to: None,
+            watches: vec!["n + 1".into()],
             code: code.into(),
             cache,
         };
@@ -140,7 +142,8 @@ fn steps_and_shows_variables() {
 
         let inside = bench.go(Go::Into);
         assert_eq!((inside.frames[0].function.as_str(), line(&inside)), ("twice", 6), "{tool:?}");
-        assert_eq!(value(&inside.locals, "x"), "5");
+        assert_eq!((inside.arguments.len(), value(&inside.arguments, "x").as_str()), (1, "5"));
+        assert!(inside.locals.iter().all(|v| v.name != "x"));
         bench.debugger.send(Command::Frame(1));
         let outside = bench.pause();
         assert_eq!((outside.frame, line(&outside)), (1, 16));
@@ -183,6 +186,55 @@ fn takes_typed_input_and_new_breakpoints() {
         assert_eq!(bench.output(), "n = 4\n8\n", "{tool:?}");
         let left = std::fs::read_dir(bench.folder.path().join("cache/tests")).unwrap().count();
         assert_eq!(left, 0);
+    }
+}
+
+#[test]
+fn runs_to_a_line_once() {
+    let code = "int main() {\n    int sum = 0;\n    for (int i = 0; i < 3; i++) {\n        sum += i;\n        sum *= 2;\n    }\n    return sum;\n}\n";
+    for tool in tools() {
+        let bench = Bench::new(&tool, code, Some(""), &[2]);
+        assert_eq!(line(&bench.pause()), 2);
+        assert_eq!(line(&bench.go(Go::To(5))), 5, "{tool:?}");
+        // The loop comes by again, and nothing stops there.
+        assert_eq!(line(&bench.go(Go::To(7))), 7, "{tool:?}");
+        bench.debugger.send(Command::Go(Go::Continue));
+        assert!(matches!(bench.next(), Event::Ended(Ending::Finished(8), _)), "{tool:?}");
+
+        // A breakpoint on the way counts, and stays when the target was the same line.
+        let bench = Bench::new(&tool, code, Some(""), &[2, 4]);
+        bench.pause();
+        assert_eq!(line(&bench.go(Go::To(7))), 4, "{tool:?}");
+        assert_eq!(line(&bench.go(Go::To(4))), 4, "{tool:?}");
+        assert_eq!(line(&bench.go(Go::Continue)), 4, "{tool:?}");
+    }
+}
+
+#[test]
+fn watches_what_was_typed() {
+    let code = "#include <bits/stdc++.h>\nusing namespace std;\nint d[100005];\nstruct P { int x, y; };\nint cut(int x) {\n    return x / 2;\n}\nint main() {\n    vector<int> v = {7, 8, 9};\n    P p{3, 4};\n    int u = 2;\n    d[u] = 5;\n    v[u] = cut(8);\n    return v[u] - 4;\n}\n";
+    for tool in tools() {
+        let bench = Bench::new(&tool, code, Some(""), &[6, 14]);
+        bench.debugger.send(Command::Watches(["d[u]", "x"].map(Into::into).into()));
+        let inside = bench.pause();
+        assert_eq!(line(&inside), 6);
+        assert_eq!(value(&inside.watches, "x"), "8", "{tool:?}");
+        assert!(value(&inside.watches, "d[u]").starts_with('<'), "{tool:?}");
+        bench.go(Go::Continue);
+        let all = ["d[u]", "p", "u * 2 + d[2]", "v[u]", "d", "cut(d[u])", "nothing", "u +", "v"];
+        bench.debugger.send(Command::Watches(all.map(Into::into).into()));
+        let Event::Watched(found) = bench.next() else { panic!("{tool:?}") };
+        let shown: Vec<_> = found.iter().map(|v| v.value.as_str()).collect();
+        println!("{tool:?} {shown:?}");
+        assert_eq!(found.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), all);
+        assert_eq!(shown[..4], ["5", "{x = 3, y = 4}", "9", "4"], "{tool:?}");
+        assert!(shown[4].starts_with("{0, 0, 5, 0"), "{tool:?} {}", shown[4]);
+        assert_eq!(shown[5], "2", "{tool:?}");
+        assert!(shown[6].starts_with('<') && shown[7].starts_with('<'), "{tool:?} {shown:?}");
+        assert_eq!(shown[8], "{7, 8, 4}", "{tool:?}");
+        assert_eq!((found[0].kind.as_str(), found[1].parts.len()), ("int", 2), "{tool:?}");
+        bench.debugger.send(Command::Go(Go::Continue));
+        assert!(matches!(bench.next(), Event::Ended(Ending::Finished(0), _)), "{tool:?}");
     }
 }
 
