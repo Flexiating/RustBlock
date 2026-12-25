@@ -224,3 +224,69 @@ pub fn apply(graph: &Graph, list: &List) -> Graph {
     });
     Graph { directed: graph.directed, nodes: nodes.collect(), edges: list.edges.clone() }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputFault {
+    NotAGraph,
+    TooLarge,
+}
+
+/// Finds the graph in the input of a problem, and says whether the input begins with `n m`. That
+/// line may have more on it, the weights of the nodes may follow, and queries may come behind the
+/// edges. A tree may have only `n` in front.
+pub fn from_input(text: &str) -> Result<(Graph, bool), InputFault> {
+    let lines: Vec<Vec<&str>> = text
+        .lines()
+        .map(|line| words(line).collect())
+        .filter(|line: &Vec<_>| !line.is_empty())
+        .collect();
+    let first = lines.first().ok_or(InputFault::NotAGraph)?;
+    let number = |word: Option<&&str>| word.and_then(|word| word.parse::<usize>().ok());
+    let is_edge = |line: &[&str], n: usize| {
+        let ends = line.iter().take(2);
+        (2..=3).contains(&line.len())
+            && ends.map(Some).all(|end| number(end).is_some_and(|end| end <= n))
+    };
+    let mut fault = InputFault::NotAGraph;
+    let tree = first.len() == 1;
+    let counts = number(first.first())
+        .and_then(|n| Some((n, if tree { n.checked_sub(1)? } else { number(first.get(1))? })));
+    if let Some((n, m)) = counts.filter(|(n, m)| *n > 0 && (!tree || *m > 0)) {
+        let weights = lines.get(1).filter(|line| line.len() == n);
+        // Edges at once are the usual thing, also when they are as long as the line of weights.
+        for (skipped, weights) in [(1, None), (2, weights)] {
+            let edges = lines.get(skipped..skipped + m).unwrap_or(&[]);
+            let fits = edges.len() == m && edges.iter().all(|line| is_edge(line, n));
+            // Weights look like an edge when there are two or three of them. Then the number of
+            // lines tells.
+            let left_over = weights.is_none() && lines.len() == m + 2 && lines[1].len() == n;
+            if !fits || (skipped == 2 && weights.is_none()) || left_over {
+                continue;
+            }
+            if n > MAX_NODES || m > MAX_EDGES {
+                fault = InputFault::TooLarge;
+                continue;
+            }
+            let rows: Vec<_> = edges.iter().map(|line| line.join(" ")).collect();
+            let list = parse(&format!("{n} {m}\n{}", rows.join("\n")), true);
+            if list.issues.is_empty() && list.names.len() == n {
+                let mut graph = apply(&Graph::default(), &list);
+                if let Some(weights) = weights {
+                    apply_weights(&mut graph, &weights.join(" "));
+                }
+                return Ok((graph, true));
+            }
+        }
+        if fault == InputFault::TooLarge {
+            return Err(fault);
+        }
+    }
+    let list = parse(text, false);
+    if list.issues.iter().any(|i| matches!(i.problem, Problem::Nodes | Problem::Edges)) {
+        return Err(InputFault::TooLarge);
+    }
+    if !list.issues.is_empty() || list.edges.is_empty() {
+        return Err(InputFault::NotAGraph);
+    }
+    Ok((apply(&Graph::default(), &list), false))
+}

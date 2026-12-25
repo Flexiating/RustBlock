@@ -446,3 +446,26 @@ fn bounds_hold_every_node_and_do_not_blow_up_a_small_graph() {
     assert!(all.x < -900.0 && all.x + all.width > 900.0 && all.height == 300.0);
     assert_eq!(bounds(&[], 56.0, (420.0, 300.0)).width, 420.0);
 }
+
+#[test]
+fn takes_the_graph_out_of_the_input_of_a_problem() {
+    use list::{InputFault, from_input};
+    let read =
+        |text: &str| from_input(text).map(|(graph, header)| (list::input(&graph, header), header));
+    let same = |text: &str| assert_eq!(read(text), Ok((text.to_string(), true)));
+    same("3 2\n1 2\n2 3");
+    same("4 2\n1 2 7\n2 3 5");
+    // With the weights of the nodes.
+    same("4 3\n5 6 7 8\n1 2\n2 3\n3 4");
+    // A tree has only the number of nodes in front.
+    assert_eq!(read("3\n1 2\n1 3\n"), Ok(("3 2\n1 2\n1 3".into(), true)));
+    // More on the first line, and queries behind the edges.
+    assert_eq!(read("3 2 1 3\n1 2\n2 3\n2\n1 3"), Ok(("3 2\n1 2\n2 3".into(), true)));
+    // Without a first line.
+    assert_eq!(read("1 2\n2 3\n5 1"), Ok(("1 2\n2 3\n5 1".into(), false)));
+    for text in ["", "5", "5\n1 2 3 4 5", "xin chào các bạn nhé", "3 2 1 4\n1 2"] {
+        assert_eq!(read(text), Err(InputFault::NotAGraph), "{text:?}");
+    }
+    let large: String = (1..=300).map(|i| format!("{i} {}\n", i + 1)).collect();
+    assert_eq!(read(&format!("301 300\n{large}")), Err(InputFault::TooLarge));
+}
