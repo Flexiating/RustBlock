@@ -29,6 +29,7 @@ VIAddVersionKey LegalCopyright "GPL 3"
 
 !define MUI_ICON "${ROOT}/assets/app-icon/rustblock.ico"
 !define MUI_UNICON "${ROOT}/assets/app-icon/rustblock.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${ROOT}/assets/app-icon/installer.bmp"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\RustBlock.exe"
 !define MUI_COMPONENTSPAGE_SMALLDESC
@@ -54,7 +55,7 @@ VIAddVersionKey LegalCopyright "GPL 3"
 !insertmacro Text OPEN_WITH "Có trong mục Mở bằng" "Listed in Open with"
 !insertmacro Text ABOUT_APP "Trình soạn thảo. Python không kèm theo" "The editor. Python is not included"
 !insertmacro Text ABOUT_COMPILER "GCC và GDB. Chỉ bỏ chọn khi máy đã có trình biên dịch C++" "GCC and GDB. Only leave this out if the computer already has a C++ compiler"
-!insertmacro Text ABOUT_OPEN_WITH "Mở tệp .cpp và .py bằng RustBlock từ File Explorer. Không đổi chương trình mặc định" "Open .cpp and .py files with RustBlock from File Explorer. The default program stays the same"
+!insertmacro Text ABOUT_OPEN_WITH "Mở tệp .cpp và .py bằng RustBlock từ File Explorer. Chương trình mặc định bạn đã chọn vẫn giữ nguyên" "Open .cpp and .py files with RustBlock from File Explorer. A default program that you chose stays"
 !insertmacro Text BAD_WINDOWS "RustBlock cần Windows 10 64-bit trở lên" "RustBlock needs 64-bit Windows 10 or later"
 !insertmacro Text BAD_FOLDER "Hãy chọn thư mục có tên không dấu. Trình biên dịch C++ không chạy được trong thư mục có chữ tiếng Việt" "Choose a folder with plain English letters. The C++ compiler does not work in a folder with other letters"
 !insertmacro Text CLOSE_APP "Hãy đóng RustBlock rồi bấm Thử lại" "Close RustBlock, then choose Retry"
@@ -127,6 +128,18 @@ Function CheckFolder
         Abort
     ${EndIf}
 FunctionEnd
+
+; Virus scanners hold new files for a few seconds, and a file in use can't be deleted.
+!macro DeleteFile path
+    ${For} $1 1 40
+        ClearErrors
+        Delete "${path}"
+        ${IfNot} ${FileExists} "${path}"
+            ${Break}
+        ${EndIf}
+        Sleep 500
+    ${Next}
+!macroend
 
 ; A program that runs can't be replaced.
 !macro WaitForExit
@@ -211,16 +224,28 @@ FunctionEnd
 Section "Uninstall"
     !insertmacro WaitForExit
     ; Only what the installer made. Someone may have put their own files into the folder.
-    RMDir /r "$INSTDIR\compiler\ucrt64"
+    ReadRegStr $2 HKCU "${UNINSTALL}" "InstallLocation"
+    ${For} $1 1 40
+        RMDir /r "$INSTDIR\compiler\ucrt64"
+        ${IfNot} ${FileExists} "$INSTDIR\compiler\ucrt64"
+            ${Break}
+        ${EndIf}
+        Sleep 500
+    ${Next}
     RMDir "$INSTDIR\compiler"
-    Delete "$INSTDIR\RustBlock.exe"
-    Delete "$INSTDIR\LICENSE.txt"
-    Delete "$INSTDIR\LICENSES.txt"
-    Delete "$INSTDIR\Uninstall.exe"
+    !insertmacro DeleteFile "$INSTDIR\RustBlock.exe"
+    !insertmacro DeleteFile "$INSTDIR\LICENSE.txt"
+    !insertmacro DeleteFile "$INSTDIR\LICENSES.txt"
+    !insertmacro DeleteFile "$INSTDIR\Uninstall.exe"
     SetOutPath "$TEMP"
     RMDir "$INSTDIR"
-    Delete "$SMPROGRAMS\RustBlock.lnk"
-    Delete "$DESKTOP\RustBlock.lnk"
+    ; The rest belongs to the copy that was installed last, which may be in another folder.
+    ${If} $2 != ""
+    ${AndIf} $2 != $INSTDIR
+        Return
+    ${EndIf}
+    !insertmacro DeleteFile "$SMPROGRAMS\RustBlock.lnk"
+    !insertmacro DeleteFile "$DESKTOP\RustBlock.lnk"
     ; Programs that were built. The settings and unsaved work in AppData\Roaming stay.
     RMDir /r "$LOCALAPPDATA\RustBlock"
     DeleteRegKey HKCU "${CLASSES}\RustBlock.Code"

@@ -127,4 +127,4 @@ RustBlock is a new Rust app on [Floem](https://github.com/lapce/floem), the tool
 - **Test storage.** Tests are saved in a `.rustblock` folder beside the code, so they move with it.
 - **Installer warnings.** The first version is not signed, so Windows and Mac warn before opening it. Removing the warning needs paid certificates.
 
-RustBlock’s own licence is still open and must be settled before the installers in step 4. The code structure, the libraries for code colouring and debugging, and the exact Mac version are left to the builder.
+RustBlock itself is under GPL 3, chosen by the owner on 2026-12-25. The code structure, the libraries for code colouring and debugging, and the exact Mac version are left to the builder.

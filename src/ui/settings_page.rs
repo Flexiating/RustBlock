@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use floem::FileDialog;
 use floem::prelude::*;
-use floem::style::CursorStyle;
+use floem::style::{CursorStyle, TextOverflow};
+use floem::text::{OverflowWrap, WordBreak};
 use rustblock_core::Language;
 use rustblock_core::compile::{self, System};
 use rustblock_core::settings::{CompilerSettings, Optimisation, Settings, Standard, UiLanguage};
@@ -207,6 +208,20 @@ fn row(app: App, text: Text, value: impl IntoView + 'static) -> impl IntoView {
     Stack::horizontal().children((name, value)).style(|s| s.width_full().items_start().gap(16.0))
 }
 
+/// A long path without its middle. The drive and the last folders tell compilers apart.
+fn shortened(path: &Path) -> String {
+    const START: usize = 12;
+    const END: usize = 30;
+    let text = path.display().to_string();
+    let count = text.chars().count();
+    if count <= START + END {
+        return text;
+    }
+    let start: String = text.chars().take(START).collect();
+    let end: String = text.chars().skip(count - END).collect();
+    format!("{start}…{end}")
+}
+
 /// The compilers on this computer, the automatic choice first.
 fn compiler_list(app: App) -> impl IntoView {
     let option = move |path: Option<PathBuf>, name: String, more: String| {
@@ -247,14 +262,14 @@ fn compiler_list(app: App) -> impl IntoView {
         for compiler in tools.compilers {
             all.push(option(
                 Some(compiler.path.clone()),
-                compiler.path.display().to_string(),
+                shortened(&compiler.path),
                 compiler.version,
             ));
         }
         if let Some(path) = chosen.filter(|_| !known) {
             let found = tools.compiler.filter(|c| c.path == path);
             let more = found.map_or_else(|| app.t(texts::NO_COMPILER_TITLE).into(), |c| c.version);
-            all.push(option(Some(path.clone()), path.display().to_string(), more));
+            all.push(option(Some(path.clone()), shortened(&path), more));
         }
         all
     });
@@ -303,7 +318,11 @@ fn command(app: App) -> impl IntoView {
             .font_family(CODE_FONT)
             .font_size(12.0)
             .line_height(1.5)
-            .text_wrap()
+            .text_overflow(TextOverflow::Wrap {
+                // A path can be longer than the line.
+                overflow_wrap: OverflowWrap::Anywhere,
+                word_break: WordBreak::Normal,
+            })
             .padding(8.0)
             .border_radius(6.0)
             .background(c.background)

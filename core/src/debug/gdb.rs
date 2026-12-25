@@ -139,8 +139,10 @@ impl Backend for Gdb {
         let mut all: Vec<Variable> = Vec::new();
         for variable in answer["variables"].as_array().into_iter().flatten() {
             let name = variable["name"].as_str().unwrap_or("");
+            // GCC's own variables behind `for (int x : v)`.
+            let hidden = name.is_empty() || name.starts_with("__for_");
             // The inner one of two with the same name comes first, and is the one that counts.
-            if name.is_empty() || all.iter().any(|other| other.name == name) {
+            if hidden || all.iter().any(|other| other.name == name) {
                 continue;
             }
             let kind = values::tidy_kind(variable["type"].as_str().unwrap_or(""));

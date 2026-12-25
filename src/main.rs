@@ -23,7 +23,7 @@ use floem::AppEvent;
 use floem::kurbo::Size;
 use floem::prelude::*;
 use floem::text::{FONT_CONTEXT, GenericFamily};
-use floem::window::WindowConfig;
+use floem::window::{Icon, RgbaIcon, WindowConfig};
 use rustblock_core::files::Folders;
 use rustblock_core::process;
 use rustblock_core::session::Store;
@@ -59,7 +59,10 @@ fn main() {
                 shown.set(Some(app));
                 ui::window_view(app, window)
             },
-            WindowConfig::default().size(Size::new(1200.0, 760.0)).title("RustBlock"),
+            WindowConfig::default()
+                .size(Size::new(1200.0, 760.0))
+                .title("RustBlock")
+                .window_icon(window_icon()),
         )
         .on_event(move |event| {
             // Quitting from the Dock or at shutdown does not ask the window.
@@ -68,4 +71,10 @@ fn main() {
             }
         })
         .run();
+}
+
+/// For the corner of the window and the taskbar. A Mac takes the icon of the app instead.
+fn window_icon() -> Icon {
+    let pixels = include_bytes!("../assets/app-icon/window.rgba");
+    RgbaIcon::new(pixels.to_vec(), 64, 64).expect("64 by 64 pixels").into()
 }

@@ -200,6 +200,18 @@ fn shows_where_a_crash_happened() {
 }
 
 #[test]
+fn hides_what_the_compiler_adds_to_a_loop() {
+    let code = "#include <vector>\nint main() {\n    std::vector<int> v = {5, 6};\n    for (int x : v) {\n        v[0] += x;\n    }\n}\n";
+    for tool in tools() {
+        let bench = Bench::new(&tool, code, Some(""), &[5]);
+        let pause = bench.pause();
+        let mut names: Vec<_> = pause.locals.iter().map(|v| v.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["v", "x"], "{tool:?}");
+    }
+}
+
+#[test]
 fn can_be_stopped_at_any_time() {
     for tool in tools() {
         for waits in [Duration::ZERO, Duration::from_millis(1500)] {
