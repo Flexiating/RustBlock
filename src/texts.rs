@@ -413,6 +413,7 @@ texts! {
     SET_THEME: "Nền", "Theme";
     DARK: "Tối", "Dark";
     LIGHT: "Sáng", "Light";
+    CLASSIC: "Cổ điển", "Classic";
     SET_LANGUAGE: "Ngôn ngữ", "Language";
     G_FONT: "Font", "Font";
     G_TAB: "TAB options", "TAB options";
@@ -439,6 +440,7 @@ texts! {
     E_MARGIN: "Right margin hint", "Right margin hint";
     E_COLUMN: "Hint column", "Hint column";
     E_CARET_LINE: "Highlight line under caret", "Highlight line under caret";
+    E_SAME_WORD: "Highlight occurrences", "Highlight occurrences";
     E_BLINK: "Blinking caret", "Blinking caret";
     H_USE_TAB: "Thụt vào bằng ký tự TAB thay cho dấu cách", "Goes in with TAB characters, not spaces";
     H_DETECT: "Tệp đang thụt bằng TAB hay dấu cách thì giữ nguyên", "A file keeps the TABs or spaces that it has";
@@ -451,6 +453,7 @@ texts! {
     H_CLICK: "Nhấp vào lề trái để đặt hoặc bỏ breakpoint", "A click left of the code sets or removes one";
     H_MARGIN: "Kẻ một đường dọc ở cột bên dưới", "Draws a line at the column below";
     H_CARET_LINE: "Tô nền dòng đang gõ", "Marks the line that you are in";
+    H_SAME_WORD: "Chọn một từ thì tô những chỗ khác có từ đó", "Marks the other places of a word that is chosen";
     H_BLINK: "Con trỏ nhấp nháy, tắt để nhẹ máy hơn", "Switch it off to spare a slow computer";
     EOL_SYSTEM: "Theo máy", "As the computer";
     EOL_CRLF: "CR LF", "CR LF";

@@ -28,6 +28,8 @@ pub struct Marks {
     pub brackets: Vec<usize>,
     pub found: Vec<Range<usize>>,
     pub found_now: Option<usize>,
+    /// Other places of the chosen word.
+    pub same: Vec<Range<usize>>,
     /// With the number of the problem in the Problems list.
     pub problems: Vec<(usize, Range<usize>, Severity)>,
     /// In the line where a debugged program waits.

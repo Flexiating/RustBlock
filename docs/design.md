@@ -69,7 +69,7 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 - **Toolbar.** Building is yellow, running green, debugging and aborting red. In a narrow window the last buttons move into a menu.
 - **Panes** can be resized and hidden, and stay so for the next start. Without an open file there is the Start here page, with the recent files.
 - **Whose it is.** The logo, colours and fonts are Minhfxb CP's. Nothing carries the name or the pictures of Code::Blocks, and About says that RustBlock is not part of that project.
-- **Look.** Dark by default with a light theme, using the site’s own colour values. Orange marks only the tab in front and the main button of a pane. Text is IBM Plex Sans and code is IBM Plex Mono. The globe is the app icon.
+- **Look.** Dark by default with a light theme, using the site’s own colour values, and a classic light theme that writes code in the colours of Code::Blocks. Orange marks only the tab in front and the main button of a pane. Text is IBM Plex Sans and code is IBM Plex Mono. The globe is the app icon.
 - **Editing.** Tabs, line numbers, bracket matching, undo, and find and replace. Unsaved work comes back after a crash.
 - **Help while typing,** as in Code::Blocks 20.03 and with its switches: `( [ {` and quotes close themselves and are typed over; a `{` alone on its line becomes a block; a `struct`, `class`, `union` or `enum` gets its `;`; `#if` gets its `#endif`; the one statement of an `if` or a loop goes in, and the next line back out; `case`, `public:` and the like stand with their block; Backspace removes an empty pair or a step of indentation; brackets go around chosen code. Python gets its indentation, brackets and `"""`.
   Different on purpose: quotes also close after `cout<<`; a `struct` that a function returns, as in `struct S f() {`, gets no `;`; a typed `}` takes the one that is there already instead of adding a second; and `(` before a line break in brackets indents by one step.
@@ -150,13 +150,16 @@ The dialog has the sections of Code::Blocks: Environment (language, theme, start
 | Autosave | Off, or every 1 to 60 minutes, for files with a name. It never goes over a change from another program | Off |
 | Selection brace completion | On or off | Off, as in Code::Blocks |
 | Code completion, Case sensitive | On or off | On, off |
+| Theme | Dark, light, classic | Dark |
+| Highlight occurrences of the chosen word | On or off, in files up to 300 KB | On |
+| Run in a console window | On or off | On |
 | Autolaunch after typing # letters | 1 to 9 | 2 |
 | Default code | A text for each of C/C++ source, C/C++ header and Python source | Empty, `#pragma once`, empty |
 | Templates, abbreviations | Any number, each with a name, a language and its code | See above |
 | Debugger | The one that belongs to the compiler, or another GDB or LLDB | Automatic |
 | Compiler | The included one, or another on the computer | Included on Windows, Apple’s on Mac |
 
-Left out of Code::Blocks' settings: folding, colour themes, multiple selections, encodings other than UTF-8, and all that belongs to projects.
+Left out of Code::Blocks' settings: folding, the other colour themes, multiple selections, encodings other than UTF-8, and all that belongs to projects.
 
 The compiler's page shows the full compile command as it changes, so students can see what each choice does.
 

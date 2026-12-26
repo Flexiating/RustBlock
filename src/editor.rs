@@ -32,6 +32,7 @@ use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
 use rustblock_core::editing::Spaces;
 use rustblock_core::highlight::States;
+use rustblock_core::search;
 use rustblock_core::settings::Settings;
 
 use crate::app::App;
@@ -152,6 +153,10 @@ impl Styling for CodeStyle {
             let now = marks.found_now == Some(i);
             let colour = if now { self.palette.found_now } else { self.palette.found };
             add(found.start, found.end, Some(colour), None);
+        }
+        let first = marks.same.partition_point(|m| m.end < at.start);
+        for found in marks.same.iter().skip(first).take_while(|m| m.start <= at.end) {
+            add(found.start, found.end, Some(self.palette.found), None);
         }
         for bracket in marks.brackets.iter().filter(|b| (at.start..at.end).contains(b)) {
             add(*bracket, *bracket + 1, Some(self.palette.selection), None);
@@ -489,7 +494,18 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         mark_tab.edits.track();
         let offset = ed.cursor.with(Cursor::offset);
         let found = brackets(&mark_tab, offset);
-        mark_tab.mark(|marks| marks.brackets = found);
+        let wanted = app.settings.with(|s| s.editing.highlight_word);
+        let chosen = ed.cursor.with(|cursor| cursor.regions_iter().next());
+        let same = match chosen.filter(|(start, end, _)| wanted && start != end) {
+            Some((start, end, _)) => {
+                search::same_words(&mark_tab.text().to_string(), start.min(end)..start.max(end))
+            }
+            None => Vec::new(),
+        };
+        mark_tab.mark(|marks| {
+            marks.brackets = found;
+            marks.same = same;
+        });
     });
 
     let id = tab.id;

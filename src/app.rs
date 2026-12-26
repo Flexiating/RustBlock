@@ -31,7 +31,7 @@ use crate::graph::GraphTab;
 use crate::jobs::{JobMessage, Jobs, What};
 use crate::tab::{Content, Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
-use crate::theme::{DARK, LIGHT, Palette};
+use crate::theme::{CLASSIC, DARK, LIGHT, Palette};
 use crate::typist::{self, Blanks};
 use crate::ui::Menus;
 
@@ -400,7 +400,11 @@ impl App {
     }
 
     pub fn colours(self) -> &'static Palette {
-        if self.settings.with(|s| s.light) { &LIGHT } else { &DARK }
+        match self.settings.with(|s| (s.light, s.classic)) {
+            (false, _) => &DARK,
+            (true, false) => &LIGHT,
+            (true, true) => &CLASSIC,
+        }
     }
 
     /// Opens the settings with a copy, which counts once it is accepted.

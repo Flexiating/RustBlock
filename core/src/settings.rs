@@ -236,6 +236,8 @@ pub struct Settings {
     pub time_limit_ms: u32,
     pub language: UiLanguage,
     pub light: bool,
+    /// The light theme writes the code in the colours of Code::Blocks.
+    pub classic: bool,
     pub font_size: usize,
     pub environment: Environment,
     pub editing: Editing,
@@ -254,6 +256,7 @@ impl Default for Settings {
             time_limit_ms: 1000,
             language: UiLanguage::default(),
             light: false,
+            classic: false,
             font_size: 14,
             environment: Environment::default(),
             editing: Editing::default(),

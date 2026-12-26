@@ -193,11 +193,17 @@ fn environment(app: App) -> impl IntoView {
     let light = choices(
         app,
         vec![
-            (false, Rc::new(move || app.t(texts::DARK)) as Name),
-            (true, Rc::new(move || app.t(texts::LIGHT))),
+            ((false, false), Rc::new(move || app.t(texts::DARK)) as Name),
+            ((true, false), Rc::new(move || app.t(texts::LIGHT))),
+            ((true, true), Rc::new(move || app.t(texts::CLASSIC))),
         ],
-        move || app.draft.with(|s| s.light),
-        move |v| app.draft.update(|s| s.light = v),
+        move || app.draft.with(|s| (s.light, s.light && s.classic)),
+        move |(light, classic)| {
+            app.draft.update(|s| {
+                s.light = light;
+                s.classic = classic;
+            });
+        },
     );
     let language = choices(
         app,
@@ -520,6 +526,12 @@ fn margins(app: App) -> impl IntoView {
             (texts::E_CARET_LINE, texts::H_CARET_LINE),
             |s| s.editing.caret_line,
             |s, on| s.editing.caret_line = on,
+        ),
+        help(
+            app,
+            (texts::E_SAME_WORD, texts::H_SAME_WORD),
+            |s| s.editing.highlight_word,
+            |s, on| s.editing.highlight_word = on,
         ),
         help(
             app,

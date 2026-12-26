@@ -50,6 +50,8 @@ pub struct Editing {
     pub word_wrap: bool,
     pub line_numbers: bool,
     pub caret_line: bool,
+    /// Marks the other places of a word that is chosen.
+    pub highlight_word: bool,
     /// The Home key goes to the first column, not to the first letter.
     pub simple_home: bool,
     pub spaces: Spaces,
@@ -74,6 +76,7 @@ impl Default for Editing {
             word_wrap: false,
             line_numbers: true,
             caret_line: true,
+            highlight_word: true,
             simple_home: false,
             spaces: Spaces::default(),
             right_margin: false,
