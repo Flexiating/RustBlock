@@ -44,7 +44,7 @@ Test each on its own system with a recursion one million calls deep.
 - **Python:** the Python 3 already installed. On Windows, the `python` command may only open the Microsoft Store: check that it really runs.
 
 ## Running
-- Build and run (F9) and Run (F10) open a terminal window of their own, as Code::Blocks does (`core/src/console.rs`): RustBlock starts itself there with `--run-in-console`, shows `Process returned …  execution time : … s` and waits for a key. The next build closes it. With Settings > Environment > "Run in a console window" off, or when no terminal program is found, the Program log runs it. Sample tests and debugging always stay inside RustBlock.
+- Build and run (F9) and Run (F10) open a terminal window of their own, as Code::Blocks does (`core/src/console.rs`): RustBlock starts itself there with `--run-in-console`, shows `Process returned …  execution time : … s` and waits for a key. The next build ends what runs in it; on Windows the window goes with it, on a Mac Terminal keeps the finished window unless its profile says to close it. With Settings > Environment > "Run in a console window" off, or when no terminal program is found, the Program log runs it. Sample tests and debugging always stay inside RustBlock.
 - A key that repeats (held down or stuck) starts one build, not one after the other (`App::held_down`).
 - Run in the file's own folder, so programs that read `.INP` and write `.OUT` work.
 - Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Program log needs a pseudo-terminal (ConPTY on Windows).
