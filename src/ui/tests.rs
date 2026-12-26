@@ -65,6 +65,8 @@ impl Page {
             on_diagnostic(move |d| seen.set(seen.get() || d.kind == DiagnosticKind::RunLimit));
         let mut page = Self { window, app: app.get().unwrap(), home, endless, _hook: hook };
         page.wait(|app| app.tools.with_untracked(Option::is_some));
+        // A test has no terminal program to open, and reads what the panel shows.
+        page.app.settings.update(|s| s.environment.console_window = false);
         page
     }
 

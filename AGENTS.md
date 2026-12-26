@@ -33,7 +33,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 ```
 core/           everything without a window, and most of the tests: highlight, typing (what the
                 editor adds by itself), complete (names that fit), compile, toolchain,
-                run (pseudo-terminal), terminal, diagnostics, files, session, settings, search,
+                run (pseudo-terminal), console (the window of F9), terminal, diagnostics, files, session, settings, search,
                 editing (how a file is shown and tidied), snippets (default code, templates, abbreviations),
                 samples (sample tests), build_log (the wording of Code::Blocks), remember (panes and
                 recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of
@@ -51,7 +51,7 @@ src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sideba
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program
-vendor/         changed copies of two small Floem crates (keys, and drawing with the processor), see the README
+vendor/         changed copies of three small Floem crates (keys, drawing with the processor, drawing with the graphics chip), see the README
 docs/           the design, and measurements
 ```
 Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.

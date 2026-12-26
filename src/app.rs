@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
+use std::time::Instant;
 
 use floem::FileDialog;
 use floem::prelude::*;
@@ -153,6 +154,8 @@ pub struct App {
     pub quick_open_text: RwSignal<String>,
     /// A short message in the status bar.
     pub notice: RwSignal<Option<Text>>,
+    /// When building or running was last asked for.
+    launched: RwSignal<Option<(Command, Instant)>>,
     pub tools: RwSignal<Option<Tools>>,
     pub find: Find,
     pub search: Search,
@@ -206,6 +209,7 @@ impl App {
             menus: Menus::new(),
             quick_open_text: RwSignal::new(String::new()),
             notice: RwSignal::new(None),
+            launched: RwSignal::new(None),
             tools: RwSignal::new(None),
             find: Find::new(),
             search: Search::new(),
@@ -894,6 +898,16 @@ impl App {
         }
     }
 
+    /// A key that is held down, or stuck, sends one press after the other. Without this, F9 would
+    /// open one window after the other.
+    fn held_down(self, command: Command) -> bool {
+        const LONGER_THAN_THE_FIRST_REPEAT: Duration = Duration::from_millis(700);
+        let now = Instant::now();
+        let before = self.launched.get_untracked();
+        self.launched.set(Some((command, now)));
+        before.is_some_and(|(last, at)| last == command && now - at < LONGER_THAN_THE_FIRST_REPEAT)
+    }
+
     pub fn run(self, command: Command) {
         // Under a dialog, commands would act on what can't be seen.
         if self.overlay.with_untracked(Option::is_some) && command != Command::Quit {
@@ -961,6 +975,8 @@ impl App {
             Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
             Command::Duplicate => tab.iter().for_each(duplicate),
             Command::Complete => tab.iter().for_each(|tab| tab.asked.update(|n| *n += 1)),
+            Command::Run | Command::RunLast | Command::Build | Command::Rebuild
+                if self.held_down(command) => {}
             Command::Run => self.launch(What::Run),
             Command::RunLast => self.launch(What::RunLast),
             Command::Build => self.launch(What::Build),

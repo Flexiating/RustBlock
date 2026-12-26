@@ -254,6 +254,12 @@ fn environment(app: App) -> impl IntoView {
             |s| s.environment.focus_error,
             |s, on| s.environment.focus_error = on,
         ),
+        help(
+            app,
+            (texts::V_CONSOLE, texts::H_CONSOLE),
+            |s| s.environment.console_window,
+            |s, on| s.environment.console_window = on,
+        ),
     ));
     page((
         group(app, texts::G_LOOK, look),

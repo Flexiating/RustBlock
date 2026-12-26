@@ -578,6 +578,8 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let (top, height) = (viewport.get().y0, height());
         let numbers = numbers.get();
         let edge = numbers + MARKS;
+        // A line that is half scrolled away must not be drawn over the tabs.
+        cx.clip(&Rect::new(0.0, 0.0, size.width, size.height));
         let (wrapped, caret_line, numbered) = app
             .settings
             .with(|s| (s.editing.word_wrap, s.editing.caret_line, s.editing.line_numbers));
@@ -651,6 +653,7 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
             arrow.close_path();
             cx.fill(&arrow, c.warning, 0.0);
         }
+        cx.clear_clip();
     })
     .style(move |s| {
         style_tab.path.track();

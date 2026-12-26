@@ -204,6 +204,8 @@ pub struct Environment {
     pub watch_files: bool,
     pub show_logs: bool,
     pub focus_error: bool,
+    /// Build and run opens a terminal window, as Code::Blocks does. Else the panel below runs it.
+    pub console_window: bool,
     /// 0 when it is off.
     pub autosave_minutes: u32,
 }
@@ -215,6 +217,7 @@ impl Default for Environment {
             watch_files: true,
             show_logs: true,
             focus_error: true,
+            console_window: true,
             autosave_minutes: 0,
         }
     }

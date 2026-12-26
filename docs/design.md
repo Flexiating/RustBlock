@@ -106,6 +106,8 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 | Graph editor: move, add node, connect, colour, erase | V, N, E, C, X on the drawing |
 | Graph editor: steps, play | Left / Right, Space |
 
+As in Code::Blocks, build and run opens a terminal window for the program's input and output. It shows the exit code and the time, and waits for a key. A setting runs it in the Program log below instead.
+
 On Mac, Cmd replaces Ctrl, and Cmd+. also aborts.
 
 ### Graph editor

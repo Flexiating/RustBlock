@@ -12,6 +12,7 @@ use floem::views::editor::Editor;
 use floem::views::editor::core::xi_rope::Rope;
 use rustblock_core::build_log::{self, Line};
 use rustblock_core::compile::{self, Built, Stopper};
+use rustblock_core::console;
 use rustblock_core::debug::{self, Debugger};
 use rustblock_core::diagnostics::{self, Diagnostic, Severity, column_to_byte};
 use rustblock_core::run::{self, Crash, Ending, Event, Running, Task};
@@ -82,7 +83,13 @@ pub enum JobMessage {
     NoCompiler,
     NoPython,
     NotBuilt,
-    Built { built: Built, compiler: Family, will_run: bool },
+    /// It runs in a window of its own.
+    Opened,
+    Built {
+        built: Built,
+        compiler: Family,
+        will_run: bool,
+    },
     Stopped,
     Failed(String),
     Started(Running),
@@ -299,6 +306,7 @@ impl App {
             self.settings.with_untracked(|s| (s.compiler.clone(), s.debugger.clone()));
         let tools = self.tools.get_untracked();
         let cache = self.folders().cache;
+        let window = self.settings.with_untracked(|s| s.environment.console_window);
         let sender = self.sender();
         std::thread::spawn(move || {
             let send = |message| {
@@ -310,7 +318,9 @@ impl App {
                 Job::Building(stopper) => stopper.stop(),
                 Job::Running(running) | Job::Debugging(running, _) => running.stop_and_wait(),
             }
+            console::close(&cache);
             let debugs = matches!(work, Work::Debug(_));
+            let runs = matches!(work, Work::Run | Work::RunLast);
             let mut first = true;
             let task = if language == Language::Python {
                 let python = tools.and_then(|tools| tools.python).or_else(toolchain::python);
@@ -378,6 +388,10 @@ impl App {
                     }
                 }
                 return send(JobMessage::Tested(passed, judged));
+            }
+            // Where no terminal program is found, the panel runs it.
+            if window && runs && console::open(&task, &cache).is_ok() {
+                return send(JobMessage::Opened);
             }
             let events = sender.clone();
             match run::start(&task, move |event| {
@@ -464,6 +478,7 @@ impl App {
                     ],
                 });
             }
+            JobMessage::Opened => ended(Status::None),
             JobMessage::NotBuilt => {
                 ended(Status::None);
                 self.ask(Dialog {

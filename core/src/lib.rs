@@ -3,6 +3,7 @@
 pub mod build_log;
 pub mod compile;
 pub mod complete;
+pub mod console;
 pub mod debug;
 pub mod diagnostics;
 pub mod edit;

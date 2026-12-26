@@ -466,11 +466,13 @@ texts! {
     V_WATCH: "Check for modified files", "Check for modified files";
     V_LOGS: "Show logs when building", "Show logs when building";
     V_FOCUS: "Focus first error", "Focus first error";
+    V_CONSOLE: "Run in a console window", "Run in a console window";
     V_AUTOSAVE: "Autosave every # minutes", "Autosave every # minutes";
     H_REOPEN: "Mở lại các tệp của lần trước", "Opens the files of the last time";
     H_WATCH: "Tải lại tệp khi chương trình khác sửa nó", "Loads a file again when another program changes it";
     H_LOGS: "Tự mở Logs & others khi biên dịch", "Opens Logs & others by itself";
     H_FOCUS: "Biên dịch lỗi thì nhảy tới lỗi đầu tiên", "Goes to the first error after a failed build";
+    H_CONSOLE: "F9 mở cửa sổ riêng để nhập và xuất, như Code::Blocks", "F9 opens a window for input and output, as Code::Blocks does";
     OFF: "Tắt", "Off";
     INDENT_OPTIONS: "Indent options", "Indent options";
     E_AUTO_INDENT: "Auto indent", "Auto indent";
