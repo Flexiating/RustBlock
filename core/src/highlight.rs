@@ -33,7 +33,7 @@ pub enum State {
 
 pub type Span = (Range<usize>, Kind);
 
-const CPP_KEYWORDS: &[&str] = &[
+pub(crate) const CPP_KEYWORDS: &[&str] = &[
     "alignas",
     "alignof",
     "and",
@@ -107,7 +107,7 @@ const CPP_KEYWORDS: &[&str] = &[
     "while",
     "xor",
 ];
-const CPP_TYPES: &[&str] = &[
+pub(crate) const CPP_TYPES: &[&str] = &[
     "array",
     "auto",
     "bitset",
@@ -148,13 +148,13 @@ const CPP_TYPES: &[&str] = &[
     "void",
     "wchar_t",
 ];
-const PYTHON_KEYWORDS: &[&str] = &[
+pub(crate) const PYTHON_KEYWORDS: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
     "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
     "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
     "with", "yield",
 ];
-const PYTHON_TYPES: &[&str] = &[
+pub(crate) const PYTHON_TYPES: &[&str] = &[
     "bool",
     "bytes",
     "complex",
@@ -418,6 +418,20 @@ impl States {
         out.clear();
         line(language, &self.0[wanted], &text(wanted), &mut out);
         out
+    }
+
+    /// What a letter typed at `column` of line `wanted` would be part of.
+    pub fn kind_at<'a>(
+        &mut self,
+        language: Language,
+        wanted: usize,
+        column: usize,
+        text: impl Fn(usize) -> std::borrow::Cow<'a, str>,
+    ) -> Option<Kind> {
+        let before = format!("{}x", &text(wanted)[..column]);
+        let spans = self
+            .spans(language, wanted, |i| if i == wanted { before.clone().into() } else { text(i) });
+        spans.into_iter().find(|(range, _)| range.contains(&column)).map(|(_, kind)| kind)
     }
 }
 

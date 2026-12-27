@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::diagnostics::{self, Diagnostic};
 use crate::process;
-use crate::settings::{CompilerSettings, Standard};
+use crate::settings::{CompilerSettings, FLAGS, Standard, has_flag};
 use crate::toolchain::{Compiler, Family};
 
 /// What GCC's own `bits/stdc++.h` does, for compilers without one.
@@ -60,6 +60,9 @@ pub fn arguments(
             all.push(flag.into());
         }
     }
+    let chosen = FLAGS.iter().map(|(flag, _)| *flag);
+    let chosen = chosen.filter(|flag| settings.has(flag) && has_flag(system, flag));
+    all.extend(chosen.map(OsString::from));
     all.extend(settings.define_arguments());
     all.extend(settings.extra_arguments());
     match system {
@@ -237,7 +240,11 @@ fn build_as(
         std::fs::write(&copy, &code)?;
         let start = plain_folder.join("start.cpp");
         std::fs::write(&start, DEBUG_START)?;
-        let mut all = arguments(settings, compiler, system, &headers, &copy, &output);
+        // These take away what the debugger reads.
+        let mut settings = settings.clone();
+        settings.set("-s", false);
+        settings.set("-flto", false);
+        let mut all = arguments(&settings, compiler, system, &headers, &copy, &output);
         // The last one counts. The copy's includes are beside the student's file.
         all.extend(["-O0", "-g", "-iquote", "."].map(OsString::from));
         // With a reason for the trap, Clang 21 and later give it no line in the code.
@@ -436,6 +443,7 @@ mod tests {
             wall: false,
             wextra: true,
             wshadow: true,
+            flags: vec!["-static".into(), "-Wfatal-errors".into(), "--not-known".into()],
             stack_mb: 256,
             extra: "-march=native".into(),
             defines: "LOCAL".into(),
@@ -444,8 +452,9 @@ mod tests {
         };
         assert_eq!(
             shown(&all, &gcc(8), System::Windows),
-            "g++ -std=c++2a -Ofast -Wextra -Wshadow -DLOCAL -march=native -Wl,--stack,268435456 \"bài 1.cpp\" -lm -o p"
+            "g++ -std=c++2a -Ofast -Wextra -Wshadow -Wfatal-errors -static -DLOCAL -march=native -Wl,--stack,268435456 \"bài 1.cpp\" -lm -o p"
         );
+        assert!(!shown(&all, &clang, System::Mac).contains("-static"));
     }
 
     #[test]

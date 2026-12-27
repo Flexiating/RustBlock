@@ -139,11 +139,42 @@ pub fn previous(matches: &[Range<usize>], offset: usize) -> Option<usize> {
     (!matches.is_empty()).then(|| before.checked_sub(1).unwrap_or(matches.len() - 1))
 }
 
+/// A larger file is not looked through each time something is chosen.
+const SAME_WORDS_UP_TO: usize = 300_000;
+
+/// Where else the chosen word stands, as Code::Blocks marks it. Empty when what is chosen is not
+/// one whole word of two letters or more.
+pub fn same_words(text: &str, chosen: Range<usize>) -> Vec<Range<usize>> {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let whole = |range: &Range<usize>| {
+        !text[..range.start].chars().next_back().is_some_and(part)
+            && !text[range.end..].chars().next().is_some_and(part)
+    };
+    let Some(word) = text.get(chosen.clone()) else { return Vec::new() };
+    if text.len() > SAME_WORDS_UP_TO
+        || word.chars().nth(1).is_none()
+        || !word.chars().all(part)
+        || !whole(&chosen)
+    {
+        return Vec::new();
+    }
+    let all = text.match_indices(word).map(|(at, _)| at..at + word.len());
+    all.filter(|range| *range != chosen && whole(range)).collect()
+}
+
 #[cfg(test)]
 // Lists with one range in them are meant.
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marks_the_same_word_but_not_a_part_of_another() {
+        let text = "sum = sum + summary; // sum";
+        assert_eq!(same_words(text, 0..3), vec![6..9, 24..27]);
+        assert_eq!(same_words(text, 0..2), Vec::new());
+        assert_eq!(same_words(text, 3..5), Vec::new());
+    }
 
     #[test]
     fn finds() {

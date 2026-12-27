@@ -11,6 +11,8 @@ files=$out/windows
 rm -rf "$files"
 mkdir -p "$files"
 
+# Else the program holds the folders that it was built in.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/rustblock"
 cargo build --release --locked --target "$target"
 cp "target/$target/release/rustblock.exe" "$files/RustBlock.exe"
 python3 packaging/windows/compiler.py \

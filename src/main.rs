@@ -15,6 +15,7 @@ mod tab;
 mod texts;
 mod theme;
 mod title_bar;
+mod typist;
 mod ui;
 
 use std::cell::Cell;
@@ -27,8 +28,8 @@ use floem::prelude::*;
 use floem::text::{FONT_CONTEXT, GenericFamily};
 use floem::window::{Icon, RgbaIcon, WindowConfig};
 use rustblock_core::files::Folders;
-use rustblock_core::process;
 use rustblock_core::session::Store;
+use rustblock_core::{console, process};
 
 /// Ships the fonts, so that every computer shows the same letters.
 fn load_fonts() {
@@ -45,6 +46,11 @@ fn load_fonts() {
 
 fn main() {
     process::quiet_crashes();
+    // The window that F9 opens for the program is RustBlock too.
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().is_some_and(|first| first == console::FLAG) {
+        std::process::exit(console::run(arguments.collect()));
+    }
     load_fonts();
     let folders = Folders::system();
     let store = Store::open(&folders.data).ok();

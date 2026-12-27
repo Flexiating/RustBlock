@@ -8,12 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{Format, Stamp};
 use crate::samples::Samples;
+use crate::snippets::FileKind;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tab {
     /// `None` for a new file that has no name yet.
     pub path: Option<PathBuf>,
+    /// What it is for, while it has no name.
+    pub kind: FileKind,
     /// The text, when it is not what is on the disk.
     pub unsaved: Option<String>,
     pub format: Format,

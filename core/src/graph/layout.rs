@@ -10,6 +10,12 @@ pub const COLD: f64 = 0.01;
 /// One step: nodes push each other away, and edges pull. `heat`, from 1 to 0, limits how far a node
 /// goes, so the drawing comes to rest. The node that is `held` stays. Gives the longest move.
 pub fn force_step(graph: &mut Graph, heat: f64, held: Option<usize>) -> f64 {
+    force_part(graph, heat, held, 1.0)
+}
+
+/// A `part`, up to 1, of what [`force_step`] does, for screens with more pictures than steps. Gives
+/// the longest move of a whole step.
+pub fn force_part(graph: &mut Graph, heat: f64, held: Option<usize>, part: f64) -> f64 {
     let nodes = &mut graph.nodes;
     let mut forces = vec![(0.0, 0.0); nodes.len()];
     let push = |forces: &mut Vec<(f64, f64)>, i: usize, j: usize, (x, y): (f64, f64)| {
@@ -46,10 +52,10 @@ pub fn force_step(graph: &mut Graph, heat: f64, held: Option<usize>) -> f64 {
             continue;
         }
         let way = x.hypot(y) * 0.1;
-        let part = if way > limit { limit / way } else { 1.0 };
-        node.x += x * 0.1 * part;
-        node.y += y * 0.1 * part;
-        longest = longest.max(way * part);
+        let kept = if way > limit { limit / way } else { 1.0 };
+        node.x += x * 0.1 * kept * part;
+        node.y += y * 0.1 * kept * part;
+        longest = longest.max(way * kept);
     }
     longest
 }

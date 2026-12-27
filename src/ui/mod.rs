@@ -12,10 +12,12 @@ mod graph_player;
 mod graph_side;
 mod graph_tools;
 mod menu_bar;
+mod new_file;
 mod panel;
 mod quick_open;
 mod settings_page;
 mod sidebar;
+mod snippets_page;
 mod start_page;
 mod status_bar;
 mod tab_bar;
@@ -239,6 +241,8 @@ fn overlay(app: App) -> impl IntoView {
         let shown = app.overlay.get().map(|over| match over {
             Overlay::QuickOpen => quick_open::quick_open(app).into_any(),
             Overlay::FindInFiles => find_in_files::find_in_files(app).into_any(),
+            Overlay::NewFile => new_file::new_file(app).into_any(),
+            Overlay::Blanks(asked) => new_file::blanks(app, asked).into_any(),
             Overlay::Settings(section) => settings_page::settings_page(app, section).into_any(),
             Overlay::Dialog(content) => dialog::dialog(app, content).into_any(),
         });

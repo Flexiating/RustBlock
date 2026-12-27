@@ -855,7 +855,6 @@ dependencies = [
 [[package]]
 name = "floem_tiny_skia_renderer"
 version = "0.3.0"
-source = "git+https://github.com/lapce/floem?rev=555c1c54462236268739b0bf7b1922f0e68191e1#555c1c54462236268739b0bf7b1922f0e68191e1"
 dependencies = [
  "anyhow",
  "floem_renderer",
@@ -879,7 +878,6 @@ dependencies = [
 [[package]]
 name = "floem_vger_renderer"
 version = "0.3.0"
-source = "git+https://github.com/lapce/floem?rev=555c1c54462236268739b0bf7b1922f0e68191e1#555c1c54462236268739b0bf7b1922f0e68191e1"
 dependencies = [
  "anyhow",
  "floem-vger",
@@ -2699,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "rustblock"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "floem",
  "resvg",
@@ -2710,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "rustblock-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "portable-pty",

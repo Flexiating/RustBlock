@@ -1,0 +1,17 @@
+[package]
+name = "floem_vger_renderer"
+version = "0.3.0"
+edition = "2024"
+description = "Floem's default renderer, which draws with vger on wgpu"
+license = "MIT"
+
+[dependencies]
+floem-vger-rs = { package = "floem-vger", git = "https://github.com/lapce/floem", rev = "555c1c54462236268739b0bf7b1922f0e68191e1" }
+resvg = "0.46"
+peniko = { version = "0.6.0", features = ["serde"] }
+wgpu = "27.0"
+swash = "0.2.11"
+
+anyhow = "1.0"
+floem_renderer = { git = "https://github.com/lapce/floem", rev = "555c1c54462236268739b0bf7b1922f0e68191e1" }
+

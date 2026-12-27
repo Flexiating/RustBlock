@@ -1,6 +1,6 @@
 [package]
 name = "rustblock"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-only"
@@ -28,6 +28,10 @@ tempfile = "3"
 # Letters that UniKey sends on Windows were lost, see vendor/README.md.
 [patch."https://github.com/lapce/floem"]
 floem_ui_events_winit = { path = "vendor/floem_ui_events_winit" }
+# Drawing with the processor does less for each picture, see vendor/README.md.
+floem_tiny_skia_renderer = { path = "vendor/floem_tiny_skia_renderer" }
+# Twice as many pictures on DirectX 12, see vendor/README.md.
+floem_vger_renderer = { path = "vendor/floem_vger_renderer" }
 
 [profile.release]
 lto = "thin"

@@ -122,7 +122,7 @@ fn heading(app: App) -> impl IntoView {
 /// The text follows the graph, and the graph what is typed.
 fn edge_list(app: App) -> impl IntoView {
     let graph = app.graph;
-    let editor = small_editor(app, "", move || app.focus_editor(), |_| ());
+    let editor = small_editor(app, "", move |_| app.focus_editor(), |_| ());
     let ed = editor.editor().clone();
     let scope = Cell::new(None::<Scope>);
     // Each text that was not typed here comes in a document of its own. So Ctrl+Z takes back what

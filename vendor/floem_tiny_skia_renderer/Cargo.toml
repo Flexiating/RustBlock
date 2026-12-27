@@ -1,0 +1,19 @@
+[package]
+name = "floem_tiny_skia_renderer"
+version = "0.3.0"
+license = "MIT"
+edition = "2024"
+description = "Floem's CPU renderer, used when there is no GPU"
+repository = "https://github.com/lapce/floem"
+rust-version = "1.96"
+publish = false
+
+[dependencies]
+floem_renderer = { git = "https://github.com/lapce/floem", rev = "555c1c54462236268739b0bf7b1922f0e68191e1" }
+peniko = { version = "0.6.0", features = ["serde"] }
+resvg = "0.46"
+raw-window-handle = "0.6.0"
+swash = "0.2.11"
+rustc-hash = "2.1"
+anyhow = "1.0"
+softbuffer = "0.4.1"

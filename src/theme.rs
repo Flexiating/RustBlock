@@ -54,6 +54,8 @@ pub struct Palette {
     pub node_hover: Color,
     /// An edge that an algorithm did not take. Not transparent, or its parts would show.
     pub skipped: Color,
+    /// Code has the colours that Code::Blocks gives it, not those of the site.
+    classic: bool,
 }
 
 const fn rgb(hex: u32) -> Color {
@@ -65,6 +67,7 @@ const fn faint(hex: u32, alpha: u8) -> Color {
 }
 
 pub static DARK: Palette = Palette {
+    classic: false,
     background: rgb(0x141415),
     foreground: rgb(0xededed),
     surface: rgb(0x19191b),
@@ -107,7 +110,20 @@ pub static DARK: Palette = Palette {
     skipped: rgb(0x434347),
 };
 
-pub static LIGHT: Palette = Palette {
+pub static LIGHT: Palette = LIGHT_VALUES;
+
+/// The light theme with the colours that Code::Blocks writes code in.
+pub static CLASSIC: Palette = Palette {
+    classic: true,
+    bar: rgb(0xf0f0f0),
+    sidebar: rgb(0xf0f0f0),
+    selection: rgb(0xc0c0c0),
+    line: rgb(0xffffe1),
+    ..LIGHT_VALUES
+};
+
+const LIGHT_VALUES: Palette = Palette {
+    classic: false,
     background: rgb(0xffffff),
     foreground: rgb(0x171717),
     surface: rgb(0xffffff),
@@ -153,6 +169,16 @@ pub static LIGHT: Palette = Palette {
 impl Palette {
     /// The same colours as code on the site.
     pub fn code(&self, kind: Kind) -> Color {
+        if self.classic {
+            return match kind {
+                Kind::Keyword | Kind::Type => rgb(0x0000a0),
+                Kind::Function => self.foreground,
+                Kind::Text => rgb(0x0000ff),
+                Kind::Number => rgb(0xf000f0),
+                Kind::Comment => rgb(0x808080),
+                Kind::Directive => rgb(0x008000),
+            };
+        }
         match kind {
             Kind::Keyword => self.primary,
             Kind::Type => self.blue,

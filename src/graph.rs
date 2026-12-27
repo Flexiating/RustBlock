@@ -29,9 +29,11 @@ use crate::texts::{self, Text, fill};
 const FIRST: &str = "1 2 4\n1 3 2\n3 2 1\n2 4 5\n3 4 8\n4 5 3\n4 6 6\n5 6 1";
 const FILE: &str = "graph.json";
 const HISTORY: usize = 100;
-/// Two steps of the layout for each picture: half as many pictures are enough, and without a
-/// graphics card the pictures are what costs time.
-const PICTURE: Duration = Duration::from_millis(33);
+/// How long a step of the layout is seen. Each picture of the screen shows the part of it, or the
+/// several steps, that its time is worth.
+const LAYOUT_STEP: Duration = Duration::from_micros(16_500);
+/// The least and the most that it goes for one picture, so that it always moves on and never jumps.
+const STEPS: (f64, f64) = (0.25, 10.0);
 const COOLING: f64 = 0.98;
 /// When no node goes farther than this in a step, the layout is done.
 const STILL: f64 = 0.05;
@@ -90,11 +92,11 @@ struct Inner {
     saying: Cell<Option<Timer>>,
 }
 
-/// How far the layout goes for the next picture. Where drawing takes long, there are fewer pictures
-/// and not a longer wait.
-fn steps(since_last: Option<Duration>) -> usize {
-    let pictures = since_last.unwrap_or(PICTURE).div_duration_f64(PICTURE);
-    (pictures.round() as usize).clamp(1, 5) * 2
+/// How many steps the layout goes for the next picture. Where drawing takes long, there are fewer
+/// pictures and not a longer wait.
+fn steps(since_last: Option<Duration>) -> f64 {
+    let steps = since_last.unwrap_or(LAYOUT_STEP).div_duration_f64(LAYOUT_STEP);
+    steps.clamp(STEPS.0, STEPS.1)
 }
 
 /// A timer goes on when it is only forgotten.
@@ -591,7 +593,7 @@ impl GraphTab {
         inner.heat.set(inner.heat.get().max(heat));
         if !inner.runs.replace(true) {
             inner.moved_at.set(None);
-            Timer::after(PICTURE, move || self.move_on());
+            Timer::next_frame(move || self.move_on());
         }
     }
 
@@ -606,15 +608,17 @@ impl GraphTab {
         let last = inner.moved_at.replace(Some(Instant::now()));
         // Closed while it ran, it finishes at once.
         let open = self.open.get_untracked();
-        let steps = if open { steps(last.map(|at| at.elapsed())) } else { 300 };
+        let mut left = if open { steps(last.map(|at| at.elapsed())) } else { 300.0 };
         self.graph.update(|graph| {
-            for _ in 0..steps {
+            while left > 0.0 {
+                let part = left.min(1.0);
+                left -= part;
                 let least = if held.is_some() { 0.15 } else { 0.0 };
-                inner.heat.set((inner.heat.get() * COOLING).max(least));
+                inner.heat.set((inner.heat.get() * COOLING.powf(part)).max(least));
                 if inner.heat.get() < COLD {
                     break;
                 }
-                moved = layout::force_step(graph, inner.heat.get(), held);
+                moved = layout::force_part(graph, inner.heat.get(), held, part);
                 if moved < STILL {
                     break;
                 }
@@ -624,7 +628,7 @@ impl GraphTab {
             inner.heat.set(0.0);
             inner.runs.set(false);
         } else {
-            Timer::after(PICTURE, move || self.move_on());
+            Timer::next_frame(move || self.move_on());
         }
     }
 
@@ -971,12 +975,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slow_drawing_makes_fewer_pictures_and_no_longer_wait() {
-        assert_eq!(steps(None), 2);
-        assert_eq!(steps(Some(Duration::ZERO)), 2);
-        assert_eq!(steps(Some(Duration::from_millis(40))), 2);
-        assert_eq!(steps(Some(Duration::from_millis(100))), 6);
-        assert_eq!(steps(Some(Duration::from_secs(60))), 10);
+    fn the_layout_goes_as_far_as_the_time_of_each_picture() {
+        assert_eq!(steps(None), 1.0);
+        assert_eq!(steps(Some(Duration::ZERO)), 0.25);
+        assert_eq!(steps(Some(LAYOUT_STEP / 2)), 0.5);
+        assert_eq!(steps(Some(LAYOUT_STEP * 3)), 3.0);
+        assert_eq!(steps(Some(Duration::from_secs(60))), 10.0);
     }
 
     #[test]

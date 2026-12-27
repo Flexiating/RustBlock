@@ -31,6 +31,8 @@ const SUBMENU: f64 = 440.0;
 pub enum Owner {
     /// One of the menu bar, by its number.
     Bar(usize),
+    /// The button for a new file.
+    New,
     /// The version of C++ and the optimisation.
     Choice,
     /// What does not fit on the toolbar.
