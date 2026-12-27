@@ -12,7 +12,6 @@ mod graph;
 mod jobs;
 mod output;
 mod samples;
-mod stress;
 mod tab;
 mod texts;
 mod theme;

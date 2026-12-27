@@ -198,9 +198,9 @@ texts! {
     BUILD: "Biên dịch, không chạy", "Compile without running";
     REBUILD: "Biên dịch lại từ đầu", "Compile again from scratch";
     STOP: "Dừng", "Stop";
-    TEST_ALL: "Chạy mọi test", "Run all tests";
-    TEST_ALL_SHORT: "Chạy hết", "Run all";
-    TESTS: "Test mẫu", "Sample tests";
+    TEST_ALL: "Run all tests", "Run all tests";
+    TEST_ALL_SHORT: "Run all", "Run all";
+    TESTS: "Sample tests", "Sample tests";
     DEBUG_GO: "Gỡ lỗi, chạy tiếp", "Debug, continue";
     RUN_TO_CURSOR: "Chạy tới dòng có con trỏ", "Run to the line of the cursor";
     STEP_OVER: "Dòng kế tiếp", "Next line";
@@ -312,20 +312,20 @@ texts! {
     PAUSED: "Tạm dừng", "Paused";
 
     // Tests
-    ADD_TEST: "Thêm test", "Add test";
+    ADD_TEST: "Add test", "Add test";
     NO_TESTS: "Thêm dữ liệu vào và đáp án mẫu của đề, rồi chạy tất cả cùng lúc", "Add the sample inputs and answers of a problem, then run them all at once";
     TEST_NAME: "Test {}", "Test {}";
-    KEYBOARD: "Bàn phím", "Keyboard";
-    USE_FILES: "Tệp", "Files";
+    KEYBOARD: "Keyboard", "Keyboard";
+    USE_FILES: "Files", "Files";
     READS_KEYBOARD: "Đọc từ bàn phím", "Reads the keyboard";
     READS_FILES: "Đọc {}, ghi {}", "Reads {}, writes {}";
     BAD_NAMES: "Hai tên phải khác nhau và không có dấu / hay \\", "The two names must differ and have no / or \\";
-    TEST_INPUT: "Dữ liệu vào", "Input";
-    TEST_ANSWER: "Đáp án", "Expected answer";
-    TEST_OUTPUT: "Chương trình in ra", "Program output";
-    TEST_ERRORS: "Thông báo lỗi", "Error messages";
-    RUN_TEST: "Chạy test này", "Run this test";
-    DEBUG_TEST: "Gỡ lỗi với test này", "Debug with this test";
+    TEST_INPUT: "Input", "Input";
+    TEST_ANSWER: "Expected answer", "Expected answer";
+    TEST_OUTPUT: "Program output", "Program output";
+    TEST_ERRORS: "Error messages", "Error messages";
+    RUN_TEST: "Run this test", "Run this test";
+    DEBUG_TEST: "Debug with this test", "Debug with this test";
     DELETE: "Xóa", "Delete";
     DELETE_TEST_TITLE: "Xóa test {}?", "Delete test {}?";
     DELETE_TEST_BODY: "Dữ liệu vào và đáp án của test này sẽ mất", "Its input and expected answer are lost";
@@ -557,35 +557,6 @@ texts! {
     WELCOME: "Welcome to RustBlock", "Welcome to RustBlock";
 
     // The graph editor. Most of these are the words of the site.
-    M_STRESS: "Stress test...", "Stress test...";
-    STRESS_TITLE: "So test 2 file", "Compare two programs";
-    STRESS_ABOUT: "Mỗi lượt, trình sinh tạo một test rồi hai bài cùng chạy. Dừng ở test đầu tiên có kết quả khác nhau.", "Each round, the generator makes a test and both programs run on it. It ends at the first test where they differ.";
-    STRESS_CHECKED: "Bài cần kiểm tra", "Program to check";
-    STRESS_GENERATOR: "Trình sinh test", "Generator";
-    STRESS_BRUTE: "Bài trâu", "Slow, right program";
-    STRESS_TESTS: "Số test", "Number of tests";
-    STRESS_CHOOSE: "Chọn tệp", "Choose a file";
-    STRESS_OTHER: "Tệp khác...", "Another file...";
-    STRESS_NEW: "Tạo mới", "New";
-    STRESS_ARTICLE: "Cách sinh test (VNOI Wiki)", "How to make tests (VNOI Wiki)";
-    STRESS_START: "Bắt đầu", "Start";
-    STRESS_MISSING: "Chọn trình sinh test và bài trâu trước", "Choose the generator and the slow program first";
-    STRESS_SAME_FILE: "Ba chương trình phải là ba tệp khác nhau", "The three programs have to be three different files";
-    STRESS_BUILDING: "Đang biên dịch ba chương trình", "Compiling the three programs";
-    STRESSING: "Đang so test {} trên {}", "Comparing test {} of {}";
-    STRESS_SAME: "So test: kết quả giống nhau", "Stress test: the outputs are the same";
-    STRESS_FOUND: "So test: đã dừng, xem kết quả trong Tools, Stress test", "Stress test: it ended, see Tools, Stress test";
-    STRESS_ALL: "Giống nhau trên cả {} test", "The same on all {} tests";
-    STRESS_BAD: "Test {}: {}", "Test {}: {}";
-    STRESS_GENERATOR_BAD: "Trình sinh lỗi ở test {}: {}", "The generator failed at test {}: {}";
-    STRESS_BRUTE_BAD: "Bài trâu lỗi ở test {}: {}", "The slow program failed at test {}: {}";
-    STRESS_NOT_RANDOM: "Trình sinh tạo ra 5 test giống hệt nhau. Nó cần dùng số thứ tự test trong argv[1] làm seed.", "The generator made the same test 5 times. It has to use the number of the test in argv[1] as its seed.";
-    STRESS_ANSWER: "Bài trâu in ra", "Output of the slow program";
-    STRESS_KEEP: "Thêm vào sample tests", "Add to the sample tests";
-    GEN_RANDOM: "Số ngẫu nhiên trong đoạn [l, r]", "A random number from l to r";
-    GEN_SEED: "RustBlock truyền số thứ tự test vào argv[1], nên mỗi test khác nhau và chạy lại vẫn ra test cũ", "RustBlock gives the number of the test in argv[1], so each test differs and comes out the same again";
-    GEN_SMALL: "Để n nhỏ thì bài trâu chạy kịp và dễ tìm chỗ sai", "With a small n the slow program is in time and the mistake is easy to find";
-    GEN_TREE: "Sinh cây: nối đỉnh i với một đỉnh trước nó", "A tree: connects node i to one before it";
     GRAPH_EDITOR: "Graph editor", "Graph editor";
     OPEN_GRAPH: "Vẽ đồ thị và xem thuật toán chạy từng bước", "Draw a graph and watch an algorithm run step by step";
     G_COUNTS: "{} đỉnh, {} cạnh", "{} nodes, {} edges";

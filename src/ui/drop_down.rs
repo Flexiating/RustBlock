@@ -41,9 +41,6 @@ pub enum Owner {
     Compiler,
     /// What a right click on the code offers.
     Code,
-    /// The other two files of a stress test.
-    Generator,
-    Brute,
     /// Those of the graph editor.
     GraphLayout,
     GraphAlgorithm,

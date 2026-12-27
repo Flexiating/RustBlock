@@ -28,7 +28,6 @@ use crate::debug::Debug;
 use crate::find::{Find, Search};
 use crate::graph::GraphTab;
 use crate::jobs::{JobMessage, Jobs, What};
-use crate::stress::Stress;
 use crate::tab::{Content, Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
 use crate::theme::{CLASSIC, DARK, LIGHT, Palette};
@@ -61,7 +60,6 @@ pub enum Overlay {
     NewFile,
     Blanks(Blanks),
     Settings(Section),
-    Stress,
     Dialog(Dialog),
 }
 
@@ -173,8 +171,6 @@ pub struct App {
     pub tests_width: RwSignal<f64>,
     /// The watches take the place of the tests while debugging.
     pub watches_width: RwSignal<f64>,
-    /// The stress test.
-    pub stress: Stress,
     /// The graph editor.
     pub graph: GraphTab,
     /// How often files were opened from outside: each time the window comes to the front.
@@ -232,7 +228,6 @@ impl App {
             tests: RwSignal::new(window.tests),
             tests_width: RwSignal::new(window.tests_width),
             watches_width: RwSignal::new(window.watches_width),
-            stress: Stress::new(),
             graph: GraphTab::new(),
             opened_outside: RwSignal::new(0),
             inner: RwSignal::new(Rc::new(inner)),
@@ -1070,7 +1065,6 @@ impl App {
             Command::Build => self.launch(What::Build),
             Command::Rebuild => self.launch(What::Rebuild),
             Command::Test => self.launch(What::Test(None)),
-            Command::StressTest => self.show_stress(),
             Command::Tests => self.tests.update(|open| *open = !*open),
             Command::Debug => self.debug(Go::Continue),
             Command::RunToCursor => tab.iter().for_each(|tab| self.run_to_cursor(tab)),

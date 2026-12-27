@@ -1,6 +1,7 @@
 //! Compiling and running the open file, one job at a time.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -18,11 +19,10 @@ use rustblock_core::diagnostics::{self, Diagnostic, Severity, column_to_byte};
 use rustblock_core::run::{self, Crash, Ending, Event, Running, Task};
 use rustblock_core::samples::{self, FileNames, Outcome, Sample, TemporaryFolder, Verdict};
 use rustblock_core::settings::{Debugging, Settings};
-use rustblock_core::stress::Finding;
 use rustblock_core::toolchain::{self, Compiler, DebugTool, Family};
 use rustblock_core::{Language, process};
 
-use crate::app::{App, Dialog, Message, Overlay, Panel, Section};
+use crate::app::{App, Dialog, Message, Panel, Section};
 use crate::output::OutputText;
 use crate::samples::{State, Test};
 use crate::tab::{Tab, TabData};
@@ -68,10 +68,6 @@ pub enum Status {
     Testing,
     /// How many passed, of those with an answer.
     Tested(usize, usize),
-    /// The test of a stress test that runs, and how many there will be.
-    Stressing(u32, u32),
-    /// Whether all outputs were the same.
-    Stressed(bool),
     /// A debugged program waits, perhaps because it crashed.
     Paused(Option<Crash>),
     Ended(Ending, Duration),
@@ -102,10 +98,6 @@ pub enum JobMessage {
     TestStarted(u64),
     TestDone(u64, Outcome),
     Tested(usize, usize),
-    /// The next build is of this file.
-    Source(PathBuf),
-    Stressing(u32, u32),
-    Stressed(Finding),
     NoDebugger,
     Debugging(Running, Debugger),
     Debug(debug::Event),
@@ -280,7 +272,7 @@ impl App {
 
     /// Gives a new job its number, and the one that it takes the place of, which its thread has to
     /// end with [`stop_old`].
-    pub fn begin_job(self, source: &Path, builds: bool) -> (u64, Job, Stopper) {
+    fn begin_job(self, source: &Path, builds: bool) -> (u64, Job, Stopper) {
         let jobs = self.jobs;
         let old = jobs.job.get_untracked();
         let id = jobs.id.get_untracked() + 1;
@@ -294,7 +286,6 @@ impl App {
         jobs.show_output("");
         jobs.output_cut.set(false);
         self.clear_debug();
-        self.stress.stopped();
         let stopper = Stopper::default();
         jobs.job.set(Job::Building(stopper.clone()));
         jobs.status.set(Status::Building);
@@ -365,12 +356,18 @@ impl App {
                     compile::forget(&source, &cache);
                 }
                 let build = if debugs { compile::build_for_debugger } else { compile::build };
-                let built = match build(&settings, &compiler, &source, &cache, &stopper) {
+                let mut built = match build(&settings, &compiler, &source, &cache, &stopper) {
                     Ok(built) => built,
                     Err(_) if stopper.is_stopped() => return send(JobMessage::Stopped),
                     Err(error) => return send(JobMessage::Failed(error.to_string())),
                 };
                 first = !built.reused;
+                if !debugs
+                    && let Some(program) = &built.program
+                    && let Err(error) = compile::place_beside(&source, program)
+                {
+                    let _ = write!(built.log, "\nThe program is not beside the code: {error}");
+                }
                 let program = built.program.clone().filter(|_| !matches!(work, Work::Build));
                 let family = compiler.family;
                 send(JobMessage::Built { built, compiler: family, will_run: program.is_some() });
@@ -475,7 +472,6 @@ impl App {
         let ended = |status| {
             jobs.job.set(Job::None);
             jobs.status.set(status);
-            self.stress.stopped();
         };
         match message {
             JobMessage::NoCompiler => {
@@ -512,10 +508,6 @@ impl App {
             }
             JobMessage::Built { built, compiler, will_run } => {
                 let failed = built.program.is_none();
-                // Its errors are behind the dialog.
-                if failed && matches!(self.overlay.get_untracked(), Some(Overlay::Stress)) {
-                    self.close_overlay();
-                }
                 let source = jobs.source.get_untracked().unwrap_or_default();
                 let name = source.file_name().unwrap_or_default().to_string_lossy();
                 let logging = self.settings.with_untracked(|s| s.compiler.logging);
@@ -559,15 +551,6 @@ impl App {
             JobMessage::Tested(passed, judged) => {
                 ended(Status::Tested(passed, judged));
                 self.open_bad_test();
-            }
-            JobMessage::Source(source) => jobs.source.set(Some(source)),
-            JobMessage::Stressing(test, all) => {
-                jobs.status.set(Status::Stressing(test, all));
-                self.stress.state.set(crate::stress::State::Testing(test, all));
-            }
-            JobMessage::Stressed(found) => {
-                ended(Status::None);
-                self.stress_found(found);
             }
             JobMessage::NoDebugger => {
                 ended(Status::None);
@@ -1015,7 +998,7 @@ fn start_debugger(task: debug::Task, id: u64, stopper: &Stopper, sender: &Sender
 }
 
 /// The old program may hold the file that is about to be written.
-pub fn stop_old(old: Job) {
+fn stop_old(old: Job) {
     match old {
         Job::None => {}
         Job::Building(stopper) => stopper.stop(),
@@ -1023,7 +1006,7 @@ pub fn stop_old(old: Job) {
     }
 }
 
-pub fn cpp_task(program: PathBuf, compiler: Option<&Compiler>, source: &Path) -> Task {
+fn cpp_task(program: PathBuf, compiler: Option<&Compiler>, source: &Path) -> Task {
     Task {
         program,
         arguments: Vec::new(),

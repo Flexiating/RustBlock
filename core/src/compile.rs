@@ -209,6 +209,45 @@ fn build_folder(source: &Path, cache: &Path) -> PathBuf {
 
 const PROGRAM: &str = if cfg!(windows) { "program.exe" } else { "program" };
 
+/// Whether `file` is a program, and not something that the student wrote.
+fn is_program(file: &Path) -> bool {
+    let mut start = [0; 4];
+    let read = std::fs::File::open(file).and_then(|mut file| file.read_exact(&mut start));
+    read.is_ok()
+        && match System::CURRENT {
+            System::Windows => start.starts_with(b"MZ"),
+            System::Mac => start == [0xcf, 0xfa, 0xed, 0xfe] || start == [0xca, 0xfe, 0xba, 0xbe],
+            System::Linux => start == *b"\x7fELF",
+        }
+}
+
+/// Puts the `program` of `source` beside it, `bai.exe` for `bai.cpp`, as Code::Blocks does: a
+/// generator of tests calls it from there. Never writes over what is not a program.
+pub fn place_beside(source: &Path, program: &Path) -> io::Result<()> {
+    let beside = source.with_extension(std::env::consts::EXE_EXTENSION);
+    if beside == source {
+        return Ok(());
+    }
+    if let Ok(there) = std::fs::symlink_metadata(&beside) {
+        if !there.is_file() || !is_program(&beside) {
+            let name = beside.file_name().unwrap_or_default().to_string_lossy();
+            return Err(io::Error::other(format!("{name} is not a program, and stays")));
+        }
+        let new = std::fs::metadata(program)?;
+        let fresh = there.modified().ok().zip(new.modified().ok()).is_some_and(|(a, b)| a >= b);
+        if fresh && there.len() == new.len() {
+            return Ok(());
+        }
+    }
+    // Beside it first, so that no half of a program is ever there.
+    let copy = beside.with_file_name(format!(".rustblock-{}.tmp", std::process::id()));
+    let result = std::fs::copy(program, &copy).and_then(|_| std::fs::rename(&copy, &beside));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&copy);
+    }
+    result
+}
+
 /// The next [`build`] of `source` compiles it, also if nothing changed.
 pub fn forget(source: &Path, cache: &Path) {
     let _ = std::fs::remove_file(build_folder(source, cache).join("key"));
@@ -522,6 +561,27 @@ mod tests {
         bench.settings.wall = false;
         let other = bench.build("bài 1.cpp", code);
         assert!(!other.reused && other.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn puts_the_program_beside_the_code() {
+        let bench = Bench::new();
+        let code = |n: u32| format!("int main() {{ return {n}; }}\n");
+        let source = bench.folder.path().join("bài tập/bài 1.cpp");
+        let beside = source.with_extension(std::env::consts::EXE_EXTENSION);
+        let returns = || process::command(&beside).status().unwrap().code();
+        for n in [3, 4] {
+            let built = bench.build("bài 1.cpp", &code(n));
+            place_beside(&source, &built.program.unwrap()).unwrap();
+            assert_eq!(returns(), Some(n as i32));
+        }
+        // Something else with that name is the student's.
+        let built = bench.build("bài 1.cpp", &code(5));
+        std::fs::write(&beside, "my notes").unwrap();
+        assert!(place_beside(&source, &built.program.unwrap()).is_err());
+        assert_eq!(std::fs::read_to_string(&beside).unwrap(), "my notes");
+        let left = std::fs::read_dir(source.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 2, "no copy is left behind");
     }
 
     #[test]

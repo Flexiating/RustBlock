@@ -5,7 +5,7 @@ description: Use when changing how RustBlock compiles, runs, stops, tests or deb
 
 # Compile and run
 
-Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs`, `terminal.rs` and `console.rs`, sample tests in `core/src/samples.rs`, the stress test in `core/src/stress.rs` and `src/stress.rs`, debugging in `core/src/debug/`, and what the window does with all of them in `src/jobs.rs` and `src/debug.rs`.
+Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs`, `terminal.rs` and `console.rs`, sample tests in `core/src/samples.rs`, debugging in `core/src/debug/`, and what the window does with all of them in `src/jobs.rs` and `src/debug.rs`.
 
 ## Compile command
 Pass arguments as a list to the process, never as one shell string: paths contain spaces and Vietnamese letters.
@@ -47,6 +47,7 @@ Test each on its own system with a recursion one million calls deep.
 - Build and run (F9) and Run (F10) open a terminal window of their own, as Code::Blocks does (`core/src/console.rs`): RustBlock starts itself there with `--run-in-console`, shows `Process returned …  execution time : … s` and waits for a key. The next build ends what runs in it; on Windows the window goes with it, on a Mac Terminal keeps the finished window unless its profile says to close it. With Settings > Environment > "Run in a console window" off, or when no terminal program is found, the Program log runs it. Sample tests and debugging always stay inside RustBlock.
 - A key that repeats (held down or stuck) starts one build, not one after the other (`App::held_down`).
 - Run in the file's own folder, so programs that read `.INP` and write `.OUT` work.
+- RustBlock runs the program from its cache, and `compile::place_beside` also puts it beside the code, `bai.exe` for `bai.cpp`, so that a generator of tests can start the programs of other files. It never replaces what is not a program.
 - Programs often print a prompt without a line break. With a plain pipe, that text can stay hidden until the program ends, so the Program log needs a pseudo-terminal (ConPTY on Windows).
 - On Windows the program starts through `cmd` with `chcp 65001`, or its Vietnamese output is garbled. `process::quiet_crashes` keeps the crash report of Windows, which took over 20 seconds, out of the way.
 - **Stop ends the program and everything it started**: a job object on Windows, a process group on Mac.

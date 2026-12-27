@@ -44,7 +44,6 @@ You can also give it files or a folder to open: `cargo run --release -- bai1.cpp
 | Cut the line, delete the line | Ctrl+L, Ctrl+Shift+L | Cmd+L, Cmd+Shift+L |
 | Bookmark, next, previous | Ctrl+B, Alt+PgDn, Alt+PgUp | Cmd+B, Alt+PgDn, Alt+PgUp |
 | Next error, previous error | Alt+F2, Alt+F1 | Alt+F2, Alt+F1 |
-| Stress test | Tools menu | Tools menu |
 | Save, save all | Ctrl+S, Ctrl+Shift+S | Cmd+S, Cmd+Shift+S |
 | Graph editor | Tools menu | Tools menu |
 | Show the logs, the management | F2, Shift+F2 | F2, Shift+F2 |

@@ -73,7 +73,6 @@ const TOOLS: &[Tool] = &[
     Button(icons::STOP_DEBUGGER, Command::StopDebugger, Red),
     Line,
     Button(icons::TESTS, Command::Tests, Green),
-    Button(icons::SCALE, Command::StressTest, Yellow),
     Button(icons::GRAPH, Command::GraphEditor, Blue),
 ];
 
