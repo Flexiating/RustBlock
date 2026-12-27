@@ -84,6 +84,13 @@ impl Backend for Gdb {
                 self.try_all(link, &[&format!("-interpreter-exec console {}", quote(python))]);
             }
         }
+        // What the student asks for comes last. A wrong command is no reason to not debug.
+        for command in task.options.commands.lines().map(str::trim).filter(|c| !c.is_empty()) {
+            let _ = self.ask(link, &format!("-interpreter-exec console {}", quote(command)));
+        }
+        if task.options.catch_exceptions {
+            self.try_all(link, &["-interpreter-exec console \"catch throw\""]);
+        }
         let _ = self.set_breakpoints(link, lines);
         if task.stop_at_main {
             self.ask(link, "-break-insert -t main")?;

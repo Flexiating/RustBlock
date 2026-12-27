@@ -17,6 +17,23 @@
     <key>LSMinimumSystemVersion</key><string>MINIMUM</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
+    <!-- In "Open With" of Finder. Alternate: it does not take the place of the usual program. -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>C/C++, Python</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.c-plus-plus-source</string>
+                <string>public.c-source</string>
+                <string>public.c-plus-plus-header</string>
+                <string>public.c-header</string>
+                <string>public.python-script</string>
+            </array>
+        </dict>
+    </array>
     <!-- macOS asks before a program may read these folders. This is the reason it shows. -->
     <key>NSDesktopFolderUsageDescription</key><string>RustBlock mở và chạy các tệp code của bạn trong thư mục này.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>RustBlock mở và chạy các tệp code của bạn trong thư mục này.</string>

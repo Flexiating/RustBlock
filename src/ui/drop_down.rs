@@ -39,6 +39,8 @@ pub enum Owner {
     More,
     /// The compiler, in the settings.
     Compiler,
+    /// What a right click on the code offers.
+    Code,
     /// Those of the graph editor.
     GraphLayout,
     GraphAlgorithm,
@@ -191,7 +193,7 @@ impl Menus {
     }
 
     /// `above`: where the menu ends when it opens upward.
-    fn show_at(
+    pub fn show_at(
         self,
         owner: Owner,
         items: Vec<Item>,

@@ -68,6 +68,17 @@ pub fn uncomment(block: &str, marker: &str) -> Vec<(Range<usize>, String)> {
     lines_with_text(block).filter_map(remove).collect()
 }
 
+/// The lines that `chosen` is in, with the line break after them. One that ends at the start of a line
+/// does not have that line in it.
+pub fn whole_lines(text: &str, chosen: Range<usize>) -> Range<usize> {
+    let start = text[..chosen.start].rfind('\n').map_or(0, |at| at + 1);
+    if chosen.end > chosen.start && text[..chosen.end].ends_with('\n') {
+        return start..chosen.end;
+    }
+    let end = text[chosen.end..].find('\n').map_or(text.len(), |at| chosen.end + at + 1);
+    start..end
+}
+
 /// How many bytes of `before`, which is only space, take it one step to the left.
 pub fn closing_dedent(before: &str, size: usize) -> usize {
     if before.is_empty() || !before.trim().is_empty() {
@@ -113,6 +124,17 @@ mod tests {
         // What the toggle made goes with its space.
         assert_eq!(edited("  // a\n  b", uncomment("  // a\n  b", "//")), "  a\n  b");
         assert_eq!(edited("", comment("", "#")), "");
+    }
+
+    #[test]
+    fn takes_whole_lines() {
+        let text = "ab\ncd\nef";
+        assert_eq!(whole_lines(text, 4..4), 3..6);
+        assert_eq!(whole_lines(text, 3..3), 3..6);
+        assert_eq!(whole_lines(text, 1..4), 0..6);
+        assert_eq!(whole_lines(text, 1..3), 0..3);
+        assert_eq!(whole_lines(text, 7..7), 6..8);
+        assert_eq!(whole_lines("", 0..0), 0..0);
     }
 
     #[test]

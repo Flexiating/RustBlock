@@ -106,6 +106,11 @@ pub fn panel(app: App) -> impl IntoView {
     )
 }
 
+/// The height of a line of a log.
+fn line_height(app: App) -> f64 {
+    (app.settings.with(|s| s.environment.log_font_size) as f64 * 1.5).round()
+}
+
 /// What the compiler was asked and what it said.
 fn build_log(app: App) -> impl IntoView {
     let rows = VirtualStack::full(
@@ -116,7 +121,8 @@ fn build_log(app: App) -> impl IntoView {
         move |(_, line)| {
             Label::new(line.text).style(move |s| {
                 let c = app.colours();
-                s.height(LINE)
+                s.height(line_height(app))
+                    .font_size(app.settings.with(|s| s.environment.log_font_size) as f32)
                     .items_center()
                     .flex_shrink(0.0)
                     .padding_horiz(12.0)
@@ -130,7 +136,7 @@ fn build_log(app: App) -> impl IntoView {
             })
         },
     )
-    .item_size_fixed(|| LINE)
+    .item_size_fixed(move || line_height(app))
     .style(|s| s.flex_col().padding_vert(8.0));
     Scroll::new(rows).style(|s| s.size_full())
 }
@@ -201,6 +207,9 @@ fn problem_view(app: App, index: usize, problem: Problem) -> impl IntoView {
                 .gap(8.0)
                 .padding_horiz(12.0)
                 .cursor(CursorStyle::Pointer)
+                .apply_if(app.jobs.problem.get() == Some(index), |s| {
+                    s.background(app.colours().chosen)
+                })
                 .hover(|s| s.background(app.colours().hover))
         })
         .on_click(move |_| app.go_to_problem(index))

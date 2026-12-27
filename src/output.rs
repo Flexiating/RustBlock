@@ -17,8 +17,9 @@ use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 
 use crate::app::{App, Panel};
+use crate::caret::calm_cursor;
 use crate::commands;
-use crate::editor::{calm_cursor, clipboard_text, is_paste, look, plain_style};
+use crate::editor::{clipboard_text, is_paste, look, plain_style};
 
 const FIRST: EventCallbackConfig = EventCallbackConfig { phases: Phases::CAPTURE };
 
@@ -169,7 +170,7 @@ pub fn output(app: App) -> impl IntoView {
     app.jobs.output_editor.set(Some(ed.clone()));
     let style_ed = ed.clone();
     Effect::new(move |_| {
-        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
+        style_ed.update_styling(plain_style(app.settings.with(|s| s.environment.log_font_size)));
     });
     editor
         // Before the parts inside, which keep these to themselves when they scroll.

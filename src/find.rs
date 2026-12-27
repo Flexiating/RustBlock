@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use floem::prelude::*;
 use rustblock_core::quick_open;
-use rustblock_core::search::{self, Hit};
+use rustblock_core::search::{self, Hit, How};
 
 use crate::app::{App, Message, Overlay, Panel};
 use crate::tab::{Tab, TabData};
@@ -20,6 +20,7 @@ pub struct Find {
     pub wanted: RwSignal<String>,
     pub with: RwSignal<String>,
     pub match_case: RwSignal<bool>,
+    pub whole_word: RwSignal<bool>,
     pub matches: RwSignal<Vec<Range<usize>>>,
     pub now: RwSignal<Option<usize>>,
     /// Goes up when the text field should take the keyboard.
@@ -34,6 +35,7 @@ impl Find {
             wanted: RwSignal::new(String::new()),
             with: RwSignal::new(String::new()),
             match_case: RwSignal::new(false),
+            whole_word: RwSignal::new(false),
             matches: RwSignal::new(Vec::new()),
             now: RwSignal::new(None),
             focus: RwSignal::new(0),
@@ -47,8 +49,11 @@ impl Find {
             let matches = match &tab {
                 Some(tab) if self.open.get() => {
                     tab.edits.track();
-                    let (wanted, match_case) = (self.wanted.get(), self.match_case.get());
-                    search::find_all(&tab.text().to_string(), &wanted, match_case)
+                    let how = How {
+                        match_case: self.match_case.get(),
+                        whole_word: self.whole_word.get(),
+                    };
+                    search::find_all(&tab.text().to_string(), &self.wanted.get(), how)
                 }
                 _ => Vec::new(),
             };
@@ -85,7 +90,14 @@ impl Find {
     pub fn step(self, app: App, forward: bool) {
         let Some(tab) = app.active_tab() else { return };
         if !self.open.get_untracked() {
-            self.show(app, false);
+            if self.wanted.with_untracked(String::is_empty) {
+                self.show(app, false);
+                return;
+            }
+            // Goes on with the last search, which finds its matches again as it opens.
+            self.replacing.set(false);
+            self.open.set(true);
+            Timer::next_frame(move || self.step(app, forward));
             return;
         }
         let matches = self.matches.get_untracked();
@@ -146,6 +158,7 @@ fn selected_word(tab: &Tab) -> Option<String> {
 pub struct Search {
     pub wanted: RwSignal<String>,
     pub match_case: RwSignal<bool>,
+    pub whole_word: RwSignal<bool>,
     /// What was looked for last.
     pub done: RwSignal<Option<String>>,
     /// `None` while looking.
@@ -159,6 +172,7 @@ impl Search {
         Self {
             wanted: RwSignal::new(String::new()),
             match_case: RwSignal::new(false),
+            whole_word: RwSignal::new(false),
             done: RwSignal::new(None),
             hits: RwSignal::new(None),
             last: RwSignal::new(Arc::default()),
@@ -193,14 +207,17 @@ impl Search {
             open.push(path);
         }
         let folder = app.folder.get_untracked();
-        let match_case = self.match_case.get_untracked();
+        let how = How {
+            match_case: self.match_case.get_untracked(),
+            whole_word: self.whole_word.get_untracked(),
+        };
         let sender = app.sender();
         std::thread::spawn(move || {
             let mut files = folder.map(|folder| quick_open::walk(&folder)).unwrap_or_default();
             open.retain(|path| !files.contains(path));
             files.splice(0..0, open);
             let goes_on = || last.load(Ordering::Relaxed) == number;
-            let hits = search::in_files(&files, &texts, &wanted, match_case, goes_on);
+            let hits = search::in_files(&files, &texts, &wanted, how, goes_on);
             let _ = sender.send(Message::Found(number, hits));
         });
     }

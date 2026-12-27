@@ -178,9 +178,15 @@ fn rows(app: App) -> Vec<Row> {
         };
         let old = before.as_deref();
         if let Some(pause) = &pause {
+            let (see_arguments, see_locals) =
+                app.settings.with(|s| (s.debugging.watch_arguments, s.debugging.watch_locals));
             let arguments = old.map(|old| old.arguments.as_slice());
-            group(texts::ARGUMENTS, &pause.arguments, arguments, "argument");
-            group(texts::LOCALS, &pause.locals, old.map(|old| old.locals.as_slice()), "local");
+            if see_arguments {
+                group(texts::ARGUMENTS, &pause.arguments, arguments, "argument");
+            }
+            if see_locals {
+                group(texts::LOCALS, &pause.locals, old.map(|old| old.locals.as_slice()), "local");
+            }
             group(texts::GLOBALS, &pause.globals, old.map(|old| old.globals.as_slice()), "global");
         }
         group(texts::WATCHES, &watches, old.map(|old| old.watches.as_slice()), WATCH);

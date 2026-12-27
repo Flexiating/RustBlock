@@ -56,6 +56,12 @@ pub fn find_in_files(app: App) -> impl IntoView {
                 move || search.match_case.get(),
                 move |on| search.match_case.set(on),
             ),
+            tick_box(
+                app,
+                move || app.t(texts::WHOLE_WORD),
+                move || search.whole_word.get(),
+                move |on| search.whole_word.set(on),
+            ),
             place.style(move |s| s.color(app.colours().muted).max_width_full().text_wrap()),
             buttons.style(|s| s.gap(8.0).margin_top(12.0)),
         ))

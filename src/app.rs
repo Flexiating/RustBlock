@@ -12,7 +12,6 @@ use floem::FileDialog;
 use floem::prelude::*;
 use floem::reactive::ChannelSignal;
 use floem::views::editor::command::Command as EditorCommand;
-use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MultiSelectionCommand};
 use rustblock_core::debug::Go;
 use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
@@ -55,6 +54,8 @@ pub enum Panel {
 #[derive(Clone)]
 pub enum Overlay {
     QuickOpen,
+    /// Its field for the number of a line.
+    GoToLine,
     FindInFiles,
     NewFile,
     Blanks(Blanks),
@@ -104,6 +105,10 @@ pub struct Tools {
 /// What other threads send to the window.
 #[derive(Clone)]
 pub enum Message {
+    /// Files that were opened from outside while RustBlock was open.
+    Opened(Vec<PathBuf>),
+    /// The files of the last session can be read now.
+    Reachable,
     /// What a search in files found, with its number.
     Found(u64, Vec<Hit>),
     Rows(u64, Vec<Row>),
@@ -123,6 +128,9 @@ struct Inner {
     recovery_waits: Cell<bool>,
     window_waits: Cell<bool>,
     receiver: RefCell<Option<std::sync::mpsc::Receiver<Message>>>,
+    /// The last session, while its files keep us waiting, and what was opened from outside since.
+    waiting: RefCell<Option<Session>>,
+    opened_early: RefCell<Vec<PathBuf>>,
 }
 
 /// A session to write, and whom to tell when that is done.
@@ -155,7 +163,7 @@ pub struct App {
     /// A short message in the status bar.
     pub notice: RwSignal<Option<Text>>,
     /// When building or running was last asked for.
-    launched: RwSignal<Option<(Command, Instant)>>,
+    launched: RwSignal<Option<(Command, Option<TabId>, Instant)>>,
     pub tools: RwSignal<Option<Tools>>,
     pub find: Find,
     pub search: Search,
@@ -170,7 +178,32 @@ pub struct App {
     pub watches_width: RwSignal<f64>,
     /// The graph editor.
     pub graph: GraphTab,
+    /// How often files were opened from outside: each time the window comes to the front.
+    pub opened_outside: RwSignal<usize>,
     inner: RwSignal<Rc<Inner>>,
+}
+
+/// How long the window waits for the files of the last session before it opens without them.
+const LOOKING: Duration = Duration::from_millis(400);
+
+/// Reads a little of each file of the session on another thread, and tells when that is done. macOS
+/// holds the first look into Documents until the student has answered its question, and a network
+/// folder can take long too: the window must not wait for either.
+fn look_at(session: &Session, sender: Sender<Message>) -> std::sync::mpsc::Receiver<()> {
+    let (done, reachable) = channel();
+    let folder = session.folder.clone();
+    let files: Vec<_> = session.tabs.iter().filter_map(|tab| tab.path.clone()).collect();
+    std::thread::spawn(move || {
+        if let Some(folder) = folder {
+            let _ = std::fs::read_dir(folder);
+        }
+        for file in files {
+            let _ = std::fs::File::open(file);
+        }
+        let _ = done.send(());
+        let _ = sender.send(Message::Reachable);
+    });
+    reachable
 }
 
 impl App {
@@ -180,6 +213,13 @@ impl App {
         let window = Window::load(&folders.data.join(WINDOW_FILE));
         let (sender, receiver) = channel();
         let session = store.as_ref().map(Store::load).unwrap_or_default();
+        if let Some(store) = &store {
+            let sender = sender.clone();
+            store.watch_handed(move |files| sender.send(Message::Opened(files)).is_ok());
+        }
+        #[cfg(target_os = "macos")]
+        crate::mac_open::send_to(sender.clone());
+        let reachable = look_at(&session, sender.clone());
         let inner = Inner {
             folders,
             recovery: store.map(write_sessions),
@@ -189,6 +229,8 @@ impl App {
             recovery_waits: Cell::new(false),
             window_waits: Cell::new(false),
             receiver: RefCell::new(Some(receiver)),
+            waiting: RefCell::new(None),
+            opened_early: RefCell::new(Vec::new()),
         };
         let app = Self {
             settings: RwSignal::new(settings),
@@ -220,9 +262,14 @@ impl App {
             tests_width: RwSignal::new(window.tests_width),
             watches_width: RwSignal::new(window.watches_width),
             graph: GraphTab::new(),
+            opened_outside: RwSignal::new(0),
             inner: RwSignal::new(Rc::new(inner)),
         };
-        app.restore(session);
+        if reachable.recv_timeout(LOOKING).is_ok() {
+            app.restore(session);
+        } else {
+            app.inner().waiting.replace(Some(session));
+        }
         app
     }
 
@@ -385,6 +432,20 @@ impl App {
                     self.all_files.set(all);
                 }
             }
+            Message::Opened(files) => {
+                self.open_from_outside(files);
+                self.opened_outside.update(|times| *times += 1);
+            }
+            Message::Reachable => {
+                let session = self.inner().waiting.take();
+                if let Some(session) = session {
+                    Effect::untrack(|| self.restore(session));
+                    self.focus_editor();
+                    let files = self.inner().opened_early.take();
+                    self.open_from_outside(files);
+                    self.keep_unsaved();
+                }
+            }
             Message::Found(number, hits) => self.search.found(number, hits),
             Message::Tools(tools) => self.tools.set(Some(tools)),
             Message::Job(id, message) => self.job_message(id, message),
@@ -532,6 +593,18 @@ impl App {
         self.new_with(template.kind, template.text.clone());
     }
 
+    /// After the last session, so that a file in it is not opened twice.
+    pub fn open_from_outside(self, files: Vec<PathBuf>) {
+        let inner = self.inner();
+        if inner.waiting.borrow().is_some() {
+            inner.opened_early.borrow_mut().extend(files);
+            return;
+        }
+        for file in &files {
+            self.open(file);
+        }
+    }
+
     /// Opens a file, or shows its tab. Says why if it can't.
     pub fn open(self, path: &Path) -> Option<Tab> {
         if path.is_dir() {
@@ -540,7 +613,10 @@ impl App {
         }
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let same = self.tabs.with_untracked(|tabs| {
-            tabs.iter().find(|tab| tab.path.with_untracked(|p| p.as_ref() == Some(&path))).cloned()
+            let is_it = |tab: &&Tab| {
+                tab.path.with_untracked(|p| p.as_ref().is_some_and(|p| files::is_same(p, &path)))
+            };
+            tabs.iter().find(is_it).cloned()
         });
         if let Some(tab) = same {
             self.remember_file(&path);
@@ -554,6 +630,7 @@ impl App {
                 }
                 self.remember_file(&path);
                 let tab = self.add_tab(Some(path), Content::File(file));
+                self.mark_problems(&tab);
                 self.activate(tab.id);
                 self.keep_unsaved();
                 Some(tab)
@@ -652,6 +729,21 @@ impl App {
     }
 
     fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
+        // Two tabs of one file would write over each other.
+        let taken = self.tabs.with_untracked(|tabs| {
+            tabs.iter().any(|other| {
+                let same =
+                    |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| files::is_same(p, &path));
+                other.id != tab.id && other.path.with_untracked(same)
+            })
+        });
+        if taken {
+            self.say(
+                fill(self.t(texts::SAVE_FAILED), &[&shown_name(&path)]),
+                self.t(texts::OPEN_ELSEWHERE).into(),
+            );
+            return;
+        }
         self.tidy(tab);
         let text = tab.text();
         let known = tab.stamp.get().filter(|_| check);
@@ -697,10 +789,15 @@ impl App {
         }
     }
 
+    #[cfg(test)]
+    pub fn save_for_test(self, tab: &Tab, path: PathBuf) {
+        self.save_to(tab, path, false, Rc::new(|| {}));
+    }
+
     /// Takes the text on the disk. The old text can still be had back with undo.
     fn reload(self, tab: &Tab, path: &Path) {
         if let Ok(file) = files::open(path) {
-            tab.replace_all_text(&file.text);
+            tab.take_over(&file.text);
             tab.format.set(file.format);
             tab.was_saved(tab.text(), Some(file.stamp));
         }
@@ -723,9 +820,24 @@ impl App {
     }
 
     pub fn close(self, id: TabId) {
+        self.close_then(id, || {});
+    }
+
+    /// One file after the other, because each may ask something. Cancelling ends it.
+    fn close_all(self) {
+        if let Some(id) = self.tabs.with_untracked(|tabs| tabs.first().map(|tab| tab.id)) {
+            self.close_then(id, move || self.close_all());
+        }
+    }
+
+    fn close_then(self, id: TabId, then: impl Fn() + 'static) {
         let Some(tab) = self.tab(id) else { return };
-        if !tab.dirty.get_untracked() {
+        let gone = Rc::new(move || {
             self.remove(id);
+            then();
+        });
+        if !tab.dirty.get_untracked() {
+            gone();
             return;
         }
         self.activate(id);
@@ -733,8 +845,14 @@ impl App {
             title: fill(self.t(texts::UNSAVED_TITLE), &[&self.name(&tab)]),
             body: self.t(texts::UNSAVED_BODY).into(),
             choices: vec![
-                (texts::SAVE, Rc::new(move || self.save(&tab, move || self.remove(id)))),
-                (texts::DONT_SAVE, Rc::new(move || self.remove(id))),
+                (texts::SAVE, {
+                    let gone = gone.clone();
+                    Rc::new(move || {
+                        let gone = gone.clone();
+                        self.save(&tab, move || gone());
+                    })
+                }),
+                (texts::DONT_SAVE, gone),
                 (texts::CANCEL, Rc::new(|| {})),
             ],
         });
@@ -790,7 +908,7 @@ impl App {
         let tabs = self.tabs.get_untracked();
         let front = self.active.get_untracked().or(self.graph.behind.get_untracked());
         let active = tabs.iter().position(|tab| Some(tab.id) == front);
-        Session {
+        let mut session = Session {
             folder: self.folder.get_untracked(),
             active: active.unwrap_or(0),
             tabs: tabs
@@ -812,7 +930,16 @@ impl App {
                         .then(|| tab.tests.snapshot(None)),
                 })
                 .collect(),
+        };
+        // What waits to be opened again must not be lost by writing over it.
+        if let Some(waiting) = self.inner().waiting.borrow().clone() {
+            if session.tabs.is_empty() {
+                session.active = waiting.active;
+            }
+            session.folder = session.folder.or(waiting.folder);
+            session.tabs.extend(waiting.tabs);
         }
+        session
     }
 
     /// Writes the recovery file soon.
@@ -837,10 +964,22 @@ impl App {
     }
 
     fn restore(self, session: Session) {
-        self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        if self.folder.with_untracked(Option::is_none) {
+            self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        }
         let reopen = self.settings.with_untracked(|s| s.environment.reopen);
         let mut ids = Vec::new();
         for old in session.tabs {
+            // Opened by hand while the session was waiting.
+            let open = self.tabs.with_untracked(|tabs| {
+                let path = old.path.as_ref();
+                let same = tabs.iter().find(|t| t.path.with_untracked(|p| p.as_ref() == path));
+                same.filter(|_| path.is_some() && old.unsaved.is_none()).map(|tab| tab.id)
+            });
+            if open.is_some() {
+                ids.push(open);
+                continue;
+            }
             let file = old.path.as_deref().map(files::open).and_then(Result::ok);
             let content = |file: Option<Loaded>| {
                 file.map_or(Content::New(old.kind, String::new()), Content::File)
@@ -871,7 +1010,9 @@ impl App {
         }
         let active =
             ids.get(session.active).copied().flatten().or_else(|| ids.into_iter().flatten().next());
-        self.active.set(active);
+        if self.active.get_untracked().is_none() {
+            self.active.set(active);
+        }
     }
 
     // Things over the window
@@ -890,8 +1031,8 @@ impl App {
         self.focus_editor();
     }
 
-    fn quick_open(self, text: &str) {
-        self.quick_open_text.set(text.into());
+    fn quick_open(self) {
+        self.quick_open_text.set(String::new());
         self.overlay.set(Some(Overlay::QuickOpen));
         if let Some(root) = self.folder.get_untracked() {
             let sender = self.sender();
@@ -903,13 +1044,16 @@ impl App {
     }
 
     /// A key that is held down, or stuck, sends one press after the other. Without this, F9 would
-    /// open one window after the other.
+    /// open one window after the other. For another file it is a new press.
     fn held_down(self, command: Command) -> bool {
         const LONGER_THAN_THE_FIRST_REPEAT: Duration = Duration::from_millis(700);
         let now = Instant::now();
         let before = self.launched.get_untracked();
-        self.launched.set(Some((command, now)));
-        before.is_some_and(|(last, at)| last == command && now - at < LONGER_THAN_THE_FIRST_REPEAT)
+        let file = self.active.get_untracked();
+        self.launched.set(Some((command, file, now)));
+        before.is_some_and(|(last, of, at)| {
+            (last, of) == (command, file) && now - at < LONGER_THAN_THE_FIRST_REPEAT
+        })
     }
 
     pub fn run(self, command: Command) {
@@ -955,10 +1099,24 @@ impl App {
                 Some(tab) => self.close(tab.id),
                 None => self.close_graph(),
             },
+            Command::CloseAll => self.close_all(),
             Command::NextTab => self.step_tab(true),
             Command::PreviousTab => self.step_tab(false),
-            Command::QuickOpen => self.quick_open(""),
-            Command::GoToLine => self.quick_open(":"),
+            Command::QuickOpen => self.quick_open(),
+            Command::GoToLine => {
+                self.quick_open_text.set(String::new());
+                self.overlay.set(Some(Overlay::GoToLine));
+            }
+            Command::Brace => tab.iter().for_each(crate::editor::go_to_brace),
+            Command::Bookmark => {
+                if let Some(tab) = &tab {
+                    tab.toggle_bookmark(tab.text().line_of_offset(tab.offset()));
+                }
+            }
+            Command::NextBookmark => tab.iter().for_each(|tab| tab.step_bookmark(true)),
+            Command::PreviousBookmark => tab.iter().for_each(|tab| tab.step_bookmark(false)),
+            Command::NextError => self.step_error(true),
+            Command::PreviousError => self.step_error(false),
             Command::Find => self.find.show(self, false),
             Command::Replace => self.find.show(self, true),
             Command::FindInFiles => self.search.show(self),
@@ -978,6 +1136,10 @@ impl App {
             Command::CommentLines => tab.iter().for_each(|tab| change_lines(tab, edit::comment)),
             Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
             Command::Duplicate => tab.iter().for_each(duplicate),
+            Command::CutLine => tab.iter().for_each(|tab| delete_lines(tab, true)),
+            Command::DeleteLine => tab.iter().for_each(|tab| delete_lines(tab, false)),
+            Command::Uppercase => tab.iter().for_each(|tab| change_case(tab, str::to_uppercase)),
+            Command::Lowercase => tab.iter().for_each(|tab| change_case(tab, str::to_lowercase)),
             Command::Complete => tab.iter().for_each(|tab| tab.asked.update(|n| *n += 1)),
             Command::Run | Command::RunLast | Command::Build | Command::Rebuild
                 if self.held_down(command) => {}
@@ -1091,10 +1253,11 @@ fn change_lines(tab: &Tab, change: fn(&str, &str) -> Edits) {
     }
     let text = tab.text();
     let selection = tab.selection();
-    let start = text.offset_of_line(text.line_of_offset(selection.start));
-    let end = text.line_end_offset(text.line_of_offset(selection.end), true);
-    let block = text.slice_to_cow(start..end).into_owned();
-    let edits = change(&block, edit::comment_marker(tab.language()));
+    let all = text.to_string();
+    let lines = edit::whole_lines(&all, selection);
+    let start = lines.start;
+    let block = all[lines].trim_end_matches('\n');
+    let edits = change(block, edit::comment_marker(tab.language()));
     tab.replace(
         edits.into_iter().map(|(range, new)| (range.start + start..range.end + start, new)),
     );
@@ -1112,4 +1275,31 @@ fn duplicate(tab: &Tab) {
     };
     tab.replace([(at..at, new)]);
     tab.select(selection);
+}
+
+/// Takes the lines that are selected away, to the clipboard or for good.
+fn delete_lines(tab: &Tab, keep: bool) {
+    let text = tab.text().to_string();
+    let mut lines = edit::whole_lines(&text, tab.selection());
+    if keep {
+        let _ = floem::Clipboard::set_contents(text[lines.clone()].to_string());
+    }
+    // The last line has no line break after it, so the one before it goes.
+    if !text[lines.clone()].ends_with('\n') && lines.start > 0 {
+        lines.start -= 1;
+    }
+    let start = lines.start;
+    tab.replace([(lines, String::new())]);
+    tab.select(start..start);
+}
+
+fn change_case(tab: &Tab, change: fn(&str) -> String) {
+    let selection = tab.selection();
+    let old = tab.text().slice_to_cow(selection.clone()).into_owned();
+    let new = change(&old);
+    if new != old {
+        let end = selection.start + new.len();
+        tab.replace([(selection.clone(), new)]);
+        tab.select(selection.start..end);
+    }
 }

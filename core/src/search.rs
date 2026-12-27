@@ -7,15 +7,33 @@ use std::path::{Path, PathBuf};
 /// More matches than this are not useful, and marking them would slow the window down.
 pub const MAX_MATCHES: usize = 10_000;
 
+/// What counts as a match.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct How {
+    pub match_case: bool,
+    pub whole_word: bool,
+}
+
+/// Whether no letter goes on before or after `range`.
+fn is_whole(text: &str, range: &Range<usize>) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    let inside = &text[range.clone()];
+    // What starts with a sign, such as `->`, has no word to go on.
+    let before = text[..range.start].chars().next_back().is_some_and(part);
+    let after = text[range.end..].chars().next().is_some_and(part);
+    !(before && inside.starts_with(part) || after && inside.ends_with(part))
+}
+
 /// Every place where `wanted` is in `text`, from the start.
-pub fn find_all(text: &str, wanted: &str, match_case: bool) -> Vec<Range<usize>> {
+pub fn find_all(text: &str, wanted: &str, how: How) -> Vec<Range<usize>> {
     if wanted.is_empty() {
         return Vec::new();
     }
-    if match_case {
+    if how.match_case {
         return text
             .match_indices(wanted)
             .map(|(at, m)| at..at + m.len())
+            .filter(|range| !how.whole_word || is_whole(text, range))
             .take(MAX_MATCHES)
             .collect();
     }
@@ -28,7 +46,10 @@ pub fn find_all(text: &str, wanted: &str, match_case: bool) -> Vec<Range<usize>>
         };
         match length_at(&text[at..], &wanted) {
             Some(length) => {
-                all.push(at..at + length);
+                let range = at..at + length;
+                if !how.whole_word || is_whole(text, &range) {
+                    all.push(range);
+                }
                 at += length;
             }
             None => at += first.len_utf8(),
@@ -76,7 +97,7 @@ pub fn in_files(
     files: &[PathBuf],
     texts: &HashMap<PathBuf, String>,
     wanted: &str,
-    match_case: bool,
+    how: How,
     goes_on: impl Fn() -> bool,
 ) -> Vec<Hit> {
     let mut hits = Vec::new();
@@ -85,7 +106,7 @@ pub fn in_files(
             break;
         }
         match texts.get(path) {
-            Some(text) => in_text(path, text, wanted, match_case, &mut hits),
+            Some(text) => in_text(path, text, wanted, how, &mut hits),
             None => {
                 let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_FILE);
                 let text = small.then(|| std::fs::read(path).ok()).flatten();
@@ -93,7 +114,7 @@ pub fn in_files(
                     && !text.contains('\0')
                 {
                     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-                    in_text(path, text, wanted, match_case, &mut hits);
+                    in_text(path, text, wanted, how, &mut hits);
                 }
             }
         }
@@ -102,13 +123,13 @@ pub fn in_files(
     hits
 }
 
-fn in_text(path: &Path, text: &str, wanted: &str, match_case: bool, hits: &mut Vec<Hit>) {
+fn in_text(path: &Path, text: &str, wanted: &str, how: How, hits: &mut Vec<Hit>) {
     // Over the whole text first, because most files have no match.
-    if find_all(text, wanted, match_case).is_empty() {
+    if find_all(text, wanted, how).is_empty() {
         return;
     }
     for (line, text) in text.lines().enumerate() {
-        if let Some(first) = find_all(text, wanted, match_case).first() {
+        if let Some(first) = find_all(text, wanted, how).first() {
             let text = around(text, first.start);
             hits.push(Hit { path: path.into(), line, column: first.start, text });
         }
@@ -146,20 +167,16 @@ const SAME_WORDS_UP_TO: usize = 300_000;
 /// one whole word of two letters or more.
 pub fn same_words(text: &str, chosen: Range<usize>) -> Vec<Range<usize>> {
     let part = |c: char| c.is_alphanumeric() || c == '_';
-    let whole = |range: &Range<usize>| {
-        !text[..range.start].chars().next_back().is_some_and(part)
-            && !text[range.end..].chars().next().is_some_and(part)
-    };
     let Some(word) = text.get(chosen.clone()) else { return Vec::new() };
     if text.len() > SAME_WORDS_UP_TO
         || word.chars().nth(1).is_none()
         || !word.chars().all(part)
-        || !whole(&chosen)
+        || !is_whole(text, &chosen)
     {
         return Vec::new();
     }
     let all = text.match_indices(word).map(|(at, _)| at..at + word.len());
-    all.filter(|range| *range != chosen && whole(range)).collect()
+    all.filter(|range| *range != chosen && is_whole(text, range)).collect()
 }
 
 #[cfg(test)]
@@ -167,6 +184,9 @@ pub fn same_words(text: &str, chosen: Range<usize>) -> Vec<Range<usize>> {
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
+
+    const ANY: How = How { match_case: false, whole_word: false };
+    const CASE: How = How { match_case: true, whole_word: false };
 
     #[test]
     fn marks_the_same_word_but_not_a_part_of_another() {
@@ -178,13 +198,22 @@ mod tests {
 
     #[test]
     fn finds() {
-        assert_eq!(find_all("aXax", "ax", false), [0..2, 2..4]);
-        assert_eq!(find_all("aXax", "ax", true), [2..4]);
-        assert_eq!(find_all("Tiếng VIỆT", "việt", false).len(), 1);
-        assert_eq!(find_all("aaa", "aa", false), [0..2]);
-        assert_eq!(find_all("ab", "abc", false), []);
-        assert_eq!(find_all("a", "", false), []);
-        assert_eq!(find_all("a\nb", "a\nb", false), [0..3]);
+        assert_eq!(find_all("aXax", "ax", ANY), [0..2, 2..4]);
+        assert_eq!(find_all("aXax", "ax", CASE), [2..4]);
+        assert_eq!(find_all("Tiếng VIỆT", "việt", ANY).len(), 1);
+        assert_eq!(find_all("aaa", "aa", ANY), [0..2]);
+        assert_eq!(find_all("ab", "abc", ANY), []);
+        assert_eq!(find_all("a", "", ANY), []);
+        assert_eq!(find_all("a\nb", "a\nb", ANY), [0..3]);
+    }
+
+    #[test]
+    fn finds_only_whole_words() {
+        let word = |match_case| How { match_case, whole_word: true };
+        assert_eq!(find_all("n nn N _n n1 (n)", "n", word(true)), [0..1, 14..15]);
+        assert_eq!(find_all("n nn N", "n", word(false)), [0..1, 5..6]);
+        assert_eq!(find_all("a->b", "->", word(true)), [1..3]);
+        assert_eq!(find_all("việt việ", "việ", word(true)).len(), 1);
     }
 
     #[test]
@@ -206,16 +235,16 @@ mod tests {
             folder.path().join("gone"),
         ];
         let texts = HashMap::from([(files[1].clone(), "a\ndem".to_string())]);
-        let find = |wanted, case| in_files(&files, &texts, wanted, case, || true);
-        let hits = find("dem", false);
+        let find = |wanted, how| in_files(&files, &texts, wanted, how, || true);
+        let hits = find("dem", ANY);
         let seen: Vec<_> = hits.iter().map(|h| (h.line, h.column, h.text.as_str())).collect();
         assert_eq!(seen, [(0, 4, "int dem;"), (1, 4, "DEM++; dem--;"), (1, 0, "dem")]);
-        assert_eq!(find("DEM", true).len(), 1);
-        let hits = find("đáp án", false);
+        assert_eq!(find("DEM", CASE).len(), 1);
+        let hits = find("đáp án", ANY);
         assert_eq!((hits.len(), hits[0].column), (1, 1000));
         assert!(hits[0].text.contains("Đáp án") && hits[0].text.len() <= 200);
-        assert_eq!(in_files(&files, &texts, "dem", false, || false), []);
-        assert_eq!(find("", false), []);
+        assert_eq!(in_files(&files, &texts, "dem", ANY, || false), []);
+        assert_eq!(find("", ANY), []);
     }
 
     #[test]

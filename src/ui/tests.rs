@@ -342,6 +342,10 @@ fn opens_a_file_by_name_and_goes_to_a_line() {
     page.write(":3");
     page.key(NamedKey::Enter, Modifiers::empty());
     assert_eq!(tab.offset(), 4);
+    page.command("g");
+    page.write("2");
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(tab.offset(), 2);
 }
 
 #[test]
@@ -1406,4 +1410,346 @@ fn a_click_beside_a_wrapped_line_finds_it() {
     page.step();
     let text = tab.text();
     assert_eq!(Effect::untrack(|| tab.breakpoint_lines(&text)), [1]);
+}
+
+#[test]
+fn a_library_is_put_in_after_include() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    let none = Modifiers::empty();
+    page.write("#include <vec");
+    page.key(NamedKey::Enter, none);
+    assert_eq!(tab.text().to_string(), "#include <vector>");
+    page.key(NamedKey::Enter, none);
+    page.write("#include <bits/s");
+    page.key(NamedKey::Tab, none);
+    assert_eq!(tab.text().to_string(), "#include <vector>\n#include <bits/stdc++.h>");
+    // Also for a name that is written out, and before a bracket that is there.
+    page.key(NamedKey::Enter, none);
+    page.write("#include <map");
+    page.key(NamedKey::Enter, none);
+    assert!(tab.text().to_string().ends_with("\n#include <map>"));
+    page.key(NamedKey::Enter, none);
+    page.write("#include <>");
+    page.key(NamedKey::ArrowLeft, none);
+    page.write("queu");
+    page.key(NamedKey::Enter, none);
+    assert!(tab.text().to_string().ends_with("\n#include <queue>"));
+    // Not where it is only smaller than something.
+    page.key(NamedKey::Enter, none);
+    page.write("a <q");
+    page.key(NamedKey::Enter, none);
+    assert!(tab.text().to_string().ends_with("\na <q\n"));
+}
+
+#[test]
+fn a_long_line_goes_on_in_the_next_row() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    let ed = tab.editor.get_untracked().unwrap();
+    page.write(&format!("//{}", " x".repeat(200)));
+    assert!(ed.last_vline().get() > 1);
+    // The cursor stays in view, without going to the right.
+    assert_eq!(ed.viewport.get_untracked().x0, 0.0);
+    // Also a name that has no space to break at.
+    page.write(&"y".repeat(400));
+    assert!(ed.last_vline().get() > 4);
+    page.app.change_settings(|s| s.editing.word_wrap = false);
+    page.step();
+    assert_eq!(ed.last_vline().get(), 0);
+}
+
+#[test]
+fn the_only_name_is_put_in_at_once() {
+    let (mut page, tab) = Page::with("a.cpp", "int distance_to_end;\n");
+    page.app.change_settings(|s| s.completion.single = true);
+    tab.select(21..21);
+    page.write("distance_");
+    page.app.run(Command::Complete);
+    page.step();
+    assert!(tab.text().to_string().ends_with("\ndistance_to_end"));
+}
+
+#[test]
+fn the_keys_for_whole_lines_and_letters() {
+    let (mut page, tab) = Page::with("a.cpp", "one\ntwo\nthree\nfour");
+    let shift = |page: &mut Page, letter: &str| {
+        page.window.key_press(
+            Key::Character(letter.into()),
+            Code::Unidentified,
+            MAIN | Modifiers::SHIFT,
+        );
+        page.step();
+    };
+    let text = |tab: &Tab| tab.text().to_string();
+    tab.select(5..5);
+    shift(&mut page, "L");
+    assert_eq!((text(&tab).as_str(), tab.offset()), ("one\nthree\nfour", 4));
+    // The end of a selection at the start of a line is not in that line.
+    tab.select(0..4);
+    page.app.run(Command::CommentLines);
+    assert_eq!(text(&tab), "//one\nthree\nfour");
+    page.command("z");
+    tab.select(13..13);
+    page.command("l");
+    assert_eq!(text(&tab), "one\nthree");
+    tab.select(0..3);
+    shift(&mut page, "U");
+    assert_eq!((text(&tab).as_str(), tab.selection()), ("ONE\nthree", 0..3));
+    page.command("u");
+    assert_eq!(text(&tab), "one\nthree");
+}
+
+#[test]
+fn goes_to_braces_bookmarks_and_words() {
+    let (mut page, tab) = Page::with("a.cpp", "int main() {\n    int  b;\n}\nint c;\n");
+    tab.select(11..11);
+    page.app.run(Command::Brace);
+    assert_eq!(tab.offset(), 25);
+    page.app.run(Command::Brace);
+    assert_eq!(tab.offset(), 11);
+
+    page.app.run(Command::Bookmark);
+    tab.select(28..28);
+    page.command("b");
+    page.key(NamedKey::PageDown, Modifiers::ALT);
+    assert_eq!(tab.offset(), 0);
+    page.key(NamedKey::PageUp, Modifiers::ALT);
+    assert_eq!(tab.offset(), 27);
+    // It moves with its line, and the same key takes it away.
+    tab.replace([(0..0, "\n".to_string())]);
+    let text = tab.text();
+    assert_eq!(Effect::untrack(|| tab.bookmark_lines(&text)), [1, 4]);
+    page.command("b");
+    let text = tab.text();
+    assert_eq!(Effect::untrack(|| tab.bookmark_lines(&text)), [1]);
+
+    if !cfg!(target_os = "macos") {
+        tab.select(18..18);
+        page.key(NamedKey::ArrowRight, MAIN);
+        assert_eq!(&tab.text().to_string()[tab.offset()..tab.offset() + 2], "b;");
+    }
+}
+
+#[test]
+fn goes_from_one_error_to_the_next() {
+    let (mut page, tab) = Page::with("a.cpp", "int main() {\n    a;\n    b;\n}\n");
+    page.app.run(Command::Build);
+    page.wait(|app| app.jobs.status.get_untracked() == Status::BuildFailed);
+    page.step();
+    let line = |tab: &Tab| tab.text().line_of_offset(tab.offset());
+    assert_eq!(line(&tab), 1);
+    page.key(NamedKey::F2, Modifiers::ALT);
+    assert_eq!(line(&tab), 2);
+    page.key(NamedKey::F2, Modifiers::ALT);
+    assert_eq!(line(&tab), 1);
+    page.key(NamedKey::F1, Modifiers::ALT);
+    assert_eq!(line(&tab), 2);
+}
+
+#[test]
+fn finds_whole_words_and_goes_on_without_the_bar() {
+    let (mut page, tab) = Page::with("a.cpp", "nn n\nn nn\n");
+    page.command("f");
+    page.app.find.wanted.set("n".into());
+    page.app.find.whole_word.set(true);
+    page.step();
+    assert_eq!(page.app.find.matches.get_untracked(), vec![3..4, 5..6]);
+    page.app.find.close(page.app);
+    page.step();
+    tab.select(4..4);
+    page.key(NamedKey::F3, Modifiers::empty());
+    assert_eq!(tab.selection(), 5..6);
+}
+
+#[test]
+fn closes_every_file_and_asks_for_those_that_changed() {
+    let mut page = Page::new();
+    page.open("a.cpp", "a");
+    let b = page.open("b.cpp", "b");
+    page.open("c.cpp", "c");
+    b.replace_all_text("changed");
+    page.app.run(Command::CloseAll);
+    page.step();
+    let Some(Overlay::Dialog(asked)) = page.overlay() else { panic!("it asks") };
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
+    page.app.close_overlay();
+    asked.choices[1].1();
+    page.step();
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 0);
+}
+
+#[test]
+fn a_file_has_only_one_tab() {
+    let mut page = Page::new();
+    let a = page.open("a.cpp", "a");
+    let b = page.open("b.cpp", "b");
+    // The same file by another way.
+    let folder = page.home.path().join("bài tập");
+    page.app.open(&folder.join("..").join("bài tập").join("a.cpp"));
+    assert_eq!(page.app.active.get_untracked(), Some(a.id));
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
+    // Saving `b` as `a.cpp` would write over what is in the other tab.
+    page.app.save_for_test(&b, folder.join("a.cpp"));
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+    assert_eq!(std::fs::read_to_string(folder.join("a.cpp")).unwrap(), "a");
+}
+
+#[test]
+fn a_change_from_outside_leaves_the_cursor_where_it_is() {
+    let (mut page, tab) = Page::with("a.cpp", "one\ntwo\nthree\n");
+    tab.select(9..9);
+    let path = tab.path.get_untracked().unwrap();
+    std::fs::write(&path, "one\nzwei\nthree\nvier\n").unwrap();
+    page.app.look_at_disk();
+    page.step();
+    assert_eq!(tab.text().to_string(), "one\nzwei\nthree\nvier\n");
+    assert_eq!(tab.offset(), 10);
+    assert!(!tab.dirty.get_untracked());
+    tab.take_over("ẹ");
+    assert_eq!(tab.text().to_string(), "ẹ");
+    tab.take_over("ẻ");
+    assert_eq!(tab.text().to_string(), "ẻ");
+}
+
+#[test]
+fn a_notice_goes_away_by_itself() {
+    let mut page = Page::new();
+    page.window.advance_clock(Duration::from_secs(20));
+    page.step();
+    page.app.notice.set(Some(crate::texts::TESTS_NOT_SAVED));
+    page.step();
+    assert!(page.app.notice.get_untracked().is_some());
+    page.window.advance_clock(Duration::from_secs(11));
+    page.step();
+    assert!(page.app.notice.get_untracked().is_none());
+}
+
+/// As taught for contests: a generator that runs both solutions from beside itself.
+#[test]
+fn a_generator_runs_the_programs_of_two_other_files() {
+    let solution = |answer: &str, body: &str| {
+        format!(
+            "#include <bits/stdc++.h>\nusing namespace std;\nint main() {{\n\
+             freopen(\"bai.inp\", \"r\", stdin);\n\
+             freopen(\"{answer}\", \"w\", stdout);\n\
+             int n; cin >> n;\nvector<int> a(n);\nfor (int &x : a) cin >> x;\n{body}}}\n"
+        )
+    };
+    let slow = "long long best = LLONG_MIN;\n\
+                for (int i = 0; i < n; i++) for (int j = i; j < n; j++)\n\
+                best = max(best, accumulate(&a[i], &a[j] + 1, 0LL));\ncout << best;\n";
+    // Wrong when all numbers are negative.
+    let wrong = "long long best = 0, sum = 0;\n\
+                 for (int x : a) sum = max(0LL, sum + x), best = max(best, sum);\n\
+                 cout << best;\n";
+    let right = "long long best = LLONG_MIN, sum = 0;\n\
+                 for (int x : a) sum = max(sum, 0LL) + x, best = max(best, sum);\n\
+                 cout << best;\n";
+    let generator = r#"#include <bits/stdc++.h>
+using namespace std;
+int main() {
+    mt19937 rnd(1);
+    for (int test = 1; test <= 40; test++) {
+        ofstream inp("bai.inp");
+        int n = uniform_int_distribution<int>(1, 4)(rnd);
+        inp << n << "\n";
+        while (n--) inp << uniform_int_distribution<int>(-9, 9)(rnd) << " ";
+        inp.close();
+        if (system("bai.exe") || system("trau.exe")) { cout << "not run"; return 0; }
+        if (system("fc bai.out bai.ans > nul")) { cout << "Test " << test << ": WRONG"; return 0; }
+    }
+    cout << "all the same";
+}
+"#;
+    let (mut page, _) = Page::with("trau.cpp", &solution("bai.ans", slow));
+    let build = |page: &mut Page| {
+        page.key(NamedKey::F9, MAIN);
+        page.wait(|app| !app.jobs.is_busy());
+        assert_ne!(page.app.jobs.status.get_untracked(), Status::BuildFailed);
+    };
+    build(&mut page);
+    let tab = page.open("bai.cpp", &solution("bai.out", wrong));
+    build(&mut page);
+    let generator = page.open("gen.cpp", generator);
+    let says = |page: &mut Page| {
+        page.key(NamedKey::F9, Modifiers::empty());
+        page.wait(|app| matches!(app.jobs.status.get_untracked(), Status::Ended(..)));
+        page.output()
+    };
+    let found = says(&mut page);
+    assert!(found.contains("WRONG"), "{found}");
+
+    page.app.activate(tab.id);
+    page.step();
+    tab.replace_all_text(&solution("bai.out", right));
+    build(&mut page);
+    page.app.activate(generator.id);
+    page.step();
+    let found = says(&mut page);
+    assert!(found.starts_with("all the same"), "{found}");
+}
+
+#[test]
+fn an_error_shows_in_a_file_that_opens_later() {
+    let (mut page, _) = Page::with("a.cpp", "#include \"tools.h\"\nint main() {}\n");
+    let path = page.file("tools.h", "int broken() { return oops; }\n");
+    page.app.run(Command::Build);
+    page.wait(|app| app.jobs.status.get_untracked() == Status::BuildFailed);
+    let opened = page.app.open(&path).unwrap();
+    assert_eq!(opened.marks.borrow().problems.len(), 1);
+}
+
+#[test]
+fn builds_two_files_right_after_each_other() {
+    // The second is no key that is held down, however soon it comes.
+    let (mut page, first) = Page::with("one.cpp", "int main() {}\n");
+    let second = page.open("two.cpp", "int main() {}\n");
+    for tab in [&first, &second] {
+        page.app.activate(tab.id);
+        page.step();
+        page.key(NamedKey::F9, MAIN);
+        page.wait(|app| !app.jobs.is_busy());
+        let source = tab.path.get_untracked().unwrap();
+        assert!(source.with_extension(std::env::consts::EXE_EXTENSION).is_file());
+    }
+}
+
+/// macOS holds a file in Documents like this until the student has answered its question.
+#[cfg(unix)]
+#[test]
+fn the_window_does_not_wait_for_files_it_can_not_read_yet() {
+    use rustblock_core::session::{Session, Tab as Kept};
+    let home = tempfile::tempdir().unwrap();
+    let held = home.path().join("held.cpp");
+    assert!(std::process::Command::new("mkfifo").arg(&held).status().unwrap().success());
+    let store = Store::open(&home.path().join("data")).unwrap();
+    let kept = |path: Option<&PathBuf>, unsaved: Option<&str>| Kept {
+        path: path.cloned(),
+        unsaved: unsaved.map(Into::into),
+        ..Kept::default()
+    };
+    let tabs = vec![kept(Some(&held), None), kept(None, Some("not saved"))];
+    store.save(&Session { tabs, ..Session::default() }).unwrap();
+
+    let mut page = Page::from(home, Some(store));
+    let count = |app: App| app.tabs.with_untracked(Vec::len);
+    assert_eq!(count(page.app), 0);
+    page.app.run(Command::NewFile);
+    page.step();
+    page.write("typed meanwhile");
+    let outside = page.file("outside.cpp", "outside");
+    page.app.open_from_outside(vec![outside, held.clone()]);
+    // Closing now writes the session, and what waits is still in it.
+    assert!(page.app.may_leave());
+    let written = std::fs::read_to_string(page.home.path().join("data/sessions/1.json")).unwrap();
+    assert!(written.contains("not saved") && written.contains("held.cpp"));
+
+    let aside = held.with_extension("fifo");
+    std::fs::rename(&held, &aside).unwrap();
+    std::fs::write(&held, "held").unwrap();
+    drop(std::fs::File::options().write(true).open(&aside).unwrap());
+    page.wait(|app| count(app) == 4);
+    let texts: Vec<_> =
+        page.app.tabs.with_untracked(|all| all.iter().map(|t| t.text().to_string()).collect());
+    assert!(texts[0].contains("typed meanwhile"));
+    assert_eq!(texts[1..], ["held", "not saved", "outside"]);
 }

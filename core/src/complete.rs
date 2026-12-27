@@ -7,7 +7,9 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::Language;
+use crate::headers;
 use crate::highlight::{CPP_KEYWORDS, CPP_TYPES, PYTHON_KEYWORDS, PYTHON_TYPES};
+use crate::names::{CPP_MACROS, CPP_MORE, CPP_NAMES, MEMBERS, PYTHON_MEMBERS, PYTHON_NAMES};
 
 /// The switches of Code::Blocks' code completion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,11 +19,13 @@ pub struct Completion {
     /// The list opens by itself after this many letters.
     pub letters: usize,
     pub case_sensitive: bool,
+    /// Ctrl+Space puts the only name that fits in at once.
+    pub single: bool,
 }
 
 impl Default for Completion {
     fn default() -> Self {
-        Self { on: true, letters: 2, case_sensitive: false }
+        Self { on: true, letters: 2, case_sensitive: false, single: false }
     }
 }
 
@@ -36,6 +40,8 @@ pub enum Sort {
     Type,
     Macro,
     Keyword,
+    /// A library, after `#include <`.
+    Header,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,80 +65,6 @@ pub struct Suggestions {
 
 /// More would only have to be drawn.
 const MOST: usize = 60;
-
-/// Ends in `(` or `()` when it is a function.
-const CPP_NAMES: &str = "abs( accumulate( acos( array asin( atan( atan2( back_inserter( \
-    binary_search( bitset ceil( cerr cin copy( cos( count( count_if( cout deque distance( endl \
-    equal( exp( fabs( fflush( fill( find( find_if( fixed floor( for_each( freopen( function \
-    generate( getchar() getline( greater hypot( ifstream includes( INT_MAX INT_MIN int16_t int32_t \
-    int64_t int8_t ios iota( is_sorted( isalnum( isalpha( isdigit( islower( isspace( isupper( \
-    istringstream iterator less list LLONG_MAX LLONG_MIN log( log10( log2( lower_bound( make_pair( \
-    make_tuple( map max( max_element( memcpy( memset( merge( min( min_element( mt19937 multimap \
-    multiset next( next_permutation( nth_element( numeric_limits ofstream ostringstream pair \
-    partial_sort( partial_sum( pow( prev( prev_permutation( printf( priority_queue puts( queue \
-    reverse( rotate( round( scanf( set set_difference( set_intersection( set_union( setprecision( \
-    setw( shuffle( sin( size_t sort( sqrt( stable_sort( stack std stoi( stoll( stod( string \
-    stringstream strlen( swap( sync_with_stdio( tan( tie( to_string( tolower( toupper( transform( \
-    trunc( tuple uint32_t uint64_t uint8_t unique( unordered_map unordered_multiset unordered_set \
-    upper_bound( vector __builtin_clz( __builtin_clzll( __builtin_ctz( __builtin_ctzll( \
-    __builtin_popcount( __builtin_popcountll( __gcd( gcd( lcm( chrono";
-
-const PYTHON_NAMES: &str = "abs( all( any( append( bin( bool( chr( defaultdict( deque( dict( \
-    divmod( enumerate( filter( float( frozenset( hex( input() int( isinstance( len( list( map( \
-    max( min( next( oct( open( ord( pow( print( range( repr( reversed( round( set( sorted( str( \
-    sum( super() tuple( type( zip(";
-
-const PYTHON_MEMBERS: &str = "add( append( appendleft( capitalize() clear() copy() count( \
-    difference( discard( endswith( extend( find( format( get( index( insert( intersection( \
-    isalpha() isdigit() islower() isupper() items() join( keys() lower() lstrip() pop() popleft() \
-    remove( replace( reverse() rjust( rstrip() setdefault( sort() split() splitlines() startswith( \
-    strip() title() union( update( upper() values() zfill(";
-
-const SEQUENCE: &str = "assign( at( back() begin() clear() empty() end() erase( front() insert( \
-    pop_back() push_back( emplace_back( rbegin() rend() resize( size() swap(";
-const TREE: &str = "begin() clear() count( empty() end() erase( find( insert( emplace( \
-    lower_bound( rbegin() rend() size() swap( upper_bound(";
-const HASH: &str = "begin() clear() count( empty() end() erase( find( insert( emplace( reserve( \
-    size() swap(";
-const STREAM: &str = "clear() close() eof() fail() get( getline( good() ignore() is_open() open( \
-    peek() precision( str() tie( unsetf( width(";
-
-/// The members of the containers.
-const MEMBERS: &[(&str, &str, &str)] = &[
-    ("vector", SEQUENCE, "capacity() data() reserve( shrink_to_fit()"),
-    ("deque", SEQUENCE, "emplace_front( pop_front() push_front("),
-    ("list", SEQUENCE, "merge( pop_front() push_front( remove( reverse() sort() splice( unique()"),
-    ("array", "at( back() begin() data() empty() end() fill( front() size() swap(", ""),
-    (
-        "string",
-        SEQUENCE,
-        "append( c_str() compare( find( length() replace( rfind( substr( \
-        find_first_of( find_last_of(",
-    ),
-    ("set", TREE, ""),
-    ("multiset", TREE, ""),
-    ("map", TREE, "at("),
-    ("multimap", TREE, ""),
-    ("unordered_set", HASH, ""),
-    ("unordered_multiset", HASH, ""),
-    ("unordered_map", HASH, "at("),
-    ("queue", "back() emplace( empty() front() pop() push( size() swap(", ""),
-    ("stack", "emplace( empty() pop() push( size() swap( top()", ""),
-    ("priority_queue", "emplace( empty() pop() push( size() swap( top()", ""),
-    ("pair", "first second swap(", ""),
-    (
-        "bitset",
-        "all() any() count() flip( none() reset( set( size() test( to_string() to_ullong()",
-        "",
-    ),
-    ("cin", STREAM, ""),
-    ("cout", STREAM, ""),
-    ("ifstream", STREAM, ""),
-    ("ofstream", STREAM, ""),
-    ("stringstream", STREAM, ""),
-    ("istringstream", STREAM, ""),
-    ("ostringstream", STREAM, ""),
-];
 
 /// A name, a number, or one other character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -481,7 +413,7 @@ impl<'t> Code<'t> {
             "second" => return self.arguments(of).get(1).map(|part| Kind::Named(part)),
             _ => {}
         }
-        if MEMBERS.iter().any(|(name, ..)| *name == Self::name_of(of)) {
+        if members(Self::name_of(of)).is_some() {
             return match name {
                 "at" => self.indexed(kind),
                 "front" | "back" | "top" | "begin" | "end" | "rbegin" | "rend" | "find"
@@ -680,9 +612,11 @@ fn known(name: &str, sort: Sort) -> Item {
 }
 
 fn members_of(name: &str) -> Option<Vec<Item>> {
-    let (_, some, more) = MEMBERS.iter().find(|(of, ..)| *of == name)?;
-    let all = some.split_whitespace().chain(more.split_whitespace());
-    Some(all.map(|name| known(name, Sort::Variable)).collect())
+    Some(members(name)?.split_whitespace().map(|name| known(name, Sort::Variable)).collect())
+}
+
+fn members(name: &str) -> Option<&'static str> {
+    MEMBERS.iter().find(|(of, _)| of.contains(&name)).map(|(_, all)| *all)
 }
 
 /// The names for the word that ends at `at`. `asked` is when the student wants to see them, however
@@ -696,6 +630,9 @@ pub fn suggest(
 ) -> Option<Suggestions> {
     if language == Language::Other || !(settings.on || asked) {
         return None;
+    }
+    if language == Language::Cpp && headers::start(text, at).is_some() {
+        return headers::suggest(text, at);
     }
     let start = text[..at]
         .rfind(|c| !is_letter(c))
@@ -740,9 +677,9 @@ pub fn suggest(
 
 /// The names of the file, the ones last used before the cursor first, and those of the language.
 fn names(code: &Code, here: usize, typed: &str, language: Language) -> Vec<Item> {
-    let (keywords, types, library) = match language {
-        Language::Python => (PYTHON_KEYWORDS, PYTHON_TYPES, PYTHON_NAMES),
-        _ => (CPP_KEYWORDS, CPP_TYPES, CPP_NAMES),
+    let (keywords, types, library, rest, macros) = match language {
+        Language::Python => (PYTHON_KEYWORDS, PYTHON_TYPES, PYTHON_NAMES, "", ""),
+        _ => (CPP_KEYWORDS, CPP_TYPES, CPP_NAMES, CPP_MORE, CPP_MACROS),
     };
     let first = typed.chars().next().map(|c| c.to_lowercase().to_string());
     let may = |name: &str| {
@@ -781,9 +718,13 @@ fn names(code: &Code, here: usize, typed: &str, language: Language) -> Vec<Item>
     let mut more: Vec<Item> = keywords.iter().map(|name| known(name, Sort::Keyword)).collect();
     more.extend(types.iter().map(|name| known(name, Sort::Type)));
     more.extend(library.split_whitespace().map(|name| known(name, Sort::Type)));
-    more.retain(|item| may(&item.name));
+    more.extend(macros.split_whitespace().map(|name| known(name, Sort::Macro)));
     more.sort_by(|a, b| a.name.cmp(&b.name).then(b.asks.cmp(&a.asks)));
     more.dedup_by(|a, b| a.name == b.name);
+    let mut rest: Vec<Item> = rest.split_whitespace().map(|name| known(name, Sort::Type)).collect();
+    rest.sort_by(|a, b| a.name.cmp(&b.name));
+    more.extend(rest);
+    more.retain(|item| may(&item.name));
     // What a name of the library is, the library knows better than one use of it.
     for item in more {
         match place.get(item.name.as_str()) {
@@ -941,6 +882,43 @@ mod tests {
         has(&with("what().|"), "list");
         assert_eq!(cpp(&with("ll x; x.|")), Vec::<String>::new());
         assert_eq!(cpp("a = 1.|"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_library() {
+        for name in "uniform_int_distribution uniform_real_distribution mt19937_64 steady_clock \
+                     duration_cast random_device rand srand clock is_permutation minmax_element \
+                     stable_partition inner_product replace remove_if llround cbrt fmod ULLONG_MAX \
+                     string_view unique_ptr make_unique optional snprintf strcmp strtok setfill \
+                     boolalpha __lg __builtin_parityll __gnu_pbds tree system assert M_PI stdin"
+            .split_whitespace()
+        {
+            // Already after three letters, or four with the two lines before a name.
+            let letters = if name.starts_with("__") { 4 } else { 3 };
+            has(&format!("{}|", &name[..letters.min(name.len() - 1)]), name);
+        }
+        // What is used every day is before what is not.
+        let all = cpp("st|");
+        let place = |name: &str| all.iter().position(|item| item == name).unwrap();
+        assert!(place("string") < place("stable_partition"));
+
+        let mut seen = std::collections::HashSet::new();
+        let library = [CPP_NAMES, CPP_MORE, CPP_MACROS].map(str::split_whitespace);
+        for name in library.into_iter().flatten() {
+            assert!(seen.insert(name.trim_end_matches(['(', ')'])), "{name} is there twice");
+        }
+        for name in seen {
+            assert!(!CPP_KEYWORDS.contains(&name), "{name} is a keyword");
+        }
+
+        let code = "typedef __gnu_pbds::tree<int, null_type, less<int>, rb_tree_tag, \
+                    tree_order_statistics_node_update> ordered_set;\nordered_set s; string t; \
+                    mt19937_64 r; unordered_multimap<int, int> u; int main() {";
+        has(&format!("{code} s.or|"), "order_of_key");
+        has(&format!("{code} t.sta|"), "starts_with");
+        has(&format!("{code} r.se|"), "seed");
+        has(&format!("{code} u.eq|"), "equal_range");
+        assert!(!cpp("cout.|").contains(&"close".to_string()));
     }
 
     #[test]

@@ -131,6 +131,13 @@ pub struct CompilerSettings {
     pub defines: String,
     /// Goes after the code, where libraries belong.
     pub linker: String,
+    /// Folders with spaces between them, where `#include` looks.
+    pub include_folders: String,
+    /// The same for libraries.
+    pub library_folders: String,
+    /// The compiler stops after this many. 0 when it goes on to the end.
+    pub max_errors: u32,
+    pub logging: Logging,
     /// `None` is the included compiler on Windows and Apple's on Mac.
     pub compiler: Option<PathBuf>,
 }
@@ -149,6 +156,10 @@ impl Default for CompilerSettings {
             extra: String::new(),
             defines: String::new(),
             linker: String::new(),
+            include_folders: String::new(),
+            library_folders: String::new(),
+            max_errors: 0,
+            logging: Logging::default(),
             compiler: None,
         }
     }
@@ -156,6 +167,7 @@ impl Default for CompilerSettings {
 
 impl CompilerSettings {
     pub const STACK_MB: std::ops::RangeInclusive<u32> = 1..=1024;
+    pub const MAX_ERRORS: std::ops::RangeInclusive<u32> = 0..=1000;
 
     pub fn stack_bytes(&self) -> u64 {
         let mb = self.stack_mb.clamp(*Self::STACK_MB.start(), *Self::STACK_MB.end());
@@ -183,9 +195,28 @@ impl CompilerSettings {
         names.filter(|name| !name.is_empty()).map(|name| format!("-D{name}").into()).collect()
     }
 
+    /// The folders to search, then the student's own options.
     pub fn linker_arguments(&self) -> Vec<OsString> {
-        split_arguments(&self.linker).into_iter().map(OsString::from).collect()
+        let own = split_arguments(&self.linker).into_iter().map(OsString::from);
+        folders("-L", &self.library_folders).chain(own).collect()
     }
+
+    pub fn include_arguments(&self) -> Vec<OsString> {
+        folders("-I", &self.include_folders).collect()
+    }
+}
+
+fn folders(flag: &'static str, text: &str) -> impl Iterator<Item = OsString> {
+    let all = split_arguments(text).into_iter().filter(|folder| !folder.is_empty());
+    all.map(move |folder| format!("{flag}{}", folder.strip_prefix(flag).unwrap_or(&folder)).into())
+}
+
+/// What the build log says about the compiler, with the names of Code::Blocks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Logging {
+    #[default]
+    FullCommand,
+    TaskDescription,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +239,8 @@ pub struct Environment {
     pub console_window: bool,
     /// 0 when it is off.
     pub autosave_minutes: u32,
+    /// Of the build log and the output.
+    pub log_font_size: usize,
 }
 
 impl Default for Environment {
@@ -219,20 +252,56 @@ impl Default for Environment {
             focus_error: true,
             console_window: true,
             autosave_minutes: 0,
+            log_font_size: 13,
         }
     }
 }
 
 impl Environment {
     pub const AUTOSAVE: std::ops::RangeInclusive<u32> = 0..=60;
+    pub const LOG_FONT_SIZE: std::ops::RangeInclusive<usize> = 8..=24;
+}
+
+/// The switches of Code::Blocks for its debugger.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Debugging {
+    pub watch_arguments: bool,
+    pub watch_locals: bool,
+    /// Stops where an exception is thrown.
+    pub catch_exceptions: bool,
+    /// Commands for GDB, one in each line, before the program starts.
+    pub commands: String,
+}
+
+impl Default for Debugging {
+    fn default() -> Self {
+        Self {
+            watch_arguments: true,
+            watch_locals: true,
+            catch_exceptions: false,
+            commands: String::new(),
+        }
+    }
+}
+
+/// Goes up when saved settings need to be changed once, see [`Settings::load`].
+const VERSION: u32 = 1;
+
+/// Of a file from before there was a number.
+fn no_version() -> u32 {
+    0
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(default = "no_version")]
+    version: u32,
     pub compiler: CompilerSettings,
     /// `None` is the one that belongs to the compiler.
     pub debugger: Option<PathBuf>,
+    pub debugging: Debugging,
     pub time_limit_ms: u32,
     pub language: UiLanguage,
     pub light: bool,
@@ -251,8 +320,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            version: VERSION,
             compiler: CompilerSettings::default(),
             debugger: None,
+            debugging: Debugging::default(),
             time_limit_ms: 1000,
             language: UiLanguage::default(),
             light: false,
@@ -291,6 +362,16 @@ impl Settings {
         settings.font_size =
             settings.font_size.clamp(*Self::FONT_SIZE.start(), *Self::FONT_SIZE.end());
         settings.editing.tidy();
+        let sizes = Environment::LOG_FONT_SIZE;
+        let log = &mut settings.environment.log_font_size;
+        *log = (*log).clamp(*sizes.start(), *sizes.end());
+        let most = *CompilerSettings::MAX_ERRORS.end();
+        settings.compiler.max_errors = settings.compiler.max_errors.min(most);
+        // It was off before 1.0.0, and that is in the file also when nobody chose it.
+        if settings.version < 1 {
+            settings.editing.word_wrap = true;
+        }
+        settings.version = VERSION;
         settings
     }
 
@@ -338,6 +419,18 @@ mod tests {
     }
 
     #[test]
+    fn folders_to_search() {
+        let settings = CompilerSettings {
+            include_folders: "\"C:\\my code\" -I../lib".into(),
+            library_folders: "../lib".into(),
+            linker: "-lm".into(),
+            ..CompilerSettings::default()
+        };
+        assert_eq!(settings.include_arguments(), ["-IC:\\my code", "-I../lib"]);
+        assert_eq!(settings.linker_arguments(), ["-L../lib", "-lm"]);
+    }
+
+    #[test]
     fn survives_missing_new_and_broken_files() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("sub/settings.json");
@@ -349,6 +442,13 @@ mod tests {
         // From another version: an unknown name, and the rest missing.
         std::fs::write(&path, r#"{"light":true,"later":1}"#).unwrap();
         assert_eq!(Settings::load(&path), Settings { light: true, ..Settings::default() });
+        // From before 1.0.0, which switches word wrap on once, but not again after that.
+        std::fs::write(&path, r#"{"editing":{"word_wrap":false}}"#).unwrap();
+        let mut settings = Settings::load(&path);
+        assert_eq!(settings, Settings::default());
+        settings.editing.word_wrap = false;
+        settings.save(&path).unwrap();
+        assert!(!Settings::load(&path).editing.word_wrap);
         std::fs::write(&path, "{").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
         assert!(path.with_extension("broken.json").exists());

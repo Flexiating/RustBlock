@@ -1,6 +1,7 @@
 //! Compiling and running the open file, one job at a time.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,7 +18,7 @@ use rustblock_core::debug::{self, Debugger};
 use rustblock_core::diagnostics::{self, Diagnostic, Severity, column_to_byte};
 use rustblock_core::run::{self, Crash, Ending, Event, Running, Task};
 use rustblock_core::samples::{self, FileNames, Outcome, Sample, TemporaryFolder, Verdict};
-use rustblock_core::settings::Settings;
+use rustblock_core::settings::{Debugging, Settings};
 use rustblock_core::toolchain::{self, Compiler, DebugTool, Family};
 use rustblock_core::{Language, process};
 
@@ -107,6 +108,10 @@ pub struct Jobs {
     pub job: RwSignal<Job>,
     pub status: RwSignal<Status>,
     pub problems: RwSignal<Vec<Problem>>,
+    /// Whether GCC found them, which counts columns in its own way.
+    gcc: RwSignal<bool>,
+    /// The one that was gone to last.
+    pub problem: RwSignal<Option<usize>>,
     pub build_log: RwSignal<Vec<Line>>,
     /// What the program printed.
     pub output: RwSignal<OutputText>,
@@ -131,6 +136,8 @@ impl Jobs {
             job: RwSignal::new(Job::None),
             status: RwSignal::new(Status::None),
             problems: RwSignal::new(Vec::new()),
+            gcc: RwSignal::new(true),
+            problem: RwSignal::new(None),
             build_log: RwSignal::new(Vec::new()),
             output: RwSignal::new(OutputText::new()),
             output_editor: RwSignal::new(None),
@@ -263,19 +270,14 @@ impl App {
         }
     }
 
-    fn start_job(self, tab: &Tab, what: &What) {
-        let Some(source) = tab.path.get_untracked() else { return };
-        let language = tab.language();
-        if language == Language::Other {
-            self.say(self.t(texts::CANT_RUN_TITLE).into(), self.t(texts::CANT_RUN_BODY).into());
-            return;
-        }
+    /// Gives a new job its number, and the one that it takes the place of, which its thread has to
+    /// end with [`stop_old`].
+    fn begin_job(self, source: &Path, builds: bool) -> (u64, Job, Stopper) {
         let jobs = self.jobs;
         let old = jobs.job.get_untracked();
         let id = jobs.id.get_untracked() + 1;
         jobs.id.set(id);
-        jobs.source.set(Some(source.clone()));
-        let builds = *what != What::RunLast;
+        jobs.source.set(Some(source.into()));
         if builds {
             self.set_problems(Vec::new(), true);
             jobs.build_log.set(Vec::new());
@@ -284,10 +286,22 @@ impl App {
         jobs.show_output("");
         jobs.output_cut.set(false);
         self.clear_debug();
-        let work = self.work(tab, what);
         let stopper = Stopper::default();
         jobs.job.set(Job::Building(stopper.clone()));
         jobs.status.set(Status::Building);
+        (id, old, stopper)
+    }
+
+    fn start_job(self, tab: &Tab, what: &What) {
+        let Some(source) = tab.path.get_untracked() else { return };
+        let language = tab.language();
+        if language == Language::Other {
+            self.say(self.t(texts::CANT_RUN_TITLE).into(), self.t(texts::CANT_RUN_BODY).into());
+            return;
+        }
+        let jobs = self.jobs;
+        let (id, old, stopper) = self.begin_job(&source, *what != What::RunLast);
+        let work = self.work(tab, what);
         match what {
             What::Build | What::Rebuild => self.show_build(Panel::BuildLog),
             What::Run | What::Debug { .. } if language == Language::Cpp => {
@@ -312,12 +326,7 @@ impl App {
             let send = |message| {
                 let _ = sender.send(Message::Job(id, message));
             };
-            // The old program may hold the file that is about to be written.
-            match old {
-                Job::None => {}
-                Job::Building(stopper) => stopper.stop(),
-                Job::Running(running) | Job::Debugging(running, _) => running.stop_and_wait(),
-            }
+            stop_old(old);
             console::close(&cache);
             let debugs = matches!(work, Work::Debug(_));
             let runs = matches!(work, Work::Run | Work::RunLast);
@@ -347,12 +356,18 @@ impl App {
                     compile::forget(&source, &cache);
                 }
                 let build = if debugs { compile::build_for_debugger } else { compile::build };
-                let built = match build(&settings, &compiler, &source, &cache, &stopper) {
+                let mut built = match build(&settings, &compiler, &source, &cache, &stopper) {
                     Ok(built) => built,
                     Err(_) if stopper.is_stopped() => return send(JobMessage::Stopped),
                     Err(error) => return send(JobMessage::Failed(error.to_string())),
                 };
                 first = !built.reused;
+                if !debugs
+                    && let Some(program) = &built.program
+                    && let Err(error) = compile::place_beside(&source, program)
+                {
+                    let _ = write!(built.log, "\nThe program is not beside the code: {error}");
+                }
                 let program = built.program.clone().filter(|_| !matches!(work, Work::Build));
                 let family = compiler.family;
                 send(JobMessage::Built { built, compiler: family, will_run: program.is_some() });
@@ -439,6 +454,7 @@ impl App {
                     run_to: *to,
                     watches: self.debug.watches.get_untracked(),
                     code: tab.text().to_string(),
+                    options: self.settings.with_untracked(|s| s.debugging.clone()),
                 })
             }
         }
@@ -494,7 +510,9 @@ impl App {
                 let failed = built.program.is_none();
                 let source = jobs.source.get_untracked().unwrap_or_default();
                 let name = source.file_name().unwrap_or_default().to_string_lossy();
-                jobs.build_log.set(build_log::lines(&built, &name, compiler_name(compiler)));
+                let logging = self.settings.with_untracked(|s| s.compiler.logging);
+                let name_now = compiler_name(compiler);
+                jobs.build_log.set(build_log::lines(&built, &name, name_now, logging));
                 // An error that could not be read is only in the log.
                 if failed && built.diagnostics.iter().any(|d| d.severity == Severity::Error) {
                     self.show_build(Panel::Messages);
@@ -774,6 +792,7 @@ impl App {
 
     /// Lists `diagnostics` and marks them in the file they are about.
     fn set_problems(self, diagnostics: Vec<Diagnostic>, gcc: bool) {
+        self.jobs.problem.set(None);
         for tab in self.tabs.get_untracked() {
             tab.mark(|marks| marks.problems.clear());
         }
@@ -791,21 +810,24 @@ impl App {
                 Problem { path, diagnostic }
             })
             .collect();
-        for tab in self.tabs.get_untracked() {
-            let Some(path) = tab.path.get_untracked() else { continue };
-            let text = tab.text();
-            tab.mark(|marks| {
-                marks.problems = problems
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, problem)| problem.path == path && problem.diagnostic.line > 0)
-                    .map(|(i, problem)| {
-                        (i, place(&text, &problem.diagnostic, gcc), problem.diagnostic.severity)
-                    })
-                    .collect();
-            });
-        }
         self.jobs.problems.set(problems);
+        self.jobs.gcc.set(gcc);
+        self.tabs.get_untracked().iter().for_each(|tab| self.mark_problems(tab));
+    }
+
+    /// Marks the places of the problems in `tab`, also when its file is opened later.
+    pub fn mark_problems(self, tab: &Tab) {
+        let Some(path) = tab.path.get_untracked() else { return };
+        let (text, gcc) = (tab.text(), self.jobs.gcc.get_untracked());
+        let marked = self.jobs.problems.with_untracked(|problems| {
+            let here = problems.iter().enumerate();
+            here.filter(|(_, problem)| problem.path == path && problem.diagnostic.line > 0)
+                .map(|(i, problem)| {
+                    (i, place(&text, &problem.diagnostic, gcc), problem.diagnostic.severity)
+                })
+                .collect()
+        });
+        tab.mark(|marks| marks.problems = marked);
     }
 
     /// The logs come up by themselves, unless the student wants to open them.
@@ -829,6 +851,25 @@ impl App {
         }
     }
 
+    /// Goes to the next problem that has a place, or the one before, and around the end.
+    pub fn step_error(self, forward: bool) {
+        let at: Vec<usize> = self.jobs.problems.with_untracked(|all| {
+            let has_place = |(_, problem): &(usize, &Problem)| problem.diagnostic.line > 0;
+            all.iter().enumerate().filter(has_place).map(|(i, _)| i).collect()
+        });
+        let now = self.jobs.problem.get_untracked();
+        let next = match (now, forward) {
+            (Some(now), true) => at.iter().find(|i| **i > now).or(at.first()),
+            (Some(now), false) => at.iter().rev().find(|i| **i < now).or(at.last()),
+            (None, true) => at.first(),
+            (None, false) => at.last(),
+        };
+        if let Some(next) = next {
+            self.show_panel(Panel::Messages);
+            self.go_to_problem(*next);
+        }
+    }
+
     /// Shows the place of a problem, also after the lines above it changed.
     pub fn go_to_problem(self, index: usize) {
         let Some(problem) = self.jobs.problems.with_untracked(|all| all.get(index).cloned()) else {
@@ -837,6 +878,7 @@ impl App {
         if problem.diagnostic.line == 0 {
             return;
         }
+        self.jobs.problem.set(Some(index));
         let Some(tab) = self.open(&problem.path) else { return };
         let marked = tab
             .marks
@@ -896,6 +938,7 @@ struct Plan {
     run_to: Option<usize>,
     watches: Vec<String>,
     code: String,
+    options: Debugging,
 }
 
 impl Plan {
@@ -920,6 +963,7 @@ impl Plan {
             run_to: self.run_to,
             watches: self.watches,
             code: self.code,
+            options: self.options,
             cache: cache.into(),
         };
         if let Some(sample) = self.sample {
@@ -950,6 +994,15 @@ fn start_debugger(task: debug::Task, id: u64, stopper: &Stopper, sender: &Sender
             send(JobMessage::Debugging(running, debugger));
         }
         Err(error) => send(JobMessage::Failed(error.to_string())),
+    }
+}
+
+/// The old program may hold the file that is about to be written.
+fn stop_old(old: Job) {
+    match old {
+        Job::None => {}
+        Job::Building(stopper) => stopper.stop(),
+        Job::Running(running) | Job::Debugging(running, _) => running.stop_and_wait(),
     }
 }
 

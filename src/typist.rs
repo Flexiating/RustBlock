@@ -14,6 +14,7 @@ use floem::views::editor::core::selection::Selection;
 use floem::views::editor::core::xi_rope::Rope;
 use rustblock_core::complete::{self, Item, Sort};
 use rustblock_core::editing::Indent;
+use rustblock_core::headers;
 use rustblock_core::highlight::Kind;
 use rustblock_core::snippets;
 use rustblock_core::typing::{self, Change, Place, Typing};
@@ -148,6 +149,11 @@ impl Suggester {
     /// Shows the names for the word at the cursor, when `asked` or when it is long enough.
     pub fn look(&self, ed: &Editor, asked: bool) {
         let list = self.find(ed, asked);
+        let single = asked && self.typist.app.settings.with_untracked(|s| s.completion.single);
+        if let Some(only) = list.as_ref().filter(|list| single && list.items.len() == 1) {
+            self.take(ed, only, 0);
+            return;
+        }
         if list.is_some() || self.is_open() {
             self.open.set(list);
         }
@@ -156,13 +162,18 @@ impl Suggester {
     fn find(&self, ed: &Editor, asked: bool) -> Option<List> {
         let at = one_caret(ed)?;
         let rope = ed.text();
-        if matches!(self.typist.inside(&rope, at), Some(Kind::Text | Kind::Comment)) {
+        let text = rope.slice_to_cow(0..rope.len());
+        let inside = self.typist.inside(&rope, at);
+        // The name of a library has the colour of a string.
+        let library = (inside != Some(Kind::Comment)).then(|| headers::start(&text, at)).flatten();
+        if library.is_none() && matches!(inside, Some(Kind::Text | Kind::Comment)) {
             return None;
         }
-        let text = rope.slice_to_cow(0..rope.len());
         let word = |c: char| c.is_alphanumeric() || c == '_';
-        let start = at
-            - text[..at].chars().rev().take_while(|c| word(*c)).map(char::len_utf8).sum::<usize>();
+        let start = library.unwrap_or_else(|| {
+            let letters = text[..at].chars().rev().take_while(|c| word(*c));
+            at - letters.map(char::len_utf8).sum::<usize>()
+        });
         if asked {
             self.asked.set(Some(start));
             self.refused.set(None);
@@ -179,7 +190,9 @@ impl Suggester {
     /// After `letters` were typed.
     pub fn typed(&self, ed: &Editor, letters: &str) {
         let Some(last) = letters.chars().last() else { return };
-        if last.is_alphanumeric() || matches!(last, '_' | '.' | '>') {
+        // Those that names of libraries have besides.
+        let library = matches!(last, '<' | '/' | '+' | '-');
+        if last.is_alphanumeric() || matches!(last, '_' | '.' | '>') || library {
             self.look(ed, false);
         } else {
             self.close();
@@ -212,7 +225,10 @@ impl Suggester {
             Key::Named(NamedKey::Enter | NamedKey::Tab) => {
                 let text = ed.text();
                 // The whole name is there already, so the key does what it always does.
-                if text.slice_to_cow(list.range.clone()) == list.items[list.now].name.as_str() {
+                let item = &list.items[list.now];
+                let whole = text.slice_to_cow(list.range.clone()) == item.name.as_str();
+                // After the name of a library there is still a bracket to come.
+                if whole && item.sort != Sort::Header {
                     self.close();
                     return false;
                 }
@@ -227,6 +243,19 @@ impl Suggester {
     fn take(&self, ed: &Editor, list: &List, which: usize) {
         let item = &list.items[which];
         let text = ed.text();
+        if item.sort == Sort::Header {
+            // Past the bracket that closes it, which is there already or comes now.
+            let end = list.range.end;
+            let closed = end < text.len() && text.byte_at(end) == b'>';
+            let range = list.range.start..end + usize::from(closed);
+            let new = format!("{}>", item.name);
+            let at = range.start + new.len();
+            self.close();
+            self.asked.set(None);
+            replace(ed, range, &new);
+            ed.cursor.set(caret(at));
+            return;
+        }
         let next = text.slice_to_cow(list.range.end..text.len().min(list.range.end + 1));
         let brackets = item.sort == Sort::Function
             && next != "("
@@ -312,13 +341,14 @@ fn row(mine: &Suggester, ed: &Editor, item: Item, at: usize) -> impl IntoView {
         Sort::Type => "T",
         Sort::Macro => "#",
         Sort::Keyword => "k",
+        Sort::Header => "<>",
     };
     let mark = Label::new(mark).style(move |s| {
         let c = app.colours();
         s.width(16.0).flex_shrink(0.0).justify_center().color(match sort {
             Sort::Variable => c.blue,
             Sort::Function => c.warning,
-            Sort::Type | Sort::Macro => c.success,
+            Sort::Type | Sort::Macro | Sort::Header => c.success,
             Sort::Keyword => c.muted,
         })
     });

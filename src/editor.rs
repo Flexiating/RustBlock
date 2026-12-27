@@ -1,14 +1,16 @@
 //! The code editor: Floem's text editor with our colours, marks and keys.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
+use floem::ViewId;
+use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{BezPath, Circle, Point, Rect};
 use floem::prelude::*;
 use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned, TextLayout};
+use floem::ui_events::pointer::PointerButton;
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MoveCommand};
@@ -36,16 +38,14 @@ use rustblock_core::search;
 use rustblock_core::settings::Settings;
 
 use crate::app::App;
+use crate::caret::{self, calm_cursor};
 use crate::commands;
 use crate::tab::{Tab, TabData, caret, same_start};
 use crate::theme::Palette;
 use crate::typist::{Suggester, Typist};
+use crate::ui::drop_down::{Item, Owner};
 
 pub const CODE_FONT: &str = "IBM Plex Mono";
-
-/// The cursor stops blinking this long after it last moved. Without a graphics card, every blink
-/// draws the whole window again.
-const BLINK: Duration = Duration::from_secs(5);
 
 /// Colours the code and draws the marks of a tab.
 struct CodeStyle {
@@ -92,6 +92,11 @@ impl Styling for CodeStyle {
 
     fn tab_width(&self, _: EditorId, _: usize) -> usize {
         self.tab_size
+    }
+
+    /// `caret` draws it.
+    fn paint_caret(&self, _: EditorId, _: usize) -> bool {
+        false
     }
 
     fn apply_attr_styles(
@@ -280,6 +285,8 @@ fn keymap() -> KeypressMap {
     if !cfg!(target_os = "macos") {
         add(Key::Named(NamedKey::Home), main, EditorCommand::Move(MoveCommand::DocumentStart));
         add(Key::Named(NamedKey::End), main, EditorCommand::Move(MoveCommand::DocumentEnd));
+        // To where the next word starts, as in Code::Blocks.
+        add(Key::Named(NamedKey::ArrowRight), main, EditorCommand::Move(MoveCommand::WordForward));
     }
     map
 }
@@ -307,23 +314,11 @@ fn brackets(tab: &Tab, offset: usize) -> Vec<usize> {
         .unwrap_or_default()
 }
 
-/// Stops the blinking of `ed`'s cursor when nothing was typed for a while.
-pub fn calm_cursor(ed: &Editor, blinks: impl Fn() -> bool + 'static) {
-    let info = ed.cursor_info.clone();
-    let cursor = ed.cursor;
-    let focused = ed.editor_view_focused;
-    let waiting: RwSignal<Option<Timer>> = RwSignal::new(None);
-    Effect::new(move |_| {
-        cursor.track();
-        focused.track();
-        let info = info.clone();
-        let after = if blinks() { BLINK } else { Duration::from_millis(1) };
-        // Dropping the timer from before cancels it.
-        waiting.set(Some(Timer::after(after, move || {
-            info.blink_timer.set(None);
-            info.hidden.set(false);
-        })));
-    });
+/// From a bracket at the cursor to its partner, and with the same key back.
+pub fn go_to_brace(tab: &Tab) {
+    if let Some(other) = brackets(tab, tab.offset()).get(1) {
+        tab.select(*other..*other);
+    }
 }
 
 /// The font that was chosen, then the ones that are always there.
@@ -406,7 +401,8 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
                 return CommandExecuted::Yes;
             }
             Key::Named(NamedKey::Enter)
-                if press.modifiers.is_empty() && keys_typist.new_line(&ed_now) =>
+                if (press.modifiers - Modifiers::SHIFT).is_empty()
+                    && keys_typist.new_line(&ed_now) =>
             {
                 return CommandExecuted::Yes;
             }
@@ -435,11 +431,11 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         }
         done
     })
-    .use_doc(Rc::new(CodeDocument {
-        doc: tab.doc.clone(),
-        typist,
-        suggester: suggester.clone(),
-    }));
+    .use_doc(Rc::new(CodeDocument { doc: tab.doc.clone(), typist, suggester: suggester.clone() }))
+    .with_editor_mut(|ed| {
+        ed.cursor_info.blink_interval =
+            Rc::new(move || app.settings.with_untracked(|s| s.editing.caret_period));
+    });
     // `margin` has the line numbers.
     let look_tab = tab.clone();
     let editor = look(editor, app, WrapMethod::None).editor_style(move |s| {
@@ -451,6 +447,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         s.hide_gutter(true)
             .wrap_method(if editing.word_wrap { WrapMethod::EditorWidth } else { WrapMethod::None })
             .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
+            .scroll_beyond_last_line(editing.scroll_past_end)
             .indent_guide(editing.guides)
             .indent_guide_color(c.muted.multiply_alpha(0.35))
             .visible_whitespace(c.muted.multiply_alpha(0.6))
@@ -493,8 +490,9 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     Effect::new(move |_| {
         mark_tab.edits.track();
         let offset = ed.cursor.with(Cursor::offset);
-        let found = brackets(&mark_tab, offset);
-        let wanted = app.settings.with(|s| s.editing.highlight_word);
+        let (wanted, braces) =
+            app.settings.with(|s| (s.editing.highlight_word, s.editing.highlight_braces));
+        let found = if braces { brackets(&mark_tab, offset) } else { Vec::new() };
         let chosen = ed.cursor.with(|cursor| cursor.regions_iter().next());
         let same = match chosen.filter(|(start, end, _)| wanted && start != end) {
             Some((start, end, _)) => {
@@ -512,12 +510,31 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     let strip = margin(app, tab.clone(), ed_strip);
     let click_ed = tab.editor.get_untracked();
     // Else the smallest move of the hand after a double click cuts the chosen word.
+    let clicked = editor.view_id();
     let editor = editor.on_event_cont(listener::PointerDown, move |_, press| {
+        if press.button == Some(PointerButton::Secondary) {
+            context_menu(app, clicked, press.state.logical_point());
+        }
         if press.state.count > 1
             && let Some(ed) = &click_ed
         {
             ed.active.set(false);
         }
+    });
+    // Before the editor scrolls.
+    let first = EventCallbackConfig { phases: Phases::CAPTURE };
+    let turned = Cell::new(0.0);
+    let editor = editor.on_event_with_config(listener::PointerWheel, first, move |_, wheel| {
+        if !main_key(wheel.state.modifiers) {
+            return EventPropagation::Continue;
+        }
+        // Half a notch of a wheel, for which a touchpad sends many small steps.
+        turned.set(turned.get() + wheel.scroll_delta(None, None).y);
+        if turned.get().abs() >= 50.0 {
+            app.zoom(if turned.get() < 0.0 { 1 } else { -1 });
+            turned.set(0.0);
+        }
+        EventPropagation::Stop
     });
     let editor = editor.style(move |s| {
         let c = app.colours();
@@ -530,6 +547,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
     let list = suggester.view(&list_ed);
     let right = right_margin(app, &list_ed);
+    let caret = caret::caret(app, &list_ed);
     let asked = tab.asked;
     Effect::new(move |_| {
         if asked.get() > 0 {
@@ -537,11 +555,36 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         }
     });
     let editor = Stack::horizontal()
-        .children((editor, right, list))
+        .children((editor, right, caret, list))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     Stack::horizontal()
         .children((strip, editor))
         .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))
+}
+
+/// What a right click offers, with the words of Code::Blocks.
+fn context_menu(app: App, view: ViewId, at: Point) {
+    const WIDTH: f64 = 280.0;
+    use commands::Command::*;
+    let parts: [&[commands::Command]; 4] = [
+        &[Cut, Copy, Paste, SelectAll],
+        &[Breakpoint, RunToCursor, Bookmark],
+        &[CommentLines, Uncomment],
+        &[Brace, FindInFiles],
+    ];
+    let mut items = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            items.push(Item::Line);
+        }
+        items.extend(Effect::untrack(|| {
+            part.iter().map(|command| Item::command(app, *command)).collect::<Vec<_>>()
+        }));
+    }
+    let place = view.visual_rect().origin() + at.to_vec2();
+    let right = app.window_width.get_untracked() - WIDTH;
+    let corner = Point::new(place.x.min(right).max(0.0), place.y);
+    app.menus.show_at(Owner::Code, items, view, corner, place.y, WIDTH);
 }
 
 /// Left of the code: the line numbers, and beside them the breakpoints and where a debugged program
@@ -646,6 +689,21 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
             number.draw(cx, Point::new(numbers - 8.0 - place.width, y));
         }
 
+        for line in paint_tab.bookmark_lines(&text) {
+            let (left, middle) = (numbers + 5.0, band(line).center().y);
+            if middle < -height || middle > size.height + height {
+                continue;
+            }
+            // A ribbon, beside which a breakpoint can still be seen.
+            let mut ribbon = BezPath::new();
+            ribbon.move_to((left, middle - 7.0));
+            ribbon.line_to((left + 9.0, middle - 7.0));
+            ribbon.line_to((left + 9.0, middle + 7.0));
+            ribbon.line_to((left + 4.5, middle + 3.0));
+            ribbon.line_to((left, middle + 7.0));
+            ribbon.close_path();
+            cx.fill(&ribbon, c.blue, 0.0);
+        }
         let mut dot = |line: usize, colour: Color| {
             let middle = Point::new(numbers + MARKS / 2.0 - 1.0, band(line).center().y);
             if middle.y > -RADIUS && middle.y < size.height + RADIUS {
@@ -755,7 +813,7 @@ pub fn small_editor(
     calm_cursor(&ed, move || app.settings.with(|s| s.editing.caret_blinks));
     let style_ed = ed.clone();
     Effect::new(move |_| {
-        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
+        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size.saturating_sub(1))));
     });
     if let Some(doc) = ed.doc().text_document() {
         // An update does not always say from which editor it is: pasting doesn't.
@@ -768,11 +826,11 @@ pub fn small_editor(
     })
 }
 
-/// Text without colours, a little smaller than the code.
+/// Text without colours.
 pub fn plain_style(font_size: usize) -> Rc<dyn Styling> {
     Rc::new(
         SimpleStylingBuilder::default()
-            .font_size(font_size.saturating_sub(1))
+            .font_size(font_size)
             .font_family(vec![FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace])
             .build(),
     )

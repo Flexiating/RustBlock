@@ -22,10 +22,17 @@ pub enum Command {
     SaveAs,
     SaveAll,
     CloseTab,
+    CloseAll,
     NextTab,
     PreviousTab,
     QuickOpen,
     GoToLine,
+    Brace,
+    Bookmark,
+    NextBookmark,
+    PreviousBookmark,
+    NextError,
+    PreviousError,
     Undo,
     Redo,
     Cut,
@@ -41,6 +48,10 @@ pub enum Command {
     CommentLines,
     Uncomment,
     Duplicate,
+    CutLine,
+    DeleteLine,
+    Uppercase,
+    Lowercase,
     Abbreviation,
     /// Shows the names that fit the word at the cursor.
     Complete,
@@ -95,6 +106,7 @@ struct Entry {
     /// Cmd on Mac, Ctrl elsewhere.
     main: bool,
     shift: bool,
+    alt: bool,
     press: Press,
 }
 
@@ -109,7 +121,11 @@ const fn entry(
     shift: bool,
     press: Press,
 ) -> Entry {
-    Entry { command, name, text, main, shift, press }
+    Entry { command, name, text, main, shift, alt: false, press }
+}
+
+const fn with_alt(command: Command, name: Text, text: Text, key: NamedKey) -> Entry {
+    Entry { command, name, text, main: false, shift: false, alt: true, press: Named(key) }
 }
 
 use Press::{Letter, Named, Own};
@@ -127,8 +143,25 @@ const TABLE: &[Entry] = &[
     entry(Command::SaveAs, texts::M_SAVE_AS, texts::SAVE_AS, false, false, Press::None),
     entry(Command::SaveAll, texts::M_SAVE_ALL, texts::SAVE_ALL, true, true, Letter('s')),
     entry(Command::CloseTab, texts::M_CLOSE, texts::CLOSE_TAB, true, false, Letter('w')),
+    entry(Command::CloseAll, texts::M_CLOSE_ALL, texts::CLOSE_ALL, true, true, Letter('w')),
     entry(Command::QuickOpen, texts::QUICK_OPEN, texts::QUICK_OPEN, true, false, Letter('p')),
     entry(Command::GoToLine, texts::M_GO_TO_LINE, texts::GO_TO_LINE, true, false, Letter('g')),
+    entry(Command::Brace, texts::M_BRACE, texts::BRACE, true, true, Letter('b')),
+    entry(Command::Bookmark, texts::M_BOOKMARK, texts::BOOKMARK, true, false, Letter('b')),
+    with_alt(
+        Command::NextBookmark,
+        texts::M_NEXT_BOOKMARK,
+        texts::NEXT_BOOKMARK,
+        NamedKey::PageDown,
+    ),
+    with_alt(
+        Command::PreviousBookmark,
+        texts::M_PREVIOUS_BOOKMARK,
+        texts::PREVIOUS_BOOKMARK,
+        NamedKey::PageUp,
+    ),
+    with_alt(Command::NextError, texts::M_NEXT_ERROR, texts::NEXT_ERROR, NamedKey::F2),
+    with_alt(Command::PreviousError, texts::M_PREVIOUS_ERROR, texts::PREVIOUS_ERROR, NamedKey::F1),
     entry(Command::Undo, texts::M_UNDO, texts::UNDO, true, false, Own('z')),
     entry(Command::Redo, texts::M_REDO, texts::REDO, true, MAC, Own(if MAC { 'z' } else { 'y' })),
     entry(Command::Cut, texts::M_CUT, texts::CUT, true, false, Own('x')),
@@ -172,6 +205,10 @@ const TABLE: &[Entry] = &[
         Letter('/'),
     ),
     entry(Command::Duplicate, texts::M_DUPLICATE, texts::DUPLICATE, true, false, Letter('d')),
+    entry(Command::CutLine, texts::M_CUT_LINE, texts::CUT_LINE, true, false, Letter('l')),
+    entry(Command::DeleteLine, texts::M_DELETE_LINE, texts::DELETE_LINE, true, true, Letter('l')),
+    entry(Command::Uppercase, texts::M_UPPERCASE, texts::UPPERCASE, true, true, Letter('u')),
+    entry(Command::Lowercase, texts::M_LOWERCASE, texts::LOWERCASE, true, false, Letter('u')),
     entry(
         Command::Abbreviation,
         texts::M_ABBREVIATION,
@@ -299,6 +336,8 @@ pub fn can(app: App, command: Command) -> bool {
         Stop => app.jobs.is_busy(),
         StopDebugger => app.is_debugging(),
         StepOver | StepInto | StepOut => app.debug.pause.with(Option::is_some),
+        NextError | PreviousError => app.jobs.problems.with(|all| !all.is_empty()),
+        CloseAll => app.tabs.with(|tabs| !tabs.is_empty()),
         CloseTab => app.active.get().is_some() || app.graph.open.get(),
         NextTab | PreviousTab => {
             let files = app.tabs.with(Vec::len);
@@ -308,7 +347,10 @@ pub fn can(app: App, command: Command) -> bool {
         Redo if app.graph_in_front() => app.graph.can_redo(),
         Save | SaveAll | SaveAs | GoToLine | Undo | Redo | Cut | Copy | Paste | SelectAll
         | Find | Replace | FindNext | FindPrevious | Comment | CommentLines | Uncomment
-        | Duplicate | Abbreviation | Complete | Tests => app.active.get().is_some(),
+        | Duplicate | CutLine | DeleteLine | Uppercase | Lowercase | Brace | Bookmark
+        | NextBookmark | PreviousBookmark | Abbreviation | Complete | Tests => {
+            app.active.get().is_some()
+        }
         NewFile | NewHeader | NewPython | NewEmpty | NewTemplate | OpenFile | OpenFolder
         | QuickOpen | FindInFiles | GraphEditor | Watches | Sidebar | Panel | Theme | Compiler
         | Environment | EditorSettings | DebuggerSettings | ZoomIn | ZoomOut | About | Quit => true,
@@ -320,6 +362,7 @@ impl Entry {
         let mut all = Modifiers::empty();
         all.set(if MAC { Modifiers::META } else { Modifiers::CONTROL }, self.main);
         all.set(Modifiers::SHIFT, self.shift);
+        all.set(Modifiers::ALT, self.alt);
         all
     }
 
@@ -345,6 +388,9 @@ impl Entry {
             Letter(letter) | Own(letter) => {
                 format!("Key{}", letter.to_ascii_uppercase()).parse().unwrap_or(Code::Unidentified)
             }
+            Named(NamedKey::PageUp) => Code::PageUp,
+            Named(NamedKey::PageDown) => Code::PageDown,
+            Named(NamedKey::F1) => Code::F1,
             Named(NamedKey::F2) => Code::F2,
             Named(NamedKey::F3) => Code::F3,
             Named(NamedKey::F4) => Code::F4,
@@ -388,9 +434,9 @@ impl Command {
             return "Ctrl+Space".into();
         }
         let parts = if MAC {
-            [(entry.shift, "⇧"), (entry.main, "⌘")]
+            [(entry.alt, "⌥"), (entry.shift, "⇧"), (entry.main, "⌘")]
         } else {
-            [(entry.main, "Ctrl+"), (entry.shift, "Shift+")]
+            [(entry.main, "Ctrl+"), (entry.alt, "Alt+"), (entry.shift, "Shift+")]
         };
         let mut shown: String = parts.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
         match entry.press {
@@ -424,7 +470,7 @@ pub fn groups() -> Vec<Group> {
             &[
                 &[NewFile, OpenFile, OpenFolder, QuickOpen],
                 &[Save, SaveAs, SaveAll],
-                &[CloseTab],
+                &[CloseTab, CloseAll],
                 quit,
             ],
         ),
@@ -435,7 +481,9 @@ pub fn groups() -> Vec<Group> {
                 &[Undo, Redo],
                 &[Cut, Copy, Paste, SelectAll],
                 &[CommentLines, Uncomment, Comment],
-                &[Duplicate, Complete, Abbreviation],
+                &[Duplicate, CutLine, DeleteLine, Uppercase, Lowercase],
+                &[Bookmark, NextBookmark, PreviousBookmark],
+                &[Complete, Abbreviation],
             ],
         ),
         (texts::MENU_VIEW, 'v', &[&[Sidebar, Panel, Tests], &[ZoomIn, ZoomOut], &[Theme]]),
@@ -443,9 +491,13 @@ pub fn groups() -> Vec<Group> {
             texts::MENU_SEARCH,
             // As in Code::Blocks, because S opens the settings.
             'r',
-            &[&[Find, Replace, FindNext, FindPrevious], &[FindInFiles], &[GoToLine]],
+            &[&[Find, Replace, FindNext, FindPrevious], &[FindInFiles], &[GoToLine, Brace]],
         ),
-        (texts::MENU_BUILD, 'b', &[&[Build, RunLast, Run, Rebuild], &[Stop]]),
+        (
+            texts::MENU_BUILD,
+            'b',
+            &[&[Build, RunLast, Run, Rebuild], &[Stop], &[PreviousError, NextError]],
+        ),
         (
             texts::MENU_DEBUG,
             'd',
@@ -622,6 +674,9 @@ mod tests {
             (NamedKey::F2, shift, Sidebar),
             (NamedKey::F3, none, FindNext),
             (NamedKey::Tab, Modifiers::CONTROL, NextTab),
+            (NamedKey::F2, Modifiers::ALT, NextError),
+            (NamedKey::F1, Modifiers::ALT, PreviousError),
+            (NamedKey::PageDown, Modifiers::ALT, NextBookmark),
         ] {
             assert_eq!(find(&Key::Named(key), held), Some(command), "{key:?} {held:?}");
         }
@@ -634,6 +689,13 @@ mod tests {
             ("S", main | shift, SaveAll),
             ("t", main, Tests),
             ("T", main | shift, Test),
+            ("l", main, CutLine),
+            ("L", main | shift, DeleteLine),
+            ("u", main, Lowercase),
+            ("U", main | shift, Uppercase),
+            ("b", main, Bookmark),
+            ("B", main | shift, Brace),
+            ("W", main | shift, CloseAll),
         ] {
             assert_eq!(find(&Key::Character(key.into()), held), Some(command), "{key} {held:?}");
         }

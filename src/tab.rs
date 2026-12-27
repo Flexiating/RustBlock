@@ -54,6 +54,8 @@ pub struct TabData {
     pub marks: RefCell<Marks>,
     /// Where the lines with a breakpoint start.
     pub breakpoints: RwSignal<Vec<usize>>,
+    /// The same for the lines that the student marked.
+    pub bookmarks: RwSignal<Vec<usize>>,
     pub tests: Tests,
     /// Goes up when the student wants to see the names that fit.
     pub asked: RwSignal<u64>,
@@ -106,6 +108,7 @@ impl TabData {
                 id,
                 tests,
                 breakpoints: RwSignal::new(Vec::new()),
+                bookmarks: RwSignal::new(Vec::new()),
                 asked: RwSignal::new(0),
                 path: RwSignal::new(path),
                 number,
@@ -136,12 +139,14 @@ impl TabData {
                     *now = moved.transform(*now, true);
                 }
                 drop(marks);
-                if tab.breakpoints.with_untracked(|all| !all.is_empty()) {
-                    let mut all = tab.breakpoints.get_untracked();
-                    let old = all.clone();
-                    all.iter_mut().for_each(|at| *at = moved.transform(*at, true));
-                    if all != old {
-                        tab.breakpoints.set(all);
+                for places in [tab.breakpoints, tab.bookmarks] {
+                    if places.with_untracked(|all| !all.is_empty()) {
+                        let mut all = places.get_untracked();
+                        let old = all.clone();
+                        all.iter_mut().for_each(|at| *at = moved.transform(*at, true));
+                        if all != old {
+                            places.set(all);
+                        }
                     }
                 }
             }
@@ -212,27 +217,62 @@ impl TabData {
 
     /// The lines with a breakpoint, from 0, in order.
     pub fn breakpoint_lines(&self, text: &Rope) -> Vec<usize> {
-        let mut lines: Vec<usize> = self
-            .breakpoints
-            .with(|all| all.iter().map(|at| text.line_of_offset((*at).min(text.len()))).collect());
-        lines.sort_unstable();
-        lines.dedup();
-        lines
+        lines(self.breakpoints, text)
+    }
+
+    pub fn bookmark_lines(&self, text: &Rope) -> Vec<usize> {
+        lines(self.bookmarks, text)
     }
 
     pub fn toggle_breakpoint(&self, line: usize) {
+        toggle(self.breakpoints, &self.text(), line);
+    }
+
+    pub fn toggle_bookmark(&self, line: usize) {
+        toggle(self.bookmarks, &self.text(), line);
+    }
+
+    /// Goes to the next line with a bookmark, or the one before, and around the end.
+    pub fn step_bookmark(&self, forward: bool) {
         let text = self.text();
-        if line > text.last_line() {
+        let lines = Effect::untrack(|| self.bookmark_lines(&text));
+        let now = text.line_of_offset(self.offset());
+        let next = if forward {
+            lines.iter().find(|line| **line > now).or(lines.first())
+        } else {
+            lines.iter().rev().find(|line| **line < now).or(lines.last())
+        };
+        if let Some(line) = next {
+            let at = text.offset_of_line(*line);
+            self.select(at..at);
+        }
+    }
+
+    /// Changes only what is different, so that the cursor and the marks stay where they are.
+    pub fn take_over(&self, new: &str) {
+        let old = self.text();
+        let same = same_start(&old, &Rope::from(new));
+        let old = old.to_string();
+        let start = old.floor_char_boundary(same).min(new.floor_char_boundary(same));
+        let most = (old.len() - start).min(new.len() - start);
+        let ends = old.bytes().rev().zip(new.bytes().rev()).take(most);
+        let mut end = ends.take_while(|(a, b)| a == b).count();
+        while !old.is_char_boundary(old.len() - end) || !new.is_char_boundary(new.len() - end) {
+            end -= 1;
+        }
+        if start == old.len() - end && start == new.len() - end {
             return;
         }
-        let mut lines = Effect::untrack(|| self.breakpoint_lines(&text));
-        match lines.iter().position(|other| *other == line) {
-            Some(at) => {
-                lines.remove(at);
-            }
-            None => lines.push(line),
+        let at = self.offset();
+        self.replace([(start..old.len() - end, new[start..new.len() - end].to_string())]);
+        // In what was replaced, it stays in its line and column.
+        if (start..old.len() - end).contains(&at) {
+            let line = old[..at].matches('\n').count();
+            let column = at - old[..at].rfind('\n').map_or(0, |at| at + 1);
+            let place = Self::line_range(&self.text(), line);
+            let at = (place.start + column).min(place.end);
+            self.select(at..at);
         }
-        self.breakpoints.set(lines.into_iter().map(|line| text.offset_of_line(line)).collect());
     }
 
     pub fn offset(&self) -> usize {
@@ -280,6 +320,29 @@ impl TabData {
     pub fn end(self: Rc<Self>) {
         Timer::after(std::time::Duration::from_millis(200), move || self.scope.dispose());
     }
+}
+
+/// The lines of these places, in order. A signal, so that a view follows it.
+fn lines(places: RwSignal<Vec<usize>>, text: &Rope) -> Vec<usize> {
+    let mut lines: Vec<usize> = places
+        .with(|all| all.iter().map(|at| text.line_of_offset((*at).min(text.len()))).collect());
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+}
+
+fn toggle(places: RwSignal<Vec<usize>>, text: &Rope, line: usize) {
+    if line > text.last_line() {
+        return;
+    }
+    let mut lines = Effect::untrack(|| lines(places, text));
+    match lines.iter().position(|other| *other == line) {
+        Some(at) => {
+            lines.remove(at);
+        }
+        None => lines.push(line),
+    }
+    places.set(lines.into_iter().map(|line| text.offset_of_line(line)).collect());
 }
 
 /// How many bytes `a` and `b` have in common from the start.

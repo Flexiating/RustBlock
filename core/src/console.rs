@@ -109,6 +109,8 @@ mod window {
         fn SetConsoleOutputCP(page: u32) -> i32;
         fn SetConsoleTitleW(title: *const u16) -> i32;
         fn SetConsoleCtrlHandler(handler: *const c_void, add: i32) -> i32;
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn FlushConsoleInputBuffer(input: *mut c_void) -> i32;
     }
     #[link(name = "msvcrt")]
     unsafe extern "C" {
@@ -168,8 +170,12 @@ mod window {
     }
 
     pub fn wait_key() {
-        // SAFETY: it reads one key from the console.
-        unsafe { _getch() };
+        // SAFETY: the handle is of this process's console, and `_getch` reads one key from it.
+        unsafe {
+            // What the program did not read would close the window at once.
+            FlushConsoleInputBuffer(GetStdHandle(INPUT));
+            _getch()
+        };
     }
 }
 

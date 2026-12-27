@@ -2,7 +2,7 @@
 
 mod debug_panel;
 mod dialog;
-mod drop_down;
+pub mod drop_down;
 mod find_bar;
 mod find_in_files;
 mod graph_canvas;
@@ -131,7 +131,22 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
     if cfg!(windows) {
         Timer::next_frame(move || fit_screen(window));
     }
-    Timer::after(Duration::from_secs(10), move || app.notice.set(None));
+    // Each notice goes away by itself.
+    Effect::new(move |waiting: Option<Option<Timer>>| {
+        if let Some(waiting) = waiting.flatten() {
+            waiting.cancel();
+        }
+        let shown = app.notice.get().is_some();
+        shown.then(|| Timer::after(Duration::from_secs(10), move || app.notice.set(None)))
+    });
+    Effect::new(move |_| {
+        if app.opened_outside.get() > 0 {
+            if window.is_minimized() {
+                window.set_minimized(false);
+            }
+            window.focus();
+        }
+    });
     Effect::new(move |_| {
         let light = app.settings.with(|s| s.light);
         window.set_theme(Some(if light { Theme::Light } else { Theme::Dark }));
@@ -239,7 +254,8 @@ fn editors(app: App) -> impl IntoView {
 fn overlay(app: App) -> impl IntoView {
     floem::views::Overlay::new().children(move || {
         let shown = app.overlay.get().map(|over| match over {
-            Overlay::QuickOpen => quick_open::quick_open(app).into_any(),
+            Overlay::QuickOpen => quick_open::quick_open(app, false).into_any(),
+            Overlay::GoToLine => quick_open::quick_open(app, true).into_any(),
             Overlay::FindInFiles => find_in_files::find_in_files(app).into_any(),
             Overlay::NewFile => new_file::new_file(app).into_any(),
             Overlay::Blanks(asked) => new_file::blanks(app, asked).into_any(),
