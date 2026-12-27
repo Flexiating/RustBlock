@@ -317,8 +317,8 @@ texts! {
     TEST_NAME: "Test {}", "Test {}";
     KEYBOARD: "Keyboard", "Keyboard";
     USE_FILES: "Files", "Files";
-    READS_KEYBOARD: "Đọc từ bàn phím", "Reads the keyboard";
-    READS_FILES: "Đọc {}, ghi {}", "Reads {}, writes {}";
+    READS_KEYBOARD: "Reads the keyboard", "Reads the keyboard";
+    READS_FILES: "Reads {}, writes {}", "Reads {}, writes {}";
     BAD_NAMES: "Hai tên phải khác nhau và không có dấu / hay \\", "The two names must differ and have no / or \\";
     TEST_INPUT: "Input", "Input";
     TEST_ANSWER: "Expected answer", "Expected answer";
