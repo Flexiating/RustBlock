@@ -33,7 +33,10 @@ pub fn panel(app: App) -> impl IntoView {
         let c = app.colours();
         let bad = matches!(
             app.jobs.status.get(),
-            Status::BuildFailed | Status::Ended(Ending::Crashed(..), _) | Status::Paused(Some(_))
+            Status::BuildFailed
+                | Status::Stressed(false)
+                | Status::Ended(Ending::Crashed(..), _)
+                | Status::Paused(Some(_))
         );
         s.color(if bad { c.danger } else { c.muted })
             .flex_shrink(1000.0)
@@ -226,6 +229,12 @@ fn status_text(app: App) -> String {
         Status::Tested(_, 0) => return String::new(),
         Status::Tested(passed, all) => {
             return fill(app.t(texts::TESTED), &[&passed.to_string(), &all.to_string()]);
+        }
+        Status::Stressing(test, all) => {
+            return fill(app.t(texts::STRESSING), &[&test.to_string(), &all.to_string()]);
+        }
+        Status::Stressed(good) => {
+            return app.t(if good { texts::STRESS_SAME } else { texts::STRESS_FOUND }).into();
         }
         Status::Paused(None) => app.t(texts::PAUSED).into(),
         Status::Paused(Some(crash)) => app.t(crash_text(crash)).into(),

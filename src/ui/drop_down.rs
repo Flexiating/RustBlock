@@ -39,6 +39,9 @@ pub enum Owner {
     More,
     /// The compiler, in the settings.
     Compiler,
+    /// The other two files of a stress test.
+    Generator,
+    Brute,
     /// Those of the graph editor.
     GraphLayout,
     GraphAlgorithm,

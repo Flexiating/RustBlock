@@ -348,7 +348,7 @@ fn test_body(app: App, tab: Tab, test: Test) -> impl IntoView {
 }
 
 /// Why it is wrong, then what the program said.
-fn result_view(app: App, outcome: &Outcome) -> impl IntoView {
+pub(super) fn result_view(app: App, outcome: &Outcome) -> impl IntoView {
     let mut parts = Vec::new();
     let bad = crate::samples::is_bad(&outcome.verdict);
     let wrong = matches!(outcome.verdict, Verdict::Wrong(_));
@@ -365,33 +365,36 @@ fn result_view(app: App, outcome: &Outcome) -> impl IntoView {
     for (name, text) in
         [(texts::TEST_OUTPUT, &outcome.output), (texts::TEST_ERRORS, &outcome.errors)]
     {
-        if text.trim().is_empty() {
-            continue;
+        if !text.trim().is_empty() {
+            parts.push(text_box(app, name, text, wrong && name == texts::TEST_OUTPUT).into_any());
         }
-        let end = text.char_indices().nth(MAX_SHOWN).map(|(at, _)| at);
-        let shown = text[..end.unwrap_or(text.len())].trim_end().replace('\r', "");
-        let title = Label::new(move || {
-            let cut = if end.is_some() { app.t(texts::SHOWN_CUT) } else { "" };
-            format!("{} {cut}", app.t(name)).trim_end().to_string()
-        })
-        .style(move |s| s.color(app.colours().muted).margin_top(4.0));
-        let text = Label::new(shown).style(move |s| code_text(s, app).width_full().text_wrap());
-        let text = Scroll::new(text).style(move |s| {
-            let c = app.colours();
-            s.width_full()
-                .max_height(160.0)
-                .padding_horiz(8.0)
-                .padding_vert(6.0)
-                .border(1.0)
-                .border_radius(6.0)
-                .border_color(c.border)
-                .background(c.background)
-                .apply_if(wrong && name == texts::TEST_OUTPUT, |s| s.color(c.danger))
-        });
-        parts.push(title.into_any());
-        parts.push(text.into_any());
     }
     Stack::vertical().children(parts).style(|s| s.width_full().gap(4.0))
+}
+
+/// What went in or came out, under its name.
+pub(super) fn text_box(app: App, name: Text, text: &str, bad: bool) -> impl IntoView {
+    let end = text.char_indices().nth(MAX_SHOWN).map(|(at, _)| at);
+    let shown = text[..end.unwrap_or(text.len())].trim_end().replace('\r', "");
+    let title = Label::new(move || {
+        let cut = if end.is_some() { app.t(texts::SHOWN_CUT) } else { "" };
+        format!("{} {cut}", app.t(name)).trim_end().to_string()
+    })
+    .style(move |s| s.color(app.colours().muted).margin_top(4.0));
+    let text = Label::new(shown).style(move |s| code_text(s, app).width_full().text_wrap());
+    let text = Scroll::new(text).style(move |s| {
+        let c = app.colours();
+        s.width_full()
+            .max_height(160.0)
+            .padding_horiz(8.0)
+            .padding_vert(6.0)
+            .border(1.0)
+            .border_radius(6.0)
+            .border_color(c.border)
+            .background(c.background)
+            .apply_if(bad, |s| s.color(c.danger))
+    });
+    Stack::vertical().children((title, text)).style(|s| s.width_full().gap(4.0))
 }
 
 fn code_text(s: Style, app: App) -> Style {
@@ -407,7 +410,11 @@ fn verdict_text(app: App, state: &State) -> String {
         State::Running => return app.t(texts::TEST_RUNS).into(),
         State::Done(outcome) => outcome,
     };
-    let text = match &outcome.verdict {
+    verdict_name(app, &outcome.verdict)
+}
+
+pub(super) fn verdict_name(app: App, verdict: &Verdict) -> String {
+    let text = match verdict {
         Verdict::Passed => texts::PASSED,
         Verdict::Wrong(_) => texts::WRONG,
         Verdict::Ran => texts::RAN,

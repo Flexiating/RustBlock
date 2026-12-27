@@ -63,6 +63,7 @@ pub enum Command {
     Rebuild,
     Test,
     Tests,
+    StressTest,
     GraphEditor,
     Debug,
     RunToCursor,
@@ -224,6 +225,7 @@ const TABLE: &[Entry] = &[
     entry(Command::Rebuild, texts::M_REBUILD, texts::REBUILD, true, false, Named(NamedKey::F11)),
     entry(Command::Test, texts::TEST_ALL, texts::TEST_ALL, true, true, Letter('t')),
     entry(Command::Tests, texts::TESTS, texts::TESTS, true, false, Letter('t')),
+    entry(Command::StressTest, texts::M_STRESS, texts::STRESS_TITLE, false, false, Press::None),
     entry(Command::GraphEditor, texts::GRAPH_EDITOR, texts::OPEN_GRAPH, false, false, Press::None),
     entry(Command::Debug, texts::M_DEBUG, texts::DEBUG_GO, false, false, Named(NamedKey::F8)),
     entry(
@@ -332,7 +334,7 @@ pub fn can(app: App, command: Command) -> bool {
     };
     match command {
         Build | Rebuild | Debug | RunToCursor | Breakpoint => language() == Some(Language::Cpp),
-        Run | RunLast | Test => language().is_some_and(|l| l != Language::Other),
+        Run | RunLast | Test | StressTest => language().is_some_and(|l| l != Language::Other),
         Stop => app.jobs.is_busy(),
         StopDebugger => app.is_debugging(),
         StepOver | StepInto | StepOut => app.debug.pause.with(Option::is_some),
@@ -507,7 +509,7 @@ pub fn groups() -> Vec<Group> {
                 &[StopDebugger],
             ],
         ),
-        (texts::MENU_TOOLS, 't', &[&[Tests, Test], &[GraphEditor]]),
+        (texts::MENU_TOOLS, 't', &[&[Tests, Test, StressTest], &[GraphEditor]]),
         (texts::MENU_SETTINGS, 's', &[&[Environment, EditorSettings, Compiler, DebuggerSettings]]),
         (texts::MENU_HELP, 'h', &[about]),
     ];

@@ -20,6 +20,7 @@ mod sidebar;
 mod snippets_page;
 mod start_page;
 mod status_bar;
+mod stress_dialog;
 mod tab_bar;
 #[cfg(test)]
 mod tests;
@@ -88,6 +89,7 @@ mod icons {
         PLUS: "plus";
         MINUS: "minus";
         TESTS: "list-checks";
+        SCALE: "scale";
         TRASH: "trash-2";
         BUG: "bug";
         RUN_TO_CURSOR: "text-cursor-input";
@@ -251,6 +253,7 @@ fn overlay(app: App) -> impl IntoView {
             Overlay::NewFile => new_file::new_file(app).into_any(),
             Overlay::Blanks(asked) => new_file::blanks(app, asked).into_any(),
             Overlay::Settings(section) => settings_page::settings_page(app, section).into_any(),
+            Overlay::Stress => stress_dialog::stress_dialog(app).into_any(),
             Overlay::Dialog(content) => dialog::dialog(app, content).into_any(),
         });
         shown.into_iter().collect::<Vec<_>>()

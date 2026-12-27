@@ -28,6 +28,7 @@ use crate::debug::Debug;
 use crate::find::{Find, Search};
 use crate::graph::GraphTab;
 use crate::jobs::{JobMessage, Jobs, What};
+use crate::stress::Stress;
 use crate::tab::{Content, Tab, TabData, TabId};
 use crate::texts::{self, Text, fill};
 use crate::theme::{CLASSIC, DARK, LIGHT, Palette};
@@ -58,6 +59,7 @@ pub enum Overlay {
     NewFile,
     Blanks(Blanks),
     Settings(Section),
+    Stress,
     Dialog(Dialog),
 }
 
@@ -168,6 +170,7 @@ pub struct App {
     /// The watches take the place of the tests while debugging.
     pub watches_width: RwSignal<f64>,
     /// The graph editor.
+    pub stress: Stress,
     pub graph: GraphTab,
     inner: RwSignal<Rc<Inner>>,
 }
@@ -218,6 +221,7 @@ impl App {
             tests: RwSignal::new(window.tests),
             tests_width: RwSignal::new(window.tests_width),
             watches_width: RwSignal::new(window.watches_width),
+            stress: Stress::new(),
             graph: GraphTab::new(),
             inner: RwSignal::new(Rc::new(inner)),
         };
@@ -556,6 +560,7 @@ impl App {
                 }
                 self.remember_file(&path);
                 let tab = self.add_tab(Some(path), Content::File(file));
+                self.mark_problems(&tab);
                 self.activate(tab.id);
                 self.keep_unsaved();
                 Some(tab)
@@ -1044,6 +1049,7 @@ impl App {
             Command::Build => self.launch(What::Build),
             Command::Rebuild => self.launch(What::Rebuild),
             Command::Test => self.launch(What::Test(None)),
+            Command::StressTest => self.show_stress(),
             Command::Tests => self.tests.update(|open| *open = !*open),
             Command::Debug => self.debug(Go::Continue),
             Command::RunToCursor => tab.iter().for_each(|tab| self.run_to_cursor(tab)),

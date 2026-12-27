@@ -1618,3 +1618,100 @@ fn a_notice_goes_away_by_itself() {
     page.step();
     assert!(page.app.notice.get_untracked().is_none());
 }
+
+const TWICE: &str =
+    "#include <iostream>\nint main() { int n; std::cin >> n; std::cout << 2 * n; }\n";
+
+#[test]
+fn compares_two_programs_on_random_tests() {
+    let wrong = "#include <iostream>\nint main() { int n; std::cin >> n; \
+                 std::cout << (n == 4 ? 0 : 2 * n); }\n";
+    let (mut page, tab) = Page::with("bai1.cpp", wrong);
+    page.app.run(Command::StressTest);
+    page.step();
+    assert!(matches!(page.overlay(), Some(Overlay::Stress)));
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(
+        page.app.stress.state.get_untracked(),
+        crate::stress::State::Missing(crate::texts::STRESS_MISSING)
+    );
+
+    // New files, which are open to be written, and never written over.
+    page.file("bai1_trau.cpp", TWICE);
+    page.app.new_partner(crate::stress::Partner::Generator);
+    page.step();
+    assert!(page.overlay().is_none());
+    let generator = page.app.active_tab().unwrap();
+    assert!(generator.path.get_untracked().unwrap().ends_with("bai1_gen.cpp"));
+    assert!(generator.text().to_string().contains("argv[1]"));
+    generator.replace_all_text(
+        "#include <cstdio>\nint main(int argc, char* argv[]) { puts(argv[1]); }\n",
+    );
+    // From the generator, it goes on with the same program.
+    page.app.run(Command::StressTest);
+    page.step();
+    assert_eq!(page.app.stress.checked.get_untracked(), tab.path.get_untracked());
+    page.app.new_partner(crate::stress::Partner::Brute);
+    page.step();
+    assert_eq!(page.app.active_tab().unwrap().text().to_string(), TWICE);
+
+    // It saves the generator, and finds the test with 4.
+    page.app.run(Command::StressTest);
+    page.app.stress.tests.set("20".into());
+    page.app.start_stress();
+    assert!(!generator.dirty.get_untracked());
+    page.wait(|app| matches!(app.stress.state.get_untracked(), crate::stress::State::Done(_)));
+    let crate::stress::State::Done(found) = page.app.stress.state.get_untracked() else { panic!() };
+    let rustblock_core::stress::Finding::Bad { test, sample, .. } = &*found else {
+        panic!("{found:?}")
+    };
+    assert_eq!((*test, sample.input.as_str(), sample.answer.as_str()), (4, "4\n", "8"));
+    assert_eq!(page.app.jobs.status.get_untracked(), Status::Stressed(false));
+    page.step();
+    page.app.keep_found(sample);
+    page.step();
+    assert_eq!(page.app.active.get_untracked(), Some(tab.id));
+    assert_eq!(tab.tests.opened().unwrap().answer.get_untracked(), "8");
+
+    // Once it is right, all are the same. What was chosen is there again after a restart.
+    tab.replace_all_text(TWICE);
+    page.app.run(Command::StressTest);
+    page.app.start_stress();
+    page.wait(|app| matches!(app.stress.state.get_untracked(), crate::stress::State::Done(_)));
+    assert_eq!(page.app.jobs.status.get_untracked(), Status::Stressed(true));
+    let Page { home, app, .. } = page;
+    assert!(app.may_leave());
+    let page = Page::at(home);
+    let path = tab.path.get_untracked().unwrap();
+    let tab = page.app.open(&path).unwrap();
+    let kept = tab.tests.partners.borrow().clone().unwrap();
+    assert_eq!((kept.tests, kept.generator), (20, generator.path.get_untracked()));
+}
+
+#[test]
+fn an_error_in_a_partner_is_shown_in_its_file() {
+    let (mut page, tab) = Page::with("a.cpp", TWICE);
+    page.file("gen.cpp", "int main() { oops; }\n");
+    page.file("trau.cpp", TWICE);
+    page.app.run(Command::StressTest);
+    page.step();
+    page.app.start_stress();
+    page.wait(|app| app.jobs.status.get_untracked() == Status::BuildFailed);
+    page.step();
+    assert!(page.overlay().is_none());
+    assert_eq!(page.app.stress.state.get_untracked(), crate::stress::State::None);
+    let shown = page.app.active_tab().unwrap();
+    assert!(shown.path.get_untracked().unwrap().ends_with("gen.cpp"));
+    assert_eq!(shown.marks.borrow().problems.len(), 1);
+
+    // One that never ends can be stopped.
+    shown.replace_all_text("int main() { for (;;) {} }\n");
+    page.app.activate(tab.id);
+    page.step();
+    page.app.run(Command::StressTest);
+    page.app.start_stress();
+    page.wait(|app| matches!(app.jobs.status.get_untracked(), Status::Stressing(..)));
+    page.app.stop();
+    page.wait(|app| app.jobs.status.get_untracked() == Status::None);
+    assert_eq!(page.app.stress.state.get_untracked(), crate::stress::State::None);
+}
