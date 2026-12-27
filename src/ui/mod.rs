@@ -2,7 +2,7 @@
 
 mod debug_panel;
 mod dialog;
-mod drop_down;
+pub mod drop_down;
 mod find_bar;
 mod find_in_files;
 mod graph_canvas;
@@ -140,6 +140,14 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
         }
         let shown = app.notice.get().is_some();
         shown.then(|| Timer::after(Duration::from_secs(10), move || app.notice.set(None)))
+    });
+    Effect::new(move |_| {
+        if app.opened_outside.get() > 0 {
+            if window.is_minimized() {
+                window.set_minimized(false);
+            }
+            window.focus();
+        }
     });
     Effect::new(move |_| {
         let light = app.settings.with(|s| s.light);

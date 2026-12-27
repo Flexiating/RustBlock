@@ -70,15 +70,17 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 - **Panes** can be resized and hidden, and stay so for the next start. Without an open file there is the Start here page, with the recent files.
 - **Whose it is.** The logo, colours and fonts are Minhfxb CP's. Nothing carries the name or the pictures of Code::Blocks, and About says that RustBlock is not part of that project.
 - **Look.** Dark by default with a light theme, using the site’s own colour values, and a classic light theme that writes code in the colours of Code::Blocks. Orange marks only the tab in front and the main button of a pane. Text is IBM Plex Sans and code is IBM Plex Mono. The globe is the app icon.
-- **Editing.** Tabs, line numbers, bracket matching, undo, and find and replace. Unsaved work comes back after a crash.
+- **Editing.** Tabs, line numbers, bracket matching, undo, and find and replace. A right click offers what Code::Blocks offers for the code. Unsaved work comes back after a crash.
 - **Help while typing,** as in Code::Blocks 20.03 and with its switches: `( [ {` and quotes close themselves and are typed over; a `{` alone on its line becomes a block; a `struct`, `class`, `union` or `enum` gets its `;`; `#if` gets its `#endif`; the one statement of an `if` or a loop goes in, and the next line back out; `case`, `public:` and the like stand with their block; Backspace removes an empty pair or a step of indentation; brackets go around chosen code. Python gets its indentation, brackets and `"""`.
   Different on purpose: quotes also close after `cout<<`; a `struct` that a function returns, as in `struct S f() {`, gets no `;`; a typed `}` takes the one that is there already instead of adding a second; and `(` before a line break in brackets indents by one step.
 - **New files.** File > New and the first button of the toolbar make a C/C++ source, a C/C++ header, a Python source, an empty file, or a file from one of the student's templates; New from template shows the code of each first. The kind says the language and the ending until the file is saved. The cursor starts in the first line with only spaces, and an untouched template closes without a question. The wizards for projects and classes are left out, because there are no projects.
 - **Default code and templates** are in Settings > Editor, as in Code::Blocks. Four templates come ready made: `main` for C++ and Python, `main` with `.INP`/`.OUT`, and many tests in one file. They can be changed and deleted like the student's own.
 - **Abbreviations.** Ctrl+J turns the word at the cursor into its code, such as `forb` into a loop with a block. The C++ ones are those of Code::Blocks 20.03. `|` is where the cursor goes, and `$(name)` is asked for.
-- **Suggestions.** A list under the cursor opens after two letters, after `.` and `->`, or with Ctrl+Space. It has the names of the open file, the last used first, with the type that they are declared with, then the keywords and common names of C++ or Python. After a dot come the members of the `struct` or container, as far as a quick look at the text tells its type; otherwise all members that the file has. Enter or Tab puts a name in, a function with its brackets, and Escape sends the list away. Code::Blocks waits for three letters, which the settings can bring back. Nothing is compiled: a letter in a file of 5,000 lines costs about 2 ms on the cloud Linux machine. Hints for arguments are left out. Abbreviations are not in the list; they have their own key. Full C++ code completion (clangd) is a setting, off by default because it uses much more memory.
+- **Suggestions.** A list under the cursor opens after two letters, after `.` and `->`, or with Ctrl+Space. It has the names of the open file, the last used first, with the type that they are declared with, then the keywords and common names of C++ or Python. After a dot come the members of the `struct` or container, as far as a quick look at the text tells its type; otherwise all members that the file has. Enter or Tab puts a name in, a function with its brackets, and Escape sends the list away. Code::Blocks waits for three letters, which the settings can bring back. Nothing is compiled: a letter in a file of 5,000 lines costs about 2 ms on the cloud Linux machine. After `#include <` come the headers of the standard library, those of contests first. Hints for arguments are left out. Abbreviations are not in the list; they have their own key. Full C++ code completion (clangd) is a setting, off by default because it uses much more memory.
 - **Running.** Build log shows the command and its result in the words of Code::Blocks, and Build messages lists the errors, each a click away from its line. The program runs in the Program log, where the student can type input. It starts in the file’s own folder, so programs that read `.INP` and write `.OUT` files work. Abort ends an endless loop.
 - **Tests.** Each file keeps its own list of inputs and expected outputs. Results show pass, wrong answer, too slow (1 second by default) or crashed. Answers are compared word by word, ignoring extra spaces and line breaks. A program can use the keyboard and screen, or .INP and .OUT files. The file names start as the code’s name (bai1.cpp uses BAI1.INP and BAI1.OUT) and can be changed. Tests run in a temporary folder, so the student’s own files are never overwritten.
+- **Stress test.** In Tools, for a C++ or Python file that is open. The student names a generator and a slow program that is surely right, or lets RustBlock write both to start from; the start of the generator follows the one that [VNOI's article](https://wiki.vnoi.info/algo/skill/sinh-test-new) teaches. RustBlock makes test after test, compares the two answers word by word, and stops at the first test where they differ, or where one of the programs crashes or is too slow. That test can become a sample test of the file.
+- **Opening from File Explorer.** A file opens in the window that is there already, as in Code::Blocks. Starting RustBlock without a file still opens another window.
 - **Debugging C++.** Click a line number to set a breakpoint, step through the code, and see variables, including the contents of a `vector` or `map`. While debugging, Watches takes the place of the sample tests: expressions the student adds, the arguments and variables of the function, and the global ones, in groups that fold. The Debugger log becomes the Call stack: number, function with its arguments, and line. Input comes from a chosen sample test, or is typed if there is none. The first time, a note says that Code::Blocks only debugs a file that is in a project.
 
 **Keys** are those of Code::Blocks where it has one:
@@ -103,6 +105,13 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 | New C++ file / empty file | Ctrl+N / Ctrl+Shift+N |
 | Save / save all | Ctrl+S / Ctrl+Shift+S |
 | Show the logs / the management | F2 / Shift+F2 |
+| Cut line / delete line | Ctrl+L / Ctrl+Shift+L |
+| Uppercase / lowercase | Ctrl+Shift+U / Ctrl+U |
+| Go to the matching brace | Ctrl+Shift+B |
+| Toggle bookmark / next / previous | Ctrl+B / Alt+PgDn / Alt+PgUp |
+| Next error / previous error | Alt+F2 / Alt+F1 |
+| Close all files | Ctrl+Shift+W |
+| Larger or smaller letters | Ctrl and the wheel |
 | Graph editor: move, add node, connect, colour, erase | V, N, E, C, X on the drawing |
 | Graph editor: steps, play | Left / Right, Space |
 
@@ -143,7 +152,18 @@ The dialog has the sections of Code::Blocks: Environment (language, theme, start
 | TAB size, Use TAB character, Detect indent style | 1 to 8, on or off | 4, off, on |
 | Strip trailing blanks, End files with blank line | On or off, done when saving. The line with the cursor keeps its spaces | On, as in Code::Blocks |
 | End-of-line mode | As the computer, CR LF, LF, for new files | As the computer |
-| Word wrap, Simple Home key, Show indentation guides, Right margin hint | On or off | Off, as in Code::Blocks |
+| Word wrap | On or off. Not as in Code::Blocks, asked for by the owner | On |
+| Simple Home key, Show indentation guides, Right margin hint | On or off | Off, as in Code::Blocks |
+| Smooth caret | On or off: the caret glides to its new place | On |
+| Caret blink rate, caret width | 100 to 1000 ms, 1 to 3 | 500 ms, 2 |
+| Highlight braces, Scroll beyond last line | On or off | On |
+| Autoselect single match | On or off: Ctrl+Space puts in the only name that fits | Off |
+| Search directories | Folders for the compiler and for the linker | Empty |
+| Compiler logging, Max nr. of errors | Full command line or task description, 0 to 1000 | Full command line, 0 for no limit |
+| Message logs' font size | 8 to 24 | 13 |
+| Watch function arguments, Watch local variables | On or off | On |
+| Catch C++ exceptions | On or off: stops where one is thrown | Off |
+| Debugger initialization commands | Commands of GDB, one in each line | Empty |
 | Show spaces in editor | No, around the code, always | No |
 | Line numbers, breakpoints by clicking, line under the caret, blinking caret | On or off | On |
 | Reopen files, Check for modified files, Show logs when building, Focus first error | On or off. Unsaved work always comes back | On |

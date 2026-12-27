@@ -30,7 +30,7 @@ use floem::prelude::*;
 use floem::text::{FONT_CONTEXT, GenericFamily};
 use floem::window::{Icon, RgbaIcon, WindowConfig};
 use rustblock_core::files::Folders;
-use rustblock_core::session::Store;
+use rustblock_core::session::{self, Store};
 use rustblock_core::{console, process};
 
 /// Ships the fonts, so that every computer shows the same letters.
@@ -53,10 +53,13 @@ fn main() {
     if arguments.next().is_some_and(|first| first == console::FLAG) {
         std::process::exit(console::run(arguments.collect()));
     }
-    load_fonts();
     let folders = Folders::system();
-    let store = Store::open(&folders.data).ok();
     let files: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if !files.is_empty() && session::hand_over(&folders.data, &files) {
+        return;
+    }
+    let store = Store::open(&folders.data).ok();
+    load_fonts();
     let shown = Rc::new(Cell::new(None));
     let last = shown.clone();
     Application::new()

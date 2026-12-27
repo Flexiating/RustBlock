@@ -1071,7 +1071,7 @@ fn search_directories(app: App) -> impl IntoView {
             texts::T_LINKER_FOLDERS,
             options(
                 app,
-                example,
+                if cfg!(windows) { r"C:\lib" } else { "/opt/lib" },
                 |s| &s.compiler.library_folders,
                 |s| &mut s.compiler.library_folders,
             ),

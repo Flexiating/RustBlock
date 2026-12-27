@@ -2,7 +2,7 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in the layout of Code::Blocks, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. It was tried on an ordinary Windows 10 laptop (AMD); a try on a real slow computer is still missing. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Together they are version 0.2.0. Version 0.3.0 adds smoother drawing, brackets that close, suggestions, templates, more settings and the console window of F9.
+**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. It was tried on an ordinary Windows 10 laptop (AMD); a try on a real slow computer is still missing. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Together they are version 0.2.0. Version 0.3.0 adds smoother drawing, brackets that close, suggestions, templates, more settings and the console window of F9. Version 1.0.0 adds the stress test, wrapped lines, the gliding caret, names of libraries after `#include`, bookmarks, more keys and settings of Code::Blocks, and opening files in the window that is there.
 
 Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 
@@ -32,10 +32,10 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 ## Where things are
 ```
 core/           everything without a window, and most of the tests: highlight, typing (what the
-                editor adds by itself), complete (names that fit), compile, toolchain,
-                run (pseudo-terminal), console (the window of F9), terminal, diagnostics, files, session, settings, search,
+                editor adds by itself), complete (names that fit), headers (what `#include` offers), compile, toolchain,
+                run (pseudo-terminal), console (the window of F9), terminal, diagnostics, files, settings, search,
                 editing (how a file is shown and tidied), snippets (default code, templates, abbreviations),
-                samples (sample tests), build_log (the wording of Code::Blocks), remember (panes and
+                samples (sample tests), stress (generator against a slow program), session (unsaved work, files handed to an open window), build_log (the wording of Code::Blocks), remember (panes and
                 recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of
                 the site: site.json holds what the site's own code gives, and the tests compare)
 core/assets/    our own bits/stdc++.h, for Apple's compiler, and what debug builds start with
@@ -43,11 +43,12 @@ src/app.rs      the state of the window and what commands do
 src/jobs.rs     compiling, running, testing and debugging, one job at a time
 src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
 src/graph.rs    the state of the graph editor: history, layout, player, links, pictures
+src/stress.rs   the state of the stress test; src/caret.rs draws the caret of the editor
 src/editor.rs   the code editor; output.rs is the log that the program prints to
 src/typist.rs   what happens while code is typed: brackets that close, the list of names, abbreviations
 src/commands.rs every command, its key and the menus; src/texts.rs every text; src/theme.rs every colour
 src/title_bar.rs the colour of the title bar on Windows
-src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page with snippets_page, new_file, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
+src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page with snippets_page, new_file, stress_dialog, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program

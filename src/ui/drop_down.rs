@@ -39,6 +39,8 @@ pub enum Owner {
     More,
     /// The compiler, in the settings.
     Compiler,
+    /// What a right click on the code offers.
+    Code,
     /// The other two files of a stress test.
     Generator,
     Brute,
@@ -194,7 +196,7 @@ impl Menus {
     }
 
     /// `above`: where the menu ends when it opens upward.
-    fn show_at(
+    pub fn show_at(
         self,
         owner: Owner,
         items: Vec<Item>,

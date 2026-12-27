@@ -5,10 +5,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use floem::ViewId;
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{BezPath, Circle, Point, Rect};
 use floem::prelude::*;
 use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned, TextLayout};
+use floem::ui_events::pointer::PointerButton;
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MoveCommand};
@@ -41,6 +43,7 @@ use crate::commands;
 use crate::tab::{Tab, TabData, caret, same_start};
 use crate::theme::Palette;
 use crate::typist::{Suggester, Typist};
+use crate::ui::drop_down::{Item, Owner};
 
 pub const CODE_FONT: &str = "IBM Plex Mono";
 
@@ -507,7 +510,11 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     let strip = margin(app, tab.clone(), ed_strip);
     let click_ed = tab.editor.get_untracked();
     // Else the smallest move of the hand after a double click cuts the chosen word.
+    let clicked = editor.view_id();
     let editor = editor.on_event_cont(listener::PointerDown, move |_, press| {
+        if press.button == Some(PointerButton::Secondary) {
+            context_menu(app, clicked, press.state.logical_point());
+        }
         if press.state.count > 1
             && let Some(ed) = &click_ed
         {
@@ -553,6 +560,31 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     Stack::horizontal()
         .children((strip, editor))
         .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))
+}
+
+/// What a right click offers, with the words of Code::Blocks.
+fn context_menu(app: App, view: ViewId, at: Point) {
+    const WIDTH: f64 = 280.0;
+    use commands::Command::*;
+    let parts: [&[commands::Command]; 4] = [
+        &[Cut, Copy, Paste, SelectAll],
+        &[Breakpoint, RunToCursor, Bookmark],
+        &[CommentLines, Uncomment],
+        &[Brace, FindInFiles],
+    ];
+    let mut items = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            items.push(Item::Line);
+        }
+        items.extend(Effect::untrack(|| {
+            part.iter().map(|command| Item::command(app, *command)).collect::<Vec<_>>()
+        }));
+    }
+    let place = view.visual_rect().origin() + at.to_vec2();
+    let right = app.window_width.get_untracked() - WIDTH;
+    let corner = Point::new(place.x.min(right).max(0.0), place.y);
+    app.menus.show_at(Owner::Code, items, view, corner, place.y, WIDTH);
 }
 
 /// Left of the code: the line numbers, and beside them the breakpoints and where a debugged program

@@ -5,7 +5,7 @@ description: Use when changing how RustBlock compiles, runs, stops, tests or deb
 
 # Compile and run
 
-Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs`, `terminal.rs` and `console.rs`, sample tests in `core/src/samples.rs`, debugging in `core/src/debug/`, and what the window does with all of them in `src/jobs.rs` and `src/debug.rs`.
+Compiling is in `core/src/compile.rs` and `toolchain.rs`, running in `core/src/run.rs`, `terminal.rs` and `console.rs`, sample tests in `core/src/samples.rs`, the stress test in `core/src/stress.rs` and `src/stress.rs`, debugging in `core/src/debug/`, and what the window does with all of them in `src/jobs.rs` and `src/debug.rs`.
 
 ## Compile command
 Pass arguments as a list to the process, never as one shell string: paths contain spaces and Vietnamese letters.

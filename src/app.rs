@@ -105,6 +105,8 @@ pub struct Tools {
 /// What other threads send to the window.
 #[derive(Clone)]
 pub enum Message {
+    /// Files that were opened from outside while RustBlock was open.
+    Opened(Vec<PathBuf>),
     /// What a search in files found, with its number.
     Found(u64, Vec<Hit>),
     Rows(u64, Vec<Row>),
@@ -169,9 +171,12 @@ pub struct App {
     pub tests_width: RwSignal<f64>,
     /// The watches take the place of the tests while debugging.
     pub watches_width: RwSignal<f64>,
-    /// The graph editor.
+    /// The stress test.
     pub stress: Stress,
+    /// The graph editor.
     pub graph: GraphTab,
+    /// How often files were opened from outside: each time the window comes to the front.
+    pub opened_outside: RwSignal<usize>,
     inner: RwSignal<Rc<Inner>>,
 }
 
@@ -182,6 +187,10 @@ impl App {
         let window = Window::load(&folders.data.join(WINDOW_FILE));
         let (sender, receiver) = channel();
         let session = store.as_ref().map(Store::load).unwrap_or_default();
+        if let Some(store) = &store {
+            let sender = sender.clone();
+            store.watch_handed(move |files| sender.send(Message::Opened(files)).is_ok());
+        }
         let inner = Inner {
             folders,
             recovery: store.map(write_sessions),
@@ -223,6 +232,7 @@ impl App {
             watches_width: RwSignal::new(window.watches_width),
             stress: Stress::new(),
             graph: GraphTab::new(),
+            opened_outside: RwSignal::new(0),
             inner: RwSignal::new(Rc::new(inner)),
         };
         app.restore(session);
@@ -387,6 +397,12 @@ impl App {
                 if self.folder.get_untracked().as_ref() == Some(&folder) {
                     self.all_files.set(all);
                 }
+            }
+            Message::Opened(files) => {
+                for file in &files {
+                    self.open(file);
+                }
+                self.opened_outside.update(|times| *times += 1);
             }
             Message::Found(number, hits) => self.search.found(number, hits),
             Message::Tools(tools) => self.tools.set(Some(tools)),
