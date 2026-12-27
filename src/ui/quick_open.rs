@@ -12,12 +12,13 @@ use crate::texts;
 
 const SHOWN: usize = 12;
 
-pub fn quick_open(app: App) -> impl IntoView {
+/// With `line`, only for the number of a line, as Ctrl+G.
+pub fn quick_open(app: App, line: bool) -> impl IntoView {
     let typed = app.quick_open_text;
     let chosen = RwSignal::new(0usize);
     let found = Memo::new(move |_| {
         let text = typed.get();
-        let Some(root) = app.folder.get().filter(|_| !text.starts_with(':')) else {
+        let Some(root) = app.folder.get().filter(|_| !line && !text.starts_with(':')) else {
             return Vec::new();
         };
         app.all_files.with(|all| {
@@ -32,7 +33,8 @@ pub fn quick_open(app: App) -> impl IntoView {
         let text = typed.get_untracked();
         let path = found.get_untracked().get(index).cloned();
         app.close_overlay();
-        if let Some(line) = text.strip_prefix(':') {
+        let number = text.strip_prefix(':').or(line.then_some(text.as_str()));
+        if let Some(line) = number {
             if let (Some(tab), Ok(line)) = (app.active_tab(), line.trim().parse::<usize>()) {
                 app.go_to(&tab, line.saturating_sub(1), 0);
             }
@@ -41,8 +43,9 @@ pub fn quick_open(app: App) -> impl IntoView {
         }
     };
 
-    let input = field(app, TextInput::new(typed).placeholder(app.t(texts::QUICK_OPEN_HINT)))
-        .style(|s| s.width_full().height(36.0));
+    let hint = app.t(if line { texts::GO_TO_LINE } else { texts::QUICK_OPEN_HINT });
+    let input =
+        field(app, TextInput::new(typed).placeholder(hint)).style(|s| s.width_full().height(36.0));
     let id = input.view_id();
     Timer::next_frame(move || id.request_focus());
 
@@ -82,8 +85,9 @@ pub fn quick_open(app: App) -> impl IntoView {
         rows.collect::<Vec<_>>()
     });
     let none = Label::new(move || app.t(texts::NO_FILE_FOUND)).style(move |s| {
-        let quiet =
-            typed.with(|t| t.is_empty() || t.starts_with(':')) || !found.with(Vec::is_empty);
+        let quiet = line
+            || typed.with(|t| t.is_empty() || t.starts_with(':'))
+            || !found.with(Vec::is_empty);
         s.color(app.colours().muted).padding(8.0).apply_if(quiet, |s| s.hide())
     });
     let content = Stack::vertical()

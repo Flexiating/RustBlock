@@ -86,7 +86,8 @@ impl Snippet {
     }
 }
 
-const MAIN: &str = "\
+/// An empty program, for a file that has to have something in it.
+pub const MAIN: &str = "\
 #include <bits/stdc++.h>
 using namespace std;
 

@@ -342,6 +342,10 @@ fn opens_a_file_by_name_and_goes_to_a_line() {
     page.write(":3");
     page.key(NamedKey::Enter, Modifiers::empty());
     assert_eq!(tab.offset(), 4);
+    page.command("g");
+    page.write("2");
+    page.key(NamedKey::Enter, Modifiers::empty());
+    assert_eq!(tab.offset(), 2);
 }
 
 #[test]

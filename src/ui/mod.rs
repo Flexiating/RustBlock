@@ -256,7 +256,8 @@ fn editors(app: App) -> impl IntoView {
 fn overlay(app: App) -> impl IntoView {
     floem::views::Overlay::new().children(move || {
         let shown = app.overlay.get().map(|over| match over {
-            Overlay::QuickOpen => quick_open::quick_open(app).into_any(),
+            Overlay::QuickOpen => quick_open::quick_open(app, false).into_any(),
+            Overlay::GoToLine => quick_open::quick_open(app, true).into_any(),
             Overlay::FindInFiles => find_in_files::find_in_files(app).into_any(),
             Overlay::NewFile => new_file::new_file(app).into_any(),
             Overlay::Blanks(asked) => new_file::blanks(app, asked).into_any(),

@@ -11,6 +11,7 @@ use rustblock_core::process;
 use rustblock_core::run::{self, Task};
 use rustblock_core::samples::{FileNames, Partners, Sample};
 use rustblock_core::settings::Settings;
+use rustblock_core::snippets;
 use rustblock_core::stress::{self, Finding, Programs, TESTS, USUAL_TESTS};
 use rustblock_core::toolchain;
 use rustblock_core::{Language, console};
@@ -148,7 +149,12 @@ impl App {
                 self.t(texts::GEN_SMALL),
                 self.t(texts::GEN_TREE),
             ]),
-            Partner::Brute => self.settings.with_untracked(|s| s.default_code.cpp.clone()),
+            Partner::Brute => self
+                .settings
+                .with_untracked(|s| {
+                    Some(s.default_code.cpp.clone()).filter(|t| !t.trim().is_empty())
+                })
+                .unwrap_or_else(|| snippets::MAIN.into()),
         };
         self.close_overlay();
         let crlf = self.settings.with_untracked(|s| s.editing.line_ends.is_crlf());

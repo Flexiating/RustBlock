@@ -55,6 +55,8 @@ pub enum Panel {
 #[derive(Clone)]
 pub enum Overlay {
     QuickOpen,
+    /// Its field for the number of a line.
+    GoToLine,
     FindInFiles,
     NewFile,
     Blanks(Blanks),
@@ -954,8 +956,8 @@ impl App {
         self.focus_editor();
     }
 
-    fn quick_open(self, text: &str) {
-        self.quick_open_text.set(text.into());
+    fn quick_open(self) {
+        self.quick_open_text.set(String::new());
         self.overlay.set(Some(Overlay::QuickOpen));
         if let Some(root) = self.folder.get_untracked() {
             let sender = self.sender();
@@ -1022,8 +1024,11 @@ impl App {
             Command::CloseAll => self.close_all(),
             Command::NextTab => self.step_tab(true),
             Command::PreviousTab => self.step_tab(false),
-            Command::QuickOpen => self.quick_open(""),
-            Command::GoToLine => self.quick_open(":"),
+            Command::QuickOpen => self.quick_open(),
+            Command::GoToLine => {
+                self.quick_open_text.set(String::new());
+                self.overlay.set(Some(Overlay::GoToLine));
+            }
             Command::Brace => tab.iter().for_each(crate::editor::go_to_brace),
             Command::Bookmark => {
                 if let Some(tab) = &tab {
