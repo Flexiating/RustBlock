@@ -6,7 +6,7 @@ The plan is in [docs/design.md](docs/design.md).
 
 ## Install it
 
-- **Windows** 10 or later, 64-bit: open `RustBlock-<version>-windows.exe`. It needs no administrator rights and includes a C++ compiler and debugger. RustBlock is not signed, so Windows may show "Windows protected your PC": choose More info, then Run anyway.
+- **Windows** 10 or later, 64-bit: open `RustBlock-<version>-windows.exe`. It needs no administrator rights and includes a C++ compiler and debugger. RustBlock is not signed yet (see [Code signing policy](#code-signing-policy)), so Windows may show "Windows protected your PC": choose More info, then Run anyway.
 - **Mac** with macOS 11 or later, Apple or Intel: open the `.dmg` and drag RustBlock to Applications. The first time, macOS refuses to open it: go to System Settings > Privacy & Security and choose Open Anyway. C++ needs Apple's command line tools, which RustBlock offers to install.
 
 Python is not included. How the installers are made is in [docs/packaging.md](docs/packaging.md).
@@ -45,6 +45,18 @@ You can also give it files or a folder to open: `cargo run --release -- bai1.cpp
 | Graph editor | Tools menu | Tools menu |
 | Show the logs, the management | F2, Shift+F2 | F2, Shift+F2 |
 | Settings | Ctrl+, | Cmd+, |
+
+## Code signing policy
+
+The Windows installers are not signed yet. RustBlock is preparing an application to [SignPath Foundation](https://signpath.org), which signs open source programs for free. If it is accepted, this will apply to signed releases: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers:** [Flexiating](https://github.com/Flexiating)
+- **Approvers:** [Flexiating](https://github.com/Flexiating), who approves each release by hand
+- **What gets signed:** only installers that [GitHub Actions](.github/workflows/windows-installer.yml) built from this repository. The GCC and GDB inside come unchanged from MSYS2.
+- **Privacy:** this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. RustBlock has no accounts, no usage tracking and no automatic updates. Programs that you write and run in it can use the network as they like.
+- **Removing it:** Windows Settings > Apps > RustBlock. Your code and settings stay.
+
+Report a signed file that looks wrong in [Issues](https://github.com/Flexiating/RustBlock/issues).
 
 ## Licence and credits
 
