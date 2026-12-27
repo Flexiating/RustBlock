@@ -25,6 +25,7 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey ProductName "${APP}"
 VIAddVersionKey FileDescription "${APP}"
 VIAddVersionKey FileVersion "${VERSION}"
+VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey LegalCopyright "GPL 3"
 VIAddVersionKey CompanyName "Minhfxb CP"
 

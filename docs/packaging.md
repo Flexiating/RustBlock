@@ -10,6 +10,21 @@ What each needs is at the top of its script. The version comes from `Cargo.toml`
 
 **False virus alarms.** An unsigned program that few people have started is judged by guesses, and two scanners on VirusTotal took 0.2.0 for malware (`Wacatac.C!ml` of Microsoft; `ml` stands for machine learning). What the build does about it: the program and the installer say who made them and which version they are (`build.rs`, `installer.nsi`), the manifest `assets/app-icon/rustblock.manifest` says that no administrator rights are asked for, and nothing is packed. Before a release, scan the installer with an up-to-date Windows Defender. To check that a program came from this source, build its commit again with the same Rust: only the time, the checksum, the build folder and the order of the import table may differ. Only a signature gives the program a known publisher.
 
+## The Windows installer from GitHub
+
+[`windows-installer.yml`](../.github/workflows/windows-installer.yml) runs `packaging/windows/build.sh` on GitHub's computers: for every tag `v…`, for pull requests that change the packaging or the dependencies, and by hand (Actions > Windows installer > Run workflow). It takes about ten minutes. The installer is at the bottom of the page of that run, in `windows-installer-unsigned.zip`, and the checksum is on the same page. A tag that differs from the version in `Cargo.toml` fails.
+
+For a release, publish the installer of the tag's run, not one that was built on someone's computer, and put a link to the [code signing policy](../README.md#code-signing-policy) in the release notes: SignPath wants that term on the download page too. The workflow does not make the release, and the `.dmg` is still built on a Mac.
+
+## Signing with SignPath
+
+Not set up. [SignPath Foundation](https://signpath.org/terms.html) decides about the application first, then gives the organization ID and the names that the workflow needs. What it asks for and RustBlock has: an open source licence, a build from this repository, the policy in the README, an uninstaller, and the same product name and version in every file. After it accepts:
+
+1. The formats that SignPath [can look into](https://docs.signpath.io/artifact-configuration/reference) don't include NSIS installers. So sign `RustBlock.exe` and the uninstaller first, then make the installer around them and sign that. NSIS gives out the uninstaller with `!uninstfinalize`.
+2. Keep the API token as a secret of the repository, `SIGNPATH_API_TOKEN`, never in a file.
+3. GCC and GDB keep the state they have in MSYS2. Never sign them with our certificate.
+4. Remove "not signed yet" from the README.
+
 ## The C++ compiler for Windows
 
 `packaging/windows/compiler.txt` lists the MSYS2 packages (UCRT64) with their checksums, and `compiler.py` keeps only what compiling and debugging one C++ file needs: about 350 MB of 840 MB.
