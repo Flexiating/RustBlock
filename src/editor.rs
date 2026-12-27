@@ -4,7 +4,6 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use floem::kurbo::{BezPath, Circle, Point, Rect};
 use floem::prelude::*;
@@ -36,16 +35,13 @@ use rustblock_core::search;
 use rustblock_core::settings::Settings;
 
 use crate::app::App;
+use crate::caret::{self, calm_cursor};
 use crate::commands;
 use crate::tab::{Tab, TabData, caret, same_start};
 use crate::theme::Palette;
 use crate::typist::{Suggester, Typist};
 
 pub const CODE_FONT: &str = "IBM Plex Mono";
-
-/// The cursor stops blinking this long after it last moved. Without a graphics card, every blink
-/// draws the whole window again.
-const BLINK: Duration = Duration::from_secs(5);
 
 /// Colours the code and draws the marks of a tab.
 struct CodeStyle {
@@ -92,6 +88,11 @@ impl Styling for CodeStyle {
 
     fn tab_width(&self, _: EditorId, _: usize) -> usize {
         self.tab_size
+    }
+
+    /// `caret` draws it.
+    fn paint_caret(&self, _: EditorId, _: usize) -> bool {
+        false
     }
 
     fn apply_attr_styles(
@@ -307,25 +308,6 @@ fn brackets(tab: &Tab, offset: usize) -> Vec<usize> {
         .unwrap_or_default()
 }
 
-/// Stops the blinking of `ed`'s cursor when nothing was typed for a while.
-pub fn calm_cursor(ed: &Editor, blinks: impl Fn() -> bool + 'static) {
-    let info = ed.cursor_info.clone();
-    let cursor = ed.cursor;
-    let focused = ed.editor_view_focused;
-    let waiting: RwSignal<Option<Timer>> = RwSignal::new(None);
-    Effect::new(move |_| {
-        cursor.track();
-        focused.track();
-        let info = info.clone();
-        let after = if blinks() { BLINK } else { Duration::from_millis(1) };
-        // Dropping the timer from before cancels it.
-        waiting.set(Some(Timer::after(after, move || {
-            info.blink_timer.set(None);
-            info.hidden.set(false);
-        })));
-    });
-}
-
 /// The font that was chosen, then the ones that are always there.
 pub fn code_fonts(chosen: &str) -> Vec<FamilyOwned> {
     let chosen = Some(chosen.trim()).filter(|name| !name.is_empty());
@@ -435,11 +417,11 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         }
         done
     })
-    .use_doc(Rc::new(CodeDocument {
-        doc: tab.doc.clone(),
-        typist,
-        suggester: suggester.clone(),
-    }));
+    .use_doc(Rc::new(CodeDocument { doc: tab.doc.clone(), typist, suggester: suggester.clone() }))
+    .with_editor_mut(|ed| {
+        ed.cursor_info.blink_interval =
+            Rc::new(move || app.settings.with_untracked(|s| s.editing.caret_period));
+    });
     // `margin` has the line numbers.
     let look_tab = tab.clone();
     let editor = look(editor, app, WrapMethod::None).editor_style(move |s| {
@@ -451,6 +433,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         s.hide_gutter(true)
             .wrap_method(if editing.word_wrap { WrapMethod::EditorWidth } else { WrapMethod::None })
             .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
+            .scroll_beyond_last_line(editing.scroll_past_end)
             .indent_guide(editing.guides)
             .indent_guide_color(c.muted.multiply_alpha(0.35))
             .visible_whitespace(c.muted.multiply_alpha(0.6))
@@ -493,8 +476,9 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     Effect::new(move |_| {
         mark_tab.edits.track();
         let offset = ed.cursor.with(Cursor::offset);
-        let found = brackets(&mark_tab, offset);
-        let wanted = app.settings.with(|s| s.editing.highlight_word);
+        let (wanted, braces) =
+            app.settings.with(|s| (s.editing.highlight_word, s.editing.highlight_braces));
+        let found = if braces { brackets(&mark_tab, offset) } else { Vec::new() };
         let chosen = ed.cursor.with(|cursor| cursor.regions_iter().next());
         let same = match chosen.filter(|(start, end, _)| wanted && start != end) {
             Some((start, end, _)) => {
@@ -530,6 +514,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
     let list = suggester.view(&list_ed);
     let right = right_margin(app, &list_ed);
+    let caret = caret::caret(app, &list_ed);
     let asked = tab.asked;
     Effect::new(move |_| {
         if asked.get() > 0 {
@@ -537,7 +522,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         }
     });
     let editor = Stack::horizontal()
-        .children((editor, right, list))
+        .children((editor, right, caret, list))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     Stack::horizontal()
         .children((strip, editor))
@@ -755,7 +740,7 @@ pub fn small_editor(
     calm_cursor(&ed, move || app.settings.with(|s| s.editing.caret_blinks));
     let style_ed = ed.clone();
     Effect::new(move |_| {
-        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size)));
+        style_ed.update_styling(plain_style(app.settings.with(|s| s.font_size.saturating_sub(1))));
     });
     if let Some(doc) = ed.doc().text_document() {
         // An update does not always say from which editor it is: pasting doesn't.
@@ -768,11 +753,11 @@ pub fn small_editor(
     })
 }
 
-/// Text without colours, a little smaller than the code.
+/// Text without colours.
 pub fn plain_style(font_size: usize) -> Rc<dyn Styling> {
     Rc::new(
         SimpleStylingBuilder::default()
-            .font_size(font_size.saturating_sub(1))
+            .font_size(font_size)
             .font_family(vec![FamilyOwned::Name(CODE_FONT.into()), FamilyOwned::Monospace])
             .build(),
     )

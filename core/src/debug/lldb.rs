@@ -80,8 +80,9 @@ impl Backend for Lldb {
             return Err(error);
         }
         self.set_breakpoints(link, lines)?;
-        // An exception that is caught is no reason to stop.
-        self.ask(link, "setExceptionBreakpoints", &json!({ "filters": [] }))?;
+        // An exception that is caught is no reason to stop, unless the student wants that.
+        let filters: &[&str] = if task.options.catch_exceptions { &["cpp_throw"] } else { &[] };
+        self.ask(link, "setExceptionBreakpoints", &json!({ "filters": filters }))?;
         if task.stop_at_main {
             self.at_main = true;
             let main = json!({ "breakpoints": [{ "name": "main" }] });
@@ -173,7 +174,9 @@ impl Backend for Lldb {
             }
             "stopped" => {
                 self.thread = body["threadId"].as_u64().unwrap_or(self.thread);
-                let crash = (body["reason"] == "exception").then(|| {
+                // One that is thrown may still be caught.
+                let thrown = body["description"].as_str().is_some_and(|d| d.contains("C++ Throw"));
+                let crash = (body["reason"] == "exception" && !thrown).then(|| {
                     let text = |key: &str| body[key].as_str().unwrap_or("");
                     crash_of(&format!("{} {}", text("description"), text("text")))
                 });

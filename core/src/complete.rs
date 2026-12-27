@@ -7,6 +7,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::Language;
+use crate::headers;
 use crate::highlight::{CPP_KEYWORDS, CPP_TYPES, PYTHON_KEYWORDS, PYTHON_TYPES};
 
 /// The switches of Code::Blocks' code completion.
@@ -17,11 +18,13 @@ pub struct Completion {
     /// The list opens by itself after this many letters.
     pub letters: usize,
     pub case_sensitive: bool,
+    /// Ctrl+Space puts the only name that fits in at once.
+    pub single: bool,
 }
 
 impl Default for Completion {
     fn default() -> Self {
-        Self { on: true, letters: 2, case_sensitive: false }
+        Self { on: true, letters: 2, case_sensitive: false, single: false }
     }
 }
 
@@ -36,6 +39,8 @@ pub enum Sort {
     Type,
     Macro,
     Keyword,
+    /// A library, after `#include <`.
+    Header,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -696,6 +701,9 @@ pub fn suggest(
 ) -> Option<Suggestions> {
     if language == Language::Other || !(settings.on || asked) {
         return None;
+    }
+    if language == Language::Cpp && headers::start(text, at).is_some() {
+        return headers::suggest(text, at);
     }
     let start = text[..at]
         .rfind(|c| !is_letter(c))

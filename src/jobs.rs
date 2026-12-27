@@ -17,7 +17,7 @@ use rustblock_core::debug::{self, Debugger};
 use rustblock_core::diagnostics::{self, Diagnostic, Severity, column_to_byte};
 use rustblock_core::run::{self, Crash, Ending, Event, Running, Task};
 use rustblock_core::samples::{self, FileNames, Outcome, Sample, TemporaryFolder, Verdict};
-use rustblock_core::settings::Settings;
+use rustblock_core::settings::{Debugging, Settings};
 use rustblock_core::toolchain::{self, Compiler, DebugTool, Family};
 use rustblock_core::{Language, process};
 
@@ -439,6 +439,7 @@ impl App {
                     run_to: *to,
                     watches: self.debug.watches.get_untracked(),
                     code: tab.text().to_string(),
+                    options: self.settings.with_untracked(|s| s.debugging.clone()),
                 })
             }
         }
@@ -494,7 +495,9 @@ impl App {
                 let failed = built.program.is_none();
                 let source = jobs.source.get_untracked().unwrap_or_default();
                 let name = source.file_name().unwrap_or_default().to_string_lossy();
-                jobs.build_log.set(build_log::lines(&built, &name, compiler_name(compiler)));
+                let logging = self.settings.with_untracked(|s| s.compiler.logging);
+                let name_now = compiler_name(compiler);
+                jobs.build_log.set(build_log::lines(&built, &name, name_now, logging));
                 // An error that could not be read is only in the log.
                 if failed && built.diagnostics.iter().any(|d| d.severity == Severity::Error) {
                     self.show_build(Panel::Messages);
@@ -896,6 +899,7 @@ struct Plan {
     run_to: Option<usize>,
     watches: Vec<String>,
     code: String,
+    options: Debugging,
 }
 
 impl Plan {
@@ -920,6 +924,7 @@ impl Plan {
             run_to: self.run_to,
             watches: self.watches,
             code: self.code,
+            options: self.options,
             cache: cache.into(),
         };
         if let Some(sample) = self.sample {

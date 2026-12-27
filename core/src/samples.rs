@@ -65,6 +65,18 @@ pub struct Samples {
     /// Whether the program uses files. The names stay when that is switched off.
     pub use_files: bool,
     pub names: Option<FileNames>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stress: Option<Partners>,
+}
+
+/// The other two programs of a stress test, see [`crate::stress`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Partners {
+    pub generator: Option<PathBuf>,
+    /// A slow program whose answers are right.
+    pub brute: Option<PathBuf>,
+    pub tests: u32,
 }
 
 /// `.rustblock/bai1.cpp.json` for `bai1.cpp`.
@@ -225,7 +237,40 @@ pub fn run(
     cache: &Path,
     stopper: &Stopper,
 ) -> Outcome {
-    try_run(task, sample, names, limit, first, cache, stopper).unwrap_or_else(|error| {
+    let way = match names {
+        None => Way { file: None, typed: true, outputs: &[], must_write: false },
+        Some(names) => Way {
+            file: Some(&names.input),
+            typed: false,
+            outputs: std::slice::from_ref(&names.output),
+            must_write: true,
+        },
+    };
+    run_in_way(task, sample, &way, limit, first, cache, stopper)
+}
+
+/// How a program gets its input, and where its output is.
+pub(crate) struct Way<'a> {
+    /// Its input is in the file of this name.
+    pub file: Option<&'a str>,
+    /// Its input is typed.
+    pub typed: bool,
+    /// The first of these files that is there afterwards is its output.
+    pub outputs: &'a [String],
+    /// Else what it printed counts when none of them is there.
+    pub must_write: bool,
+}
+
+pub(crate) fn run_in_way(
+    task: &Task,
+    sample: &Sample,
+    way: &Way,
+    limit: Duration,
+    first: bool,
+    cache: &Path,
+    stopper: &Stopper,
+) -> Outcome {
+    try_run(task, sample, way, limit, first, cache, stopper).unwrap_or_else(|error| {
         let stopped = error.kind() == io::ErrorKind::Interrupted;
         Outcome {
             verdict: if stopped { Verdict::Stopped } else { Verdict::Failed(error.to_string()) },
@@ -239,7 +284,7 @@ pub fn run(
 fn try_run(
     task: &Task,
     sample: &Sample,
-    names: Option<&FileNames>,
+    way: &Way,
     limit: Duration,
     first: bool,
     cache: &Path,
@@ -248,9 +293,11 @@ fn try_run(
     let folder = TemporaryFolder::new(cache)?;
     // Not in the folder where the program runs: it could be a name that the program uses.
     let typed = TemporaryFolder::new(cache)?;
-    lay_out(folder.path(), sample, names)?;
+    if let Some(name) = way.file {
+        std::fs::write(folder.path().join(name), with_line_end(&sample.input))?;
+    }
     let input = typed.path().join("input");
-    let text = if names.is_some() { String::new() } else { with_line_end(&sample.input) };
+    let text = if way.typed { with_line_end(&sample.input) } else { String::new() };
     std::fs::write(&input, text)?;
 
     let mut command = process::command(&task.program);
@@ -309,18 +356,18 @@ fn try_run(
     let mut output = printed;
     let mut missing = None;
     let mut cut = cut;
-    if let Some(names) = names {
-        match std::fs::File::open(folder.path().join(&names.output)) {
-            Ok(file) => {
-                output.clear();
-                file.take(MAX_OUTPUT as u64 + 1).read_to_end(&mut output)?;
-                cut = output.len() > MAX_OUTPUT;
-                output.truncate(MAX_OUTPUT);
-            }
-            // What it printed instead stays, to see that it did not use the file.
-            Err(_) => missing = Some(names.output.clone()),
-        }
+    let mut files =
+        way.outputs.iter().filter_map(|name| std::fs::File::open(folder.path().join(name)).ok());
+    if let Some(file) = files.next() {
+        output.clear();
+        file.take(MAX_OUTPUT as u64 + 1).read_to_end(&mut output)?;
+        cut = output.len() > MAX_OUTPUT;
+        output.truncate(MAX_OUTPUT);
+    } else if way.must_write {
+        // What it printed instead stays, to see that it did not use the file.
+        missing = way.outputs.first().cloned();
     }
+    drop(files);
     let output = String::from_utf8_lossy(&output).into_owned();
     let verdict = if let Some(verdict) = killed {
         verdict
@@ -457,6 +504,7 @@ mod tests {
             tests: vec![Sample { input: "1\n".into(), answer: "số".into() }],
             use_files: true,
             names: Some(FileNames::of(&source)),
+            stress: Some(Partners { tests: 7, ..Partners::default() }),
         };
         samples.save(&source).unwrap();
         assert_eq!(Samples::load(&source), samples);

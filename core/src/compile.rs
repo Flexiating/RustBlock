@@ -63,7 +63,15 @@ pub fn arguments(
     let chosen = FLAGS.iter().map(|(flag, _)| *flag);
     let chosen = chosen.filter(|flag| settings.has(flag) && has_flag(system, flag));
     all.extend(chosen.map(OsString::from));
+    if settings.max_errors > 0 {
+        let flag = match compiler.family {
+            Family::Gcc => "-fmax-errors",
+            Family::Clang => "-ferror-limit",
+        };
+        all.push(format!("{flag}={}", settings.max_errors).into());
+    }
     all.extend(settings.define_arguments());
+    all.extend(settings.include_arguments());
     all.extend(settings.extra_arguments());
     match system {
         System::Windows => all.push(format!("-Wl,--stack,{}", settings.stack_bytes()).into()),
@@ -401,7 +409,7 @@ fn fnv(parts: &[&[u8]]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Optimisation;
+    use crate::settings::{Logging, Optimisation};
     use crate::toolchain;
 
     fn gcc(major: u32) -> Compiler {
@@ -448,13 +456,18 @@ mod tests {
             extra: "-march=native".into(),
             defines: "LOCAL".into(),
             linker: "-lm".into(),
+            include_folders: "../lib".into(),
+            library_folders: "../bin".into(),
+            max_errors: 5,
+            logging: Logging::default(),
             compiler: None,
         };
         assert_eq!(
             shown(&all, &gcc(8), System::Windows),
-            "g++ -std=c++2a -Ofast -Wextra -Wshadow -Wfatal-errors -static -DLOCAL -march=native -Wl,--stack,268435456 \"bài 1.cpp\" -lm -o p"
+            "g++ -std=c++2a -Ofast -Wextra -Wshadow -Wfatal-errors -static -fmax-errors=5 -DLOCAL -I../lib -march=native -Wl,--stack,268435456 \"bài 1.cpp\" -L../bin -lm -o p"
         );
         assert!(!shown(&all, &clang, System::Mac).contains("-static"));
+        assert!(shown(&all, &clang, System::Mac).contains("-ferror-limit=5"));
     }
 
     #[test]

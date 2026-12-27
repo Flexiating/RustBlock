@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use floem::prelude::*;
-use rustblock_core::samples::{FileNames, Outcome, Sample, Samples, Verdict};
+use rustblock_core::samples::{FileNames, Outcome, Partners, Sample, Samples, Verdict};
 
 use crate::app::{App, Dialog};
 use crate::tab::{Tab, TabId};
@@ -46,6 +46,8 @@ pub struct Tests {
     pub use_files: RwSignal<bool>,
     pub input_name: RwSignal<String>,
     pub output_name: RwSignal<String>,
+    /// The programs of the last stress test.
+    pub partners: RefCell<Option<Partners>>,
     next: Cell<u64>,
     /// What is on the disk.
     saved: RefCell<Samples>,
@@ -61,6 +63,7 @@ impl Tests {
             use_files: RwSignal::new(false),
             input_name: RwSignal::new(String::new()),
             output_name: RwSignal::new(String::new()),
+            partners: RefCell::default(),
             next: Cell::new(1),
             saved: RefCell::default(),
             waits: Cell::new(false),
@@ -78,6 +81,7 @@ impl Tests {
         self.input_name.set(names.input);
         self.output_name.set(names.output);
         self.use_files.set(samples.use_files);
+        self.partners.borrow_mut().clone_from(&samples.stress);
         self.list.set(samples.tests.iter().map(|sample| self.test(sample)).collect());
     }
 
@@ -128,6 +132,7 @@ impl Tests {
             tests: self.list.get_untracked().into_iter().map(Test::sample).collect(),
             use_files: self.use_files.get_untracked(),
             names: names.filter(|names| usual.as_ref() != Some(names)),
+            stress: self.partners.borrow().clone(),
         }
     }
 

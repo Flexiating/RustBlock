@@ -52,6 +52,8 @@ pub struct Editing {
     pub caret_line: bool,
     /// Marks the other places of a word that is chosen.
     pub highlight_word: bool,
+    /// Marks the bracket at the caret and its partner.
+    pub highlight_braces: bool,
     /// The Home key goes to the first column, not to the first letter.
     pub simple_home: bool,
     pub spaces: Spaces,
@@ -59,10 +61,18 @@ pub struct Editing {
     pub right_margin_column: usize,
     pub click_breakpoints: bool,
     pub caret_blinks: bool,
+    /// How long it is shown, then hidden, in milliseconds.
+    pub caret_period: u64,
+    /// In pixels.
+    pub caret_width: usize,
+    /// It glides to its next place while typing.
+    pub caret_glides: bool,
+    /// The last line can be scrolled up to the top.
+    pub scroll_past_end: bool,
 }
 
 impl Default for Editing {
-    /// Those of Code::Blocks, except for the line of the caret, which it does not mark.
+    /// Those of Code::Blocks, except for the caret and its line, and long lines, which it cuts off.
     fn default() -> Self {
         Self {
             font: String::new(),
@@ -73,16 +83,21 @@ impl Default for Editing {
             final_newline: true,
             line_ends: LineEnds::default(),
             guides: false,
-            word_wrap: false,
+            word_wrap: true,
             line_numbers: true,
             caret_line: true,
             highlight_word: true,
+            highlight_braces: true,
             simple_home: false,
             spaces: Spaces::default(),
             right_margin: false,
             right_margin_column: 80,
             click_breakpoints: true,
             caret_blinks: true,
+            caret_period: 500,
+            caret_width: 2,
+            caret_glides: true,
+            scroll_past_end: true,
         }
     }
 }
@@ -106,11 +121,17 @@ impl Indent {
 impl Editing {
     pub const TAB_SIZE: RangeInclusive<usize> = 1..=8;
     pub const COLUMN: RangeInclusive<usize> = 1..=400;
+    pub const CARET_PERIOD: RangeInclusive<u64> = 100..=1000;
+    pub const CARET_WIDTH: RangeInclusive<usize> = 1..=3;
 
     pub fn tidy(&mut self) {
         self.tab_size = self.tab_size.clamp(*Self::TAB_SIZE.start(), *Self::TAB_SIZE.end());
         self.right_margin_column =
             self.right_margin_column.clamp(*Self::COLUMN.start(), *Self::COLUMN.end());
+        self.caret_period =
+            self.caret_period.clamp(*Self::CARET_PERIOD.start(), *Self::CARET_PERIOD.end());
+        self.caret_width =
+            self.caret_width.clamp(*Self::CARET_WIDTH.start(), *Self::CARET_WIDTH.end());
     }
 
     pub fn indent(&self, lines: impl Iterator<Item = impl AsRef<str>>) -> Indent {

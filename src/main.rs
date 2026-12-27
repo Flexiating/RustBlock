@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod caret;
 mod commands;
 mod debug;
 mod editor;

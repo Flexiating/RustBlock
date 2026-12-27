@@ -19,6 +19,7 @@ use crate::compile::DEBUG_NAME;
 use crate::process;
 use crate::run::{Crash, Ending, Life, Running};
 use crate::samples::TemporaryFolder;
+use crate::settings::Debugging;
 use crate::terminal::Terminal;
 use crate::toolchain::DebugTool;
 use pipes::{Direction, Pipe};
@@ -58,6 +59,7 @@ pub struct Task {
     pub watches: Vec<String>,
     /// The code, to leave out variables that are declared further down.
     pub code: String,
+    pub options: Debugging,
     pub cache: PathBuf,
 }
 
@@ -555,7 +557,10 @@ impl Session<'_> {
                             }
                             let places = self.backend.places(&mut self.link)?;
                             let own = places.iter().position(is_own);
-                            if crash.is_none() && own != Some(0) && detours < 200 {
+                            // The student wants to see where, although it is in the library.
+                            let thrown = self.task.options.catch_exceptions
+                                && places.first().is_some_and(|p| p.function == "__cxa_throw");
+                            if crash.is_none() && own != Some(0) && !thrown && detours < 200 {
                                 // In the library, or in what called `main`.
                                 detours += 1;
                                 let way = if own.is_some() { Go::Out } else { Go::Continue };
@@ -564,7 +569,12 @@ impl Session<'_> {
                                 }
                                 continue;
                             }
-                            if crash.is_none() && detours > 0 && last == Go::Into && detours < 200 {
+                            if crash.is_none()
+                                && !thrown
+                                && detours > 0
+                                && last == Go::Into
+                                && detours < 200
+                            {
                                 // Back from the library: on to a function of the student's, or the
                                 // next line.
                                 detours += 1;

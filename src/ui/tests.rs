@@ -1407,3 +1407,59 @@ fn a_click_beside_a_wrapped_line_finds_it() {
     let text = tab.text();
     assert_eq!(Effect::untrack(|| tab.breakpoint_lines(&text)), [1]);
 }
+
+#[test]
+fn a_library_is_put_in_after_include() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    let none = Modifiers::empty();
+    page.write("#include <vec");
+    page.key(NamedKey::Enter, none);
+    assert_eq!(tab.text().to_string(), "#include <vector>");
+    page.key(NamedKey::Enter, none);
+    page.write("#include <bits/s");
+    page.key(NamedKey::Tab, none);
+    assert_eq!(tab.text().to_string(), "#include <vector>\n#include <bits/stdc++.h>");
+    // Also for a name that is written out, and before a bracket that is there.
+    page.key(NamedKey::Enter, none);
+    page.write("#include <map");
+    page.key(NamedKey::Enter, none);
+    assert!(tab.text().to_string().ends_with("\n#include <map>"));
+    page.key(NamedKey::Enter, none);
+    page.write("#include <>");
+    page.key(NamedKey::ArrowLeft, none);
+    page.write("queu");
+    page.key(NamedKey::Enter, none);
+    assert!(tab.text().to_string().ends_with("\n#include <queue>"));
+    // Not where it is only smaller than something.
+    page.key(NamedKey::Enter, none);
+    page.write("a <q");
+    page.key(NamedKey::Enter, none);
+    assert!(tab.text().to_string().ends_with("\na <q\n"));
+}
+
+#[test]
+fn a_long_line_goes_on_in_the_next_row() {
+    let (mut page, tab) = Page::with("a.cpp", "");
+    let ed = tab.editor.get_untracked().unwrap();
+    page.write(&format!("//{}", " x".repeat(200)));
+    assert!(ed.last_vline().get() > 1);
+    // The cursor stays in view, without going to the right.
+    assert_eq!(ed.viewport.get_untracked().x0, 0.0);
+    // Also a name that has no space to break at.
+    page.write(&"y".repeat(400));
+    assert!(ed.last_vline().get() > 4);
+    page.app.change_settings(|s| s.editing.word_wrap = false);
+    page.step();
+    assert_eq!(ed.last_vline().get(), 0);
+}
+
+#[test]
+fn the_only_name_is_put_in_at_once() {
+    let (mut page, tab) = Page::with("a.cpp", "int distance_to_end;\n");
+    page.app.change_settings(|s| s.completion.single = true);
+    tab.select(21..21);
+    page.write("distance_");
+    page.app.run(Command::Complete);
+    page.step();
+    assert!(tab.text().to_string().ends_with("\ndistance_to_end"));
+}

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use super::*;
 use crate::compile::{self, Stopper};
-use crate::settings::CompilerSettings;
+use crate::settings::{CompilerSettings, Debugging};
 use crate::toolchain;
 
 const CODE: &str = r#"#include <bits/stdc++.h>
@@ -48,6 +48,16 @@ fn tools() -> Vec<DebugTool> {
 
 impl Bench {
     fn new(tool: &DebugTool, code: &str, input: Option<&str>, lines: &[usize]) -> Self {
+        Self::with(tool, code, input, lines, &Debugging::default())
+    }
+
+    fn with(
+        tool: &DebugTool,
+        code: &str,
+        input: Option<&str>,
+        lines: &[usize],
+        options: &Debugging,
+    ) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let work = folder.path().join("Bài tập số 1");
         std::fs::create_dir(&work).unwrap();
@@ -76,6 +86,7 @@ impl Bench {
             run_to: None,
             watches: vec!["n + 1".into()],
             code: code.into(),
+            options: options.clone(),
             cache,
         };
         let (sender, events) = channel();
@@ -315,5 +326,23 @@ fn shows_where_a_division_by_zero_happened() {
         bench.debugger.send(Command::Go(Go::Continue));
         let end = bench.next();
         assert!(matches!(end, Event::Ended(Ending::Crashed(crash, _), _) if crash == wanted));
+    }
+}
+
+#[test]
+fn stops_where_an_exception_is_thrown() {
+    let code = "#include <vector>\n#include <cstdio>\nint main() {\n    std::vector<int> v(3);\n    try {\n        v.at(9);\n    } catch (...) {\n    }\n    puts(\"on\");\n    return 0;\n}\n";
+    let options = Debugging {
+        catch_exceptions: true,
+        commands: "nonsense\n\nset print elements 7".into(),
+        ..Debugging::default()
+    };
+    for tool in tools() {
+        let bench = Bench::with(&tool, code, Some(""), &[9], &options);
+        assert_eq!(line(&bench.pause()), 6, "{tool:?}");
+        assert_eq!(line(&bench.go(Go::Continue)), 9, "{tool:?}");
+        // Without the setting, one that is caught does not stop it.
+        let bench = Bench::new(&tool, code, Some(""), &[9]);
+        assert_eq!(line(&bench.pause()), 9, "{tool:?}");
     }
 }

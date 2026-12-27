@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::compile::Built;
 use crate::diagnostics::Severity;
 use crate::run::Ending;
+use crate::settings::Logging;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -20,7 +21,7 @@ pub struct Line {
 }
 
 /// What a build says about the file `name`.
-pub fn lines(built: &Built, name: &str, compiler: &str) -> Vec<Line> {
+pub fn lines(built: &Built, name: &str, compiler: &str, logging: Logging) -> Vec<Line> {
     let mut all = Vec::new();
     let mut add = |text: String, kind| all.push(Line { text, kind });
     add(
@@ -33,7 +34,11 @@ pub fn lines(built: &Built, name: &str, compiler: &str) -> Vec<Line> {
     if built.reused {
         add("Target is up to date.".into(), Kind::Plain);
     } else {
-        add(built.command.clone(), Kind::Plain);
+        let task = match logging {
+            Logging::FullCommand => built.command.clone(),
+            Logging::TaskDescription => format!("Compiling: {name}"),
+        };
+        add(task, Kind::Plain);
         for line in built.log.trim_end().lines() {
             let bad = line.contains(" error: ") || line.starts_with("error: ");
             add(line.into(), if bad { Kind::Bad } else { Kind::Plain });
@@ -75,7 +80,8 @@ mod tests {
     }
 
     fn shown(built: &Built) -> Vec<(String, Kind)> {
-        lines(built, "a.cpp", "GNU GCC Compiler").into_iter().map(|l| (l.text, l.kind)).collect()
+        let all = lines(built, "a.cpp", "GNU GCC Compiler", Logging::FullCommand);
+        all.into_iter().map(|l| (l.text, l.kind)).collect()
     }
 
     #[test]
@@ -113,6 +119,12 @@ mod tests {
                 ("1 error(s), 1 warning(s) (0 minute(s), 1 second(s))".to_string(), Kind::Bad),
             ]
         );
+    }
+
+    #[test]
+    fn the_command_can_be_left_out() {
+        let all = lines(&built("", 0), "a.cpp", "GCC", Logging::TaskDescription);
+        assert_eq!(all[1].text, "Compiling: a.cpp");
     }
 
     #[test]

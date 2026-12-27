@@ -13,8 +13,8 @@ use rustblock_core::compile::{self, System};
 use rustblock_core::complete::Completion;
 use rustblock_core::editing::{Editing, LineEnds, Spaces};
 use rustblock_core::settings::{
-    CompilerSettings, Environment, FLAGS, FlagKind, Optimisation, Settings, Standard, UiLanguage,
-    has_flag,
+    CompilerSettings, Environment, FLAGS, FlagKind, Logging, Optimisation, Settings, Standard,
+    UiLanguage, has_flag,
 };
 use rustblock_core::toolchain::{Compiler, Family};
 
@@ -27,7 +27,7 @@ use super::widgets::{
 };
 use super::{LOGO_SMALL, icons};
 use crate::app::{App, Section};
-use crate::editor::{CODE_FONT, font_names};
+use crate::editor::{CODE_FONT, font_names, small_editor};
 use crate::jobs::compiler_name;
 use crate::texts::{self, Text, fill};
 
@@ -38,7 +38,9 @@ enum Tab {
     Other,
     Defines,
     Linker,
+    Search,
     Toolchain,
+    More,
 }
 
 /// The tabs of the editor's page.
@@ -213,8 +215,20 @@ fn environment(app: App) -> impl IntoView {
         move || app.draft.with(|s| s.language),
         move |v| app.draft.update(|s| s.language = v),
     );
-    let look = Stack::vertical()
-        .children((row(app, texts::SET_LANGUAGE, language), row(app, texts::SET_THEME, light)));
+    let log_size = stepper(
+        app,
+        |s| s.environment.log_font_size.to_string(),
+        |s, by| {
+            let (least, most) = Environment::LOG_FONT_SIZE.into_inner();
+            let size = &mut s.environment.log_font_size;
+            *size = size.saturating_add_signed(by).clamp(least, most);
+        },
+    );
+    let look = Stack::vertical().children((
+        row(app, texts::SET_LANGUAGE, language),
+        row(app, texts::SET_THEME, light),
+        row(app, texts::V_LOG_SIZE, log_size),
+    ));
     let start = Stack::vertical().children((help(
         app,
         (texts::V_REOPEN, texts::H_REOPEN),
@@ -410,6 +424,12 @@ fn general(app: App) -> impl IntoView {
             |s| s.editing.simple_home,
             |s, on| s.editing.simple_home = on,
         ),
+        help(
+            app,
+            (texts::E_PAST_END, texts::H_PAST_END),
+            |s| s.editing.scroll_past_end,
+            |s, on| s.editing.scroll_past_end = on,
+        ),
         line(app, texts::E_SPACES, spaces),
     ));
     let indent = Stack::vertical().children((
@@ -482,6 +502,12 @@ fn completion(app: App) -> impl IntoView {
             |s| s.completion.case_sensitive,
             |s, on| s.completion.case_sensitive = on,
         ),
+        help(
+            app,
+            (texts::E_SINGLE, texts::H_SINGLE),
+            |s| s.completion.single,
+            |s, on| s.completion.single = on,
+        ),
         line(app, texts::E_LETTERS, letters),
     )),))
 }
@@ -520,7 +546,31 @@ fn margins(app: App) -> impl IntoView {
         ),
         row(app, texts::E_COLUMN, column),
     ));
+    let period = stepper(
+        app,
+        |s| s.editing.caret_period.to_string(),
+        |s, by| {
+            let (least, most) = Editing::CARET_PERIOD.into_inner();
+            let period = &mut s.editing.caret_period;
+            *period = period.saturating_add_signed(by as i64 * 50).clamp(least, most);
+        },
+    );
+    let width = stepper(
+        app,
+        |s| s.editing.caret_width.to_string(),
+        |s, by| {
+            let (least, most) = Editing::CARET_WIDTH.into_inner();
+            let width = &mut s.editing.caret_width;
+            *width = width.saturating_add_signed(by).clamp(least, most);
+        },
+    );
     let caret = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_GLIDE, texts::H_GLIDE),
+            |s| s.editing.caret_glides,
+            |s, on| s.editing.caret_glides = on,
+        ),
         help(
             app,
             (texts::E_CARET_LINE, texts::H_CARET_LINE),
@@ -535,10 +585,18 @@ fn margins(app: App) -> impl IntoView {
         ),
         help(
             app,
+            (texts::E_BRACES, texts::H_BRACES),
+            |s| s.editing.highlight_braces,
+            |s, on| s.editing.highlight_braces = on,
+        ),
+        help(
+            app,
             (texts::E_BLINK, texts::H_BLINK),
             |s| s.editing.caret_blinks,
             |s, on| s.editing.caret_blinks = on,
         ),
+        line(app, texts::E_PERIOD, period),
+        line(app, texts::E_CARET_WIDTH, width),
     ));
     page((
         group(app, texts::G_LEFT, left),
@@ -623,7 +681,49 @@ fn debugger(app: App) -> impl IntoView {
     let list = with_browse(app, options, texts::SET_DEBUGGER, move |path| {
         app.draft.update(|s| s.debugger = Some(path));
     });
-    page((row(app, texts::S_DEBUGGER, list), hint(app, texts::SET_DEBUGGER_HINT)))
+    let program = Stack::vertical()
+        .children((row(app, texts::S_DEBUGGER, list), hint(app, texts::SET_DEBUGGER_HINT)))
+        .style(|s| s.padding_vert(4.0).padding_right(8.0).gap(4.0));
+    let watches = Stack::vertical().children((
+        help(
+            app,
+            (texts::D_ARGUMENTS, texts::H_ARGUMENTS),
+            |s| s.debugging.watch_arguments,
+            |s, on| s.debugging.watch_arguments = on,
+        ),
+        help(
+            app,
+            (texts::D_LOCALS, texts::H_LOCALS),
+            |s| s.debugging.watch_locals,
+            |s, on| s.debugging.watch_locals = on,
+        ),
+        help(
+            app,
+            (texts::D_CATCH, texts::H_CATCH),
+            |s| s.debugging.catch_exceptions,
+            |s, on| s.debugging.catch_exceptions = on,
+        ),
+    ));
+    let commands = small_editor(
+        app,
+        &app.draft.with_untracked(|s| s.debugging.commands.clone()),
+        |ed| ed.doc().receive_char(ed, " "),
+        move |new| app.draft.update(|s| s.debugging.commands = new),
+    );
+    let commands = Stack::new().children(commands).style(move |s| {
+        code_box(s, app)
+            .height(88.0)
+            .padding(4.0)
+            .focus_within(|s| s.border_color(app.colours().primary))
+    });
+    let commands = Stack::vertical()
+        .children((commands, hint(app, texts::COMMANDS_HINT)))
+        .style(|s| s.padding_vert(8.0).padding_right(8.0).gap(6.0));
+    page((
+        group(app, texts::G_PROGRAM, program),
+        group(app, texts::G_OTHER, watches),
+        group(app, texts::D_COMMANDS, commands),
+    ))
 }
 
 fn compiler(app: App, now: RwSignal<Tab>) -> impl IntoView {
@@ -647,7 +747,9 @@ fn compiler(app: App, now: RwSignal<Tab>) -> impl IntoView {
         Stack::horizontal().children((
             flag_tab,
             title(Tab::Linker, texts::LINKER),
+            title(Tab::Search, texts::SEARCH_DIRECTORIES),
             title(Tab::Toolchain, texts::TOOLCHAIN),
+            title(Tab::More, texts::OTHER_SETTINGS),
         )),
     );
     let inner = Stack::new()
@@ -671,17 +773,24 @@ fn compiler(app: App, now: RwSignal<Tab>) -> impl IntoView {
             vec![match now.get() {
                 Tab::Flags => flags(app).into_any(),
                 Tab::Other => page((
-                    options(app, "-march=native", |s| &s.extra, |s| &mut s.extra),
+                    options(app, "-march=native", |s| &s.compiler.extra, |s| &mut s.compiler.extra),
                     hint(app, texts::SET_OTHER_HINT),
                 ))
                 .into_any(),
                 Tab::Defines => page((
-                    options(app, "LOCAL DEBUG=1", |s| &s.defines, |s| &mut s.defines),
+                    options(
+                        app,
+                        "LOCAL DEBUG=1",
+                        |s| &s.compiler.defines,
+                        |s| &mut s.compiler.defines,
+                    ),
                     hint(app, texts::SET_DEFINES_HINT),
                 ))
                 .into_any(),
                 Tab::Linker => linker(app).into_any(),
+                Tab::Search => search_directories(app).into_any(),
                 Tab::Toolchain => page((compiler_list(app),)).into_any(),
+                Tab::More => other_settings(app).into_any(),
             }]
         })
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0));
@@ -936,7 +1045,67 @@ fn linker(app: App) -> impl IntoView {
     );
     page((
         row(app, texts::SET_STACK, stack),
-        row(app, texts::SET_LINKER, options(app, "-static", |s| &s.linker, |s| &mut s.linker)),
+        row(
+            app,
+            texts::SET_LINKER,
+            options(app, "-static", |s| &s.compiler.linker, |s| &mut s.compiler.linker),
+        ),
+    ))
+}
+
+fn search_directories(app: App) -> impl IntoView {
+    let example = if cfg!(windows) { r"C:\include" } else { "/opt/include" };
+    page((
+        row(
+            app,
+            texts::T_COMPILER_FOLDERS,
+            options(
+                app,
+                example,
+                |s| &s.compiler.include_folders,
+                |s| &mut s.compiler.include_folders,
+            ),
+        ),
+        row(
+            app,
+            texts::T_LINKER_FOLDERS,
+            options(
+                app,
+                example,
+                |s| &s.compiler.library_folders,
+                |s| &mut s.compiler.library_folders,
+            ),
+        ),
+        hint(app, texts::FOLDERS_HINT),
+    ))
+}
+
+fn other_settings(app: App) -> impl IntoView {
+    let logging = choices(
+        app,
+        [
+            (Logging::FullCommand, texts::LOG_FULL_COMMAND),
+            (Logging::TaskDescription, texts::LOG_TASK),
+        ]
+        .map(|(value, text)| (value, Rc::new(move || app.t(text)) as Name))
+        .into(),
+        move || app.draft.with(|s| s.compiler.logging),
+        move |value| app.draft.update(|s| s.compiler.logging = value),
+    );
+    let errors = checked(
+        app,
+        |s| s.compiler.max_errors.to_string(),
+        |text| {
+            let count = text.trim().parse().ok()?;
+            CompilerSettings::MAX_ERRORS.contains(&count).then_some(count)
+        },
+        |s, count| s.compiler.max_errors = count,
+        CompilerSettings::MAX_ERRORS.into_inner(),
+    );
+    page((
+        row(app, texts::COMPILER_LOGGING, logging),
+        row(app, texts::MAX_ERRORS, errors),
+        hint(app, texts::MAX_ERRORS_HINT),
     ))
 }
 
@@ -996,20 +1165,20 @@ fn checked<T: PartialEq + Copy + 'static, N: std::fmt::Display>(
 fn options(
     app: App,
     example: &'static str,
-    get: fn(&CompilerSettings) -> &String,
-    change: fn(&mut CompilerSettings) -> &mut String,
+    get: fn(&Settings) -> &String,
+    change: fn(&mut Settings) -> &mut String,
 ) -> impl IntoView {
-    let text = RwSignal::new(app.draft.with_untracked(|s| get(&s.compiler).clone()));
+    let text = RwSignal::new(app.draft.with_untracked(|s| get(s).clone()));
     Effect::new(move |_| {
-        let new = app.draft.with(|s| get(&s.compiler).clone());
+        let new = app.draft.with(|s| get(s).clone());
         if text.get_untracked() != new {
             text.set(new);
         }
     });
     Effect::new(move |_| {
         let new = text.get();
-        if app.draft.with_untracked(|s| *get(&s.compiler) != new) {
-            app.draft.update(|s| *change(&mut s.compiler) = new);
+        if app.draft.with_untracked(|s| *get(s) != new) {
+            app.draft.update(|s| *change(s) = new);
         }
     });
     field(app, TextInput::new(text).placeholder(example))
