@@ -64,20 +64,9 @@ pub fn find_bar(app: App) -> impl IntoView {
         }
     })
     .style(move |s| s.color(app.colours().muted).min_width(72.0));
-    let match_case = Label::new("Aa")
-        .style(move |s| {
-            let c = app.colours();
-            let on = find.match_case.get();
-            s.size(28.0, 24.0)
-                .items_center()
-                .justify_center()
-                .border_radius(6.0)
-                .cursor(CursorStyle::Pointer)
-                .color(if on { c.primary } else { c.muted })
-                .apply_if(on, |s| s.background(c.chosen))
-                .hover(|s| s.background(c.hover))
-        })
-        .on_click(move |_| find.match_case.update(|on| *on = !*on));
+    let match_case = switch(app, "Aa", find.match_case);
+    // In quotes, as a word on its own.
+    let whole_word = switch(app, "“ab”", find.whole_word);
     let label = move |text| {
         Label::new(move || app.t(text)).style(move |s| s.color(app.colours().muted).width(72.0))
     };
@@ -85,6 +74,7 @@ pub fn find_bar(app: App) -> impl IntoView {
         label(texts::FIND),
         on_enter(wanted, move |shift| find.step(app, !shift)),
         hint(app, match_case, move || app.t(texts::MATCH_CASE)),
+        hint(app, whole_word, move || app.t(texts::WHOLE_WORD)),
         small_button(app, icons::UP, texts::FIND_PREVIOUS, move || app.run(Command::FindPrevious)),
         small_button(app, icons::DOWN, texts::FIND_NEXT, move || app.run(Command::FindNext)),
         count,
@@ -122,6 +112,26 @@ pub fn find_bar(app: App) -> impl IntoView {
         }
         escape
     })
+}
+
+/// A part of the question that is on or off.
+fn switch(app: App, mark: &'static str, on: RwSignal<bool>) -> impl IntoView {
+    Label::new(mark)
+        .style(move |s| {
+            let c = app.colours();
+            let on = on.get();
+            s.min_width(28.0)
+                .height(24.0)
+                .padding_horiz(4.0)
+                .items_center()
+                .justify_center()
+                .border_radius(6.0)
+                .cursor(CursorStyle::Pointer)
+                .color(if on { c.primary } else { c.muted })
+                .apply_if(on, |s| s.background(c.chosen))
+                .hover(|s| s.background(c.hover))
+        })
+        .on_click(move |_| on.update(|on| *on = !*on))
 }
 
 /// On the field alone, so that Enter still presses a button that has the keyboard.

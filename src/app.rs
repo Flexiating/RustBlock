@@ -12,7 +12,6 @@ use floem::FileDialog;
 use floem::prelude::*;
 use floem::reactive::ChannelSignal;
 use floem::views::editor::command::Command as EditorCommand;
-use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MultiSelectionCommand};
 use rustblock_core::debug::Go;
 use rustblock_core::files::{self, Entry, Folders, Loaded, OpenError, SaveError};
@@ -540,7 +539,10 @@ impl App {
         }
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let same = self.tabs.with_untracked(|tabs| {
-            tabs.iter().find(|tab| tab.path.with_untracked(|p| p.as_ref() == Some(&path))).cloned()
+            let is_it = |tab: &&Tab| {
+                tab.path.with_untracked(|p| p.as_ref().is_some_and(|p| files::is_same(p, &path)))
+            };
+            tabs.iter().find(is_it).cloned()
         });
         if let Some(tab) = same {
             self.remember_file(&path);
@@ -652,6 +654,21 @@ impl App {
     }
 
     fn save_to(self, tab: &Tab, path: PathBuf, check: bool, then: Rc<dyn Fn()>) {
+        // Two tabs of one file would write over each other.
+        let taken = self.tabs.with_untracked(|tabs| {
+            tabs.iter().any(|other| {
+                let same =
+                    |p: &Option<PathBuf>| p.as_ref().is_some_and(|p| files::is_same(p, &path));
+                other.id != tab.id && other.path.with_untracked(same)
+            })
+        });
+        if taken {
+            self.say(
+                fill(self.t(texts::SAVE_FAILED), &[&shown_name(&path)]),
+                self.t(texts::OPEN_ELSEWHERE).into(),
+            );
+            return;
+        }
         self.tidy(tab);
         let text = tab.text();
         let known = tab.stamp.get().filter(|_| check);
@@ -697,10 +714,15 @@ impl App {
         }
     }
 
+    #[cfg(test)]
+    pub fn save_for_test(self, tab: &Tab, path: PathBuf) {
+        self.save_to(tab, path, false, Rc::new(|| {}));
+    }
+
     /// Takes the text on the disk. The old text can still be had back with undo.
     fn reload(self, tab: &Tab, path: &Path) {
         if let Ok(file) = files::open(path) {
-            tab.replace_all_text(&file.text);
+            tab.take_over(&file.text);
             tab.format.set(file.format);
             tab.was_saved(tab.text(), Some(file.stamp));
         }
@@ -723,9 +745,24 @@ impl App {
     }
 
     pub fn close(self, id: TabId) {
+        self.close_then(id, || {});
+    }
+
+    /// One file after the other, because each may ask something. Cancelling ends it.
+    fn close_all(self) {
+        if let Some(id) = self.tabs.with_untracked(|tabs| tabs.first().map(|tab| tab.id)) {
+            self.close_then(id, move || self.close_all());
+        }
+    }
+
+    fn close_then(self, id: TabId, then: impl Fn() + 'static) {
         let Some(tab) = self.tab(id) else { return };
-        if !tab.dirty.get_untracked() {
+        let gone = Rc::new(move || {
             self.remove(id);
+            then();
+        });
+        if !tab.dirty.get_untracked() {
+            gone();
             return;
         }
         self.activate(id);
@@ -733,8 +770,14 @@ impl App {
             title: fill(self.t(texts::UNSAVED_TITLE), &[&self.name(&tab)]),
             body: self.t(texts::UNSAVED_BODY).into(),
             choices: vec![
-                (texts::SAVE, Rc::new(move || self.save(&tab, move || self.remove(id)))),
-                (texts::DONT_SAVE, Rc::new(move || self.remove(id))),
+                (texts::SAVE, {
+                    let gone = gone.clone();
+                    Rc::new(move || {
+                        let gone = gone.clone();
+                        self.save(&tab, move || gone());
+                    })
+                }),
+                (texts::DONT_SAVE, gone),
                 (texts::CANCEL, Rc::new(|| {})),
             ],
         });
@@ -955,10 +998,21 @@ impl App {
                 Some(tab) => self.close(tab.id),
                 None => self.close_graph(),
             },
+            Command::CloseAll => self.close_all(),
             Command::NextTab => self.step_tab(true),
             Command::PreviousTab => self.step_tab(false),
             Command::QuickOpen => self.quick_open(""),
             Command::GoToLine => self.quick_open(":"),
+            Command::Brace => tab.iter().for_each(crate::editor::go_to_brace),
+            Command::Bookmark => {
+                if let Some(tab) = &tab {
+                    tab.toggle_bookmark(tab.text().line_of_offset(tab.offset()));
+                }
+            }
+            Command::NextBookmark => tab.iter().for_each(|tab| tab.step_bookmark(true)),
+            Command::PreviousBookmark => tab.iter().for_each(|tab| tab.step_bookmark(false)),
+            Command::NextError => self.step_error(true),
+            Command::PreviousError => self.step_error(false),
             Command::Find => self.find.show(self, false),
             Command::Replace => self.find.show(self, true),
             Command::FindInFiles => self.search.show(self),
@@ -978,6 +1032,10 @@ impl App {
             Command::CommentLines => tab.iter().for_each(|tab| change_lines(tab, edit::comment)),
             Command::Uncomment => tab.iter().for_each(|tab| change_lines(tab, edit::uncomment)),
             Command::Duplicate => tab.iter().for_each(duplicate),
+            Command::CutLine => tab.iter().for_each(|tab| delete_lines(tab, true)),
+            Command::DeleteLine => tab.iter().for_each(|tab| delete_lines(tab, false)),
+            Command::Uppercase => tab.iter().for_each(|tab| change_case(tab, str::to_uppercase)),
+            Command::Lowercase => tab.iter().for_each(|tab| change_case(tab, str::to_lowercase)),
             Command::Complete => tab.iter().for_each(|tab| tab.asked.update(|n| *n += 1)),
             Command::Run | Command::RunLast | Command::Build | Command::Rebuild
                 if self.held_down(command) => {}
@@ -1091,10 +1149,11 @@ fn change_lines(tab: &Tab, change: fn(&str, &str) -> Edits) {
     }
     let text = tab.text();
     let selection = tab.selection();
-    let start = text.offset_of_line(text.line_of_offset(selection.start));
-    let end = text.line_end_offset(text.line_of_offset(selection.end), true);
-    let block = text.slice_to_cow(start..end).into_owned();
-    let edits = change(&block, edit::comment_marker(tab.language()));
+    let all = text.to_string();
+    let lines = edit::whole_lines(&all, selection);
+    let start = lines.start;
+    let block = all[lines].trim_end_matches('\n');
+    let edits = change(block, edit::comment_marker(tab.language()));
     tab.replace(
         edits.into_iter().map(|(range, new)| (range.start + start..range.end + start, new)),
     );
@@ -1112,4 +1171,31 @@ fn duplicate(tab: &Tab) {
     };
     tab.replace([(at..at, new)]);
     tab.select(selection);
+}
+
+/// Takes the lines that are selected away, to the clipboard or for good.
+fn delete_lines(tab: &Tab, keep: bool) {
+    let text = tab.text().to_string();
+    let mut lines = edit::whole_lines(&text, tab.selection());
+    if keep {
+        let _ = floem::Clipboard::set_contents(text[lines.clone()].to_string());
+    }
+    // The last line has no line break after it, so the one before it goes.
+    if !text[lines.clone()].ends_with('\n') && lines.start > 0 {
+        lines.start -= 1;
+    }
+    let start = lines.start;
+    tab.replace([(lines, String::new())]);
+    tab.select(start..start);
+}
+
+fn change_case(tab: &Tab, change: fn(&str) -> String) {
+    let selection = tab.selection();
+    let old = tab.text().slice_to_cow(selection.clone()).into_owned();
+    let new = change(&old);
+    if new != old {
+        let end = selection.start + new.len();
+        tab.replace([(selection.clone(), new)]);
+        tab.select(selection.start..end);
+    }
 }

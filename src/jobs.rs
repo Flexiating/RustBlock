@@ -107,6 +107,8 @@ pub struct Jobs {
     pub job: RwSignal<Job>,
     pub status: RwSignal<Status>,
     pub problems: RwSignal<Vec<Problem>>,
+    /// The one that was gone to last.
+    pub problem: RwSignal<Option<usize>>,
     pub build_log: RwSignal<Vec<Line>>,
     /// What the program printed.
     pub output: RwSignal<OutputText>,
@@ -131,6 +133,7 @@ impl Jobs {
             job: RwSignal::new(Job::None),
             status: RwSignal::new(Status::None),
             problems: RwSignal::new(Vec::new()),
+            problem: RwSignal::new(None),
             build_log: RwSignal::new(Vec::new()),
             output: RwSignal::new(OutputText::new()),
             output_editor: RwSignal::new(None),
@@ -777,6 +780,7 @@ impl App {
 
     /// Lists `diagnostics` and marks them in the file they are about.
     fn set_problems(self, diagnostics: Vec<Diagnostic>, gcc: bool) {
+        self.jobs.problem.set(None);
         for tab in self.tabs.get_untracked() {
             tab.mark(|marks| marks.problems.clear());
         }
@@ -832,6 +836,25 @@ impl App {
         }
     }
 
+    /// Goes to the next problem that has a place, or the one before, and around the end.
+    pub fn step_error(self, forward: bool) {
+        let at: Vec<usize> = self.jobs.problems.with_untracked(|all| {
+            let has_place = |(_, problem): &(usize, &Problem)| problem.diagnostic.line > 0;
+            all.iter().enumerate().filter(has_place).map(|(i, _)| i).collect()
+        });
+        let now = self.jobs.problem.get_untracked();
+        let next = match (now, forward) {
+            (Some(now), true) => at.iter().find(|i| **i > now).or(at.first()),
+            (Some(now), false) => at.iter().rev().find(|i| **i < now).or(at.last()),
+            (None, true) => at.first(),
+            (None, false) => at.last(),
+        };
+        if let Some(next) = next {
+            self.show_panel(Panel::Messages);
+            self.go_to_problem(*next);
+        }
+    }
+
     /// Shows the place of a problem, also after the lines above it changed.
     pub fn go_to_problem(self, index: usize) {
         let Some(problem) = self.jobs.problems.with_untracked(|all| all.get(index).cloned()) else {
@@ -840,6 +863,7 @@ impl App {
         if problem.diagnostic.line == 0 {
             return;
         }
+        self.jobs.problem.set(Some(index));
         let Some(tab) = self.open(&problem.path) else { return };
         let marked = tab
             .marks

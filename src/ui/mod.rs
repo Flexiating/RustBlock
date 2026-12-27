@@ -131,7 +131,14 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
     if cfg!(windows) {
         Timer::next_frame(move || fit_screen(window));
     }
-    Timer::after(Duration::from_secs(10), move || app.notice.set(None));
+    // Each notice goes away by itself.
+    Effect::new(move |waiting: Option<Option<Timer>>| {
+        if let Some(waiting) = waiting.flatten() {
+            waiting.cancel();
+        }
+        let shown = app.notice.get().is_some();
+        shown.then(|| Timer::after(Duration::from_secs(10), move || app.notice.set(None)))
+    });
     Effect::new(move |_| {
         let light = app.settings.with(|s| s.light);
         window.set_theme(Some(if light { Theme::Light } else { Theme::Dark }));

@@ -83,6 +83,28 @@ texts! {
     M_FIND_IN_FILES: "Find in files...", "Find in files...";
     M_FIND_NEXT: "Find next", "Find next";
     M_FIND_PREVIOUS: "Find previous", "Find previous";
+    M_CUT_LINE: "Cut line", "Cut line";
+    M_DELETE_LINE: "Delete line", "Delete line";
+    M_UPPERCASE: "Make uppercase", "Make uppercase";
+    M_LOWERCASE: "Make lowercase", "Make lowercase";
+    M_CLOSE_ALL: "Close all files", "Close all files";
+    M_BRACE: "Goto matching brace", "Goto matching brace";
+    M_NEXT_ERROR: "Next error", "Next error";
+    M_PREVIOUS_ERROR: "Previous error", "Previous error";
+    M_BOOKMARK: "Toggle bookmark", "Toggle bookmark";
+    M_NEXT_BOOKMARK: "Goto next bookmark", "Goto next bookmark";
+    M_PREVIOUS_BOOKMARK: "Goto previous bookmark", "Goto previous bookmark";
+    CUT_LINE: "Cắt dòng", "Cut the line";
+    DELETE_LINE: "Xóa dòng", "Delete the line";
+    UPPERCASE: "Đổi thành chữ hoa", "Change to capital letters";
+    LOWERCASE: "Đổi thành chữ thường", "Change to small letters";
+    CLOSE_ALL: "Đóng mọi tệp", "Close all files";
+    BRACE: "Đi tới dấu ngoặc đi cùng", "Go to the matching brace";
+    NEXT_ERROR: "Đi tới lỗi sau", "Go to the next error";
+    PREVIOUS_ERROR: "Đi tới lỗi trước", "Go to the previous error";
+    BOOKMARK: "Đánh dấu dòng", "Mark the line";
+    NEXT_BOOKMARK: "Đi tới dòng đánh dấu sau", "Go to the next marked line";
+    PREVIOUS_BOOKMARK: "Đi tới dòng đánh dấu trước", "Go to the previous marked line";
     M_GO_TO_LINE: "Goto line...", "Goto line...";
     M_BUILD: "Build", "Build";
     M_RUN: "Run", "Run";
@@ -231,6 +253,7 @@ texts! {
     UNSAVED_BODY: "Nếu không lưu, các thay đổi sẽ mất", "Your changes are lost if you don’t save them";
     CHANGED_TITLE: "{} đã bị chương trình khác thay đổi", "Another program changed {}";
     CHANGED_BODY: "Ghi đè sẽ xóa thay đổi đó. Lấy bản trên đĩa sẽ bỏ những gì bạn vừa sửa.", "Overwriting removes that change. Using the one on disk drops your edits.";
+    OPEN_ELSEWHERE: "Tệp này đang mở ở một thẻ khác. Đóng thẻ đó trước, hoặc chọn tên khác.", "This file is open in another tab. Close that one first, or choose another name.";
     SAVE_FAILED: "Không lưu được {}", "Could not save {}";
     OPEN_FAILED: "Không mở được {}", "Could not open {}";
     NOT_TEXT: "Tệp này không phải văn bản UTF-8, nên lưu lại sẽ làm hỏng tệp", "This file is not UTF-8 text, so saving it would damage it";
@@ -251,6 +274,7 @@ texts! {
     // Find
     NO_MATCH: "Không thấy", "No match";
     MATCHES: "{} trên {}", "{} of {}";
+    WHOLE_WORD: "Nguyên từ", "Whole word";
     MATCH_CASE: "Phân biệt chữ hoa", "Match case";
     REPLACE_WITH: "Thay bằng", "Replace with";
     REPLACE_ONE: "Thay", "Replace";

@@ -207,6 +207,9 @@ fn problem_view(app: App, index: usize, problem: Problem) -> impl IntoView {
                 .gap(8.0)
                 .padding_horiz(12.0)
                 .cursor(CursorStyle::Pointer)
+                .apply_if(app.jobs.problem.get() == Some(index), |s| {
+                    s.background(app.colours().chosen)
+                })
                 .hover(|s| s.background(app.colours().hover))
         })
         .on_click(move |_| app.go_to_problem(index))

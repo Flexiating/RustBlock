@@ -1463,3 +1463,158 @@ fn the_only_name_is_put_in_at_once() {
     page.step();
     assert!(tab.text().to_string().ends_with("\ndistance_to_end"));
 }
+
+#[test]
+fn the_keys_for_whole_lines_and_letters() {
+    let (mut page, tab) = Page::with("a.cpp", "one\ntwo\nthree\nfour");
+    let shift = |page: &mut Page, letter: &str| {
+        page.window.key_press(
+            Key::Character(letter.into()),
+            Code::Unidentified,
+            MAIN | Modifiers::SHIFT,
+        );
+        page.step();
+    };
+    let text = |tab: &Tab| tab.text().to_string();
+    tab.select(5..5);
+    shift(&mut page, "L");
+    assert_eq!((text(&tab).as_str(), tab.offset()), ("one\nthree\nfour", 4));
+    // The end of a selection at the start of a line is not in that line.
+    tab.select(0..4);
+    page.app.run(Command::CommentLines);
+    assert_eq!(text(&tab), "//one\nthree\nfour");
+    page.command("z");
+    tab.select(13..13);
+    page.command("l");
+    assert_eq!(text(&tab), "one\nthree");
+    tab.select(0..3);
+    shift(&mut page, "U");
+    assert_eq!((text(&tab).as_str(), tab.selection()), ("ONE\nthree", 0..3));
+    page.command("u");
+    assert_eq!(text(&tab), "one\nthree");
+}
+
+#[test]
+fn goes_to_braces_bookmarks_and_words() {
+    let (mut page, tab) = Page::with("a.cpp", "int main() {\n    int  b;\n}\nint c;\n");
+    tab.select(11..11);
+    page.app.run(Command::Brace);
+    assert_eq!(tab.offset(), 25);
+    page.app.run(Command::Brace);
+    assert_eq!(tab.offset(), 11);
+
+    page.app.run(Command::Bookmark);
+    tab.select(28..28);
+    page.command("b");
+    page.key(NamedKey::PageDown, Modifiers::ALT);
+    assert_eq!(tab.offset(), 0);
+    page.key(NamedKey::PageUp, Modifiers::ALT);
+    assert_eq!(tab.offset(), 27);
+    // It moves with its line, and the same key takes it away.
+    tab.replace([(0..0, "\n".to_string())]);
+    let text = tab.text();
+    assert_eq!(Effect::untrack(|| tab.bookmark_lines(&text)), [1, 4]);
+    page.command("b");
+    let text = tab.text();
+    assert_eq!(Effect::untrack(|| tab.bookmark_lines(&text)), [1]);
+
+    if !cfg!(target_os = "macos") {
+        tab.select(18..18);
+        page.key(NamedKey::ArrowRight, MAIN);
+        assert_eq!(&tab.text().to_string()[tab.offset()..tab.offset() + 2], "b;");
+    }
+}
+
+#[test]
+fn goes_from_one_error_to_the_next() {
+    let (mut page, tab) = Page::with("a.cpp", "int main() {\n    a;\n    b;\n}\n");
+    page.app.run(Command::Build);
+    page.wait(|app| app.jobs.status.get_untracked() == Status::BuildFailed);
+    page.step();
+    let line = |tab: &Tab| tab.text().line_of_offset(tab.offset());
+    assert_eq!(line(&tab), 1);
+    page.key(NamedKey::F2, Modifiers::ALT);
+    assert_eq!(line(&tab), 2);
+    page.key(NamedKey::F2, Modifiers::ALT);
+    assert_eq!(line(&tab), 1);
+    page.key(NamedKey::F1, Modifiers::ALT);
+    assert_eq!(line(&tab), 2);
+}
+
+#[test]
+fn finds_whole_words_and_goes_on_without_the_bar() {
+    let (mut page, tab) = Page::with("a.cpp", "nn n\nn nn\n");
+    page.command("f");
+    page.app.find.wanted.set("n".into());
+    page.app.find.whole_word.set(true);
+    page.step();
+    assert_eq!(page.app.find.matches.get_untracked(), vec![3..4, 5..6]);
+    page.app.find.close(page.app);
+    page.step();
+    tab.select(4..4);
+    page.key(NamedKey::F3, Modifiers::empty());
+    assert_eq!(tab.selection(), 5..6);
+}
+
+#[test]
+fn closes_every_file_and_asks_for_those_that_changed() {
+    let mut page = Page::new();
+    page.open("a.cpp", "a");
+    let b = page.open("b.cpp", "b");
+    page.open("c.cpp", "c");
+    b.replace_all_text("changed");
+    page.app.run(Command::CloseAll);
+    page.step();
+    let Some(Overlay::Dialog(asked)) = page.overlay() else { panic!("it asks") };
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
+    page.app.close_overlay();
+    asked.choices[1].1();
+    page.step();
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 0);
+}
+
+#[test]
+fn a_file_has_only_one_tab() {
+    let mut page = Page::new();
+    let a = page.open("a.cpp", "a");
+    let b = page.open("b.cpp", "b");
+    // The same file by another way.
+    let folder = page.home.path().join("bài tập");
+    page.app.open(&folder.join("..").join("bài tập").join("a.cpp"));
+    assert_eq!(page.app.active.get_untracked(), Some(a.id));
+    assert_eq!(page.app.tabs.with_untracked(Vec::len), 2);
+    // Saving `b` as `a.cpp` would write over what is in the other tab.
+    page.app.save_for_test(&b, folder.join("a.cpp"));
+    assert!(matches!(page.overlay(), Some(Overlay::Dialog(_))));
+    assert_eq!(std::fs::read_to_string(folder.join("a.cpp")).unwrap(), "a");
+}
+
+#[test]
+fn a_change_from_outside_leaves_the_cursor_where_it_is() {
+    let (mut page, tab) = Page::with("a.cpp", "one\ntwo\nthree\n");
+    tab.select(9..9);
+    let path = tab.path.get_untracked().unwrap();
+    std::fs::write(&path, "one\nzwei\nthree\nvier\n").unwrap();
+    page.app.look_at_disk();
+    page.step();
+    assert_eq!(tab.text().to_string(), "one\nzwei\nthree\nvier\n");
+    assert_eq!(tab.offset(), 10);
+    assert!(!tab.dirty.get_untracked());
+    tab.take_over("ẹ");
+    assert_eq!(tab.text().to_string(), "ẹ");
+    tab.take_over("ẻ");
+    assert_eq!(tab.text().to_string(), "ẻ");
+}
+
+#[test]
+fn a_notice_goes_away_by_itself() {
+    let mut page = Page::new();
+    page.window.advance_clock(Duration::from_secs(20));
+    page.step();
+    page.app.notice.set(Some(crate::texts::TESTS_NOT_SAVED));
+    page.step();
+    assert!(page.app.notice.get_untracked().is_some());
+    page.window.advance_clock(Duration::from_secs(11));
+    page.step();
+    assert!(page.app.notice.get_untracked().is_none());
+}

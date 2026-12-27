@@ -214,6 +214,15 @@ fn natural_key(name: &str) -> Vec<(u64, String)> {
     parts
 }
 
+/// Whether both are the path of one file. Windows and Mac do not tell `A.cpp` and `a.cpp` apart.
+pub fn is_same(a: &Path, b: &Path) -> bool {
+    let name = |path: &Path| path.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    // Asking the disk is only needed for the few that may be.
+    a == b
+        || name(a) == name(b)
+            && a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

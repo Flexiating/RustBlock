@@ -1,10 +1,11 @@
 //! The code editor: Floem's text editor with our colours, marks and keys.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{BezPath, Circle, Point, Rect};
 use floem::prelude::*;
 use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned, TextLayout};
@@ -281,6 +282,8 @@ fn keymap() -> KeypressMap {
     if !cfg!(target_os = "macos") {
         add(Key::Named(NamedKey::Home), main, EditorCommand::Move(MoveCommand::DocumentStart));
         add(Key::Named(NamedKey::End), main, EditorCommand::Move(MoveCommand::DocumentEnd));
+        // To where the next word starts, as in Code::Blocks.
+        add(Key::Named(NamedKey::ArrowRight), main, EditorCommand::Move(MoveCommand::WordForward));
     }
     map
 }
@@ -306,6 +309,13 @@ fn brackets(tab: &Tab, offset: usize) -> Vec<usize> {
             (other != at).then(|| vec![at, other])
         })
         .unwrap_or_default()
+}
+
+/// From a bracket at the cursor to its partner, and with the same key back.
+pub fn go_to_brace(tab: &Tab) {
+    if let Some(other) = brackets(tab, tab.offset()).get(1) {
+        tab.select(*other..*other);
+    }
 }
 
 /// The font that was chosen, then the ones that are always there.
@@ -388,7 +398,8 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
                 return CommandExecuted::Yes;
             }
             Key::Named(NamedKey::Enter)
-                if press.modifiers.is_empty() && keys_typist.new_line(&ed_now) =>
+                if (press.modifiers - Modifiers::SHIFT).is_empty()
+                    && keys_typist.new_line(&ed_now) =>
             {
                 return CommandExecuted::Yes;
             }
@@ -502,6 +513,21 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         {
             ed.active.set(false);
         }
+    });
+    // Before the editor scrolls.
+    let first = EventCallbackConfig { phases: Phases::CAPTURE };
+    let turned = Cell::new(0.0);
+    let editor = editor.on_event_with_config(listener::PointerWheel, first, move |_, wheel| {
+        if !main_key(wheel.state.modifiers) {
+            return EventPropagation::Continue;
+        }
+        // Half a notch of a wheel, for which a touchpad sends many small steps.
+        turned.set(turned.get() + wheel.scroll_delta(None, None).y);
+        if turned.get().abs() >= 50.0 {
+            app.zoom(if turned.get() < 0.0 { 1 } else { -1 });
+            turned.set(0.0);
+        }
+        EventPropagation::Stop
     });
     let editor = editor.style(move |s| {
         let c = app.colours();
@@ -631,6 +657,21 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
             number.draw(cx, Point::new(numbers - 8.0 - place.width, y));
         }
 
+        for line in paint_tab.bookmark_lines(&text) {
+            let (left, middle) = (numbers + 5.0, band(line).center().y);
+            if middle < -height || middle > size.height + height {
+                continue;
+            }
+            // A ribbon, beside which a breakpoint can still be seen.
+            let mut ribbon = BezPath::new();
+            ribbon.move_to((left, middle - 7.0));
+            ribbon.line_to((left + 9.0, middle - 7.0));
+            ribbon.line_to((left + 9.0, middle + 7.0));
+            ribbon.line_to((left + 4.5, middle + 3.0));
+            ribbon.line_to((left, middle + 7.0));
+            ribbon.close_path();
+            cx.fill(&ribbon, c.blue, 0.0);
+        }
         let mut dot = |line: usize, colour: Color| {
             let middle = Point::new(numbers + MARKS / 2.0 - 1.0, band(line).center().y);
             if middle.y > -RADIUS && middle.y < size.height + RADIUS {
