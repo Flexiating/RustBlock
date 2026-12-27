@@ -1712,3 +1712,44 @@ fn builds_two_files_right_after_each_other() {
         assert!(source.with_extension(std::env::consts::EXE_EXTENSION).is_file());
     }
 }
+
+/// macOS holds a file in Documents like this until the student has answered its question.
+#[cfg(unix)]
+#[test]
+fn the_window_does_not_wait_for_files_it_can_not_read_yet() {
+    use rustblock_core::session::{Session, Tab as Kept};
+    let home = tempfile::tempdir().unwrap();
+    let held = home.path().join("held.cpp");
+    assert!(std::process::Command::new("mkfifo").arg(&held).status().unwrap().success());
+    let store = Store::open(&home.path().join("data")).unwrap();
+    let kept = |path: Option<&PathBuf>, unsaved: Option<&str>| Kept {
+        path: path.cloned(),
+        unsaved: unsaved.map(Into::into),
+        ..Kept::default()
+    };
+    let tabs = vec![kept(Some(&held), None), kept(None, Some("not saved"))];
+    store.save(&Session { tabs, ..Session::default() }).unwrap();
+
+    let mut page = Page::from(home, Some(store));
+    let count = |app: App| app.tabs.with_untracked(Vec::len);
+    assert_eq!(count(page.app), 0);
+    page.app.run(Command::NewFile);
+    page.step();
+    page.write("typed meanwhile");
+    let outside = page.file("outside.cpp", "outside");
+    page.app.open_from_outside(vec![outside, held.clone()]);
+    // Closing now writes the session, and what waits is still in it.
+    assert!(page.app.may_leave());
+    let written = std::fs::read_to_string(page.home.path().join("data/sessions/1.json")).unwrap();
+    assert!(written.contains("not saved") && written.contains("held.cpp"));
+
+    let aside = held.with_extension("fifo");
+    std::fs::rename(&held, &aside).unwrap();
+    std::fs::write(&held, "held").unwrap();
+    drop(std::fs::File::options().write(true).open(&aside).unwrap());
+    page.wait(|app| count(app) == 4);
+    let texts: Vec<_> =
+        page.app.tabs.with_untracked(|all| all.iter().map(|t| t.text().to_string()).collect());
+    assert!(texts[0].contains("typed meanwhile"));
+    assert_eq!(texts[1..], ["held", "not saved", "outside"]);
+}

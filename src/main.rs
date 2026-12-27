@@ -70,9 +70,7 @@ fn main() {
         .open_window(
             move |window| {
                 let app = app::App::new(folders, store);
-                for path in &files {
-                    app.open(path);
-                }
+                app.open_from_outside(files);
                 shown.set(Some(app));
                 ui::window_view(app, window)
             },

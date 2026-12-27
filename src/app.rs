@@ -107,6 +107,8 @@ pub struct Tools {
 pub enum Message {
     /// Files that were opened from outside while RustBlock was open.
     Opened(Vec<PathBuf>),
+    /// The files of the last session can be read now.
+    Reachable,
     /// What a search in files found, with its number.
     Found(u64, Vec<Hit>),
     Rows(u64, Vec<Row>),
@@ -126,6 +128,9 @@ struct Inner {
     recovery_waits: Cell<bool>,
     window_waits: Cell<bool>,
     receiver: RefCell<Option<std::sync::mpsc::Receiver<Message>>>,
+    /// The last session, while its files keep us waiting, and what was opened from outside since.
+    waiting: RefCell<Option<Session>>,
+    opened_early: RefCell<Vec<PathBuf>>,
 }
 
 /// A session to write, and whom to tell when that is done.
@@ -178,6 +183,29 @@ pub struct App {
     inner: RwSignal<Rc<Inner>>,
 }
 
+/// How long the window waits for the files of the last session before it opens without them.
+const LOOKING: Duration = Duration::from_millis(400);
+
+/// Reads a little of each file of the session on another thread, and tells when that is done. macOS
+/// holds the first look into Documents until the student has answered its question, and a network
+/// folder can take long too: the window must not wait for either.
+fn look_at(session: &Session, sender: Sender<Message>) -> std::sync::mpsc::Receiver<()> {
+    let (done, reachable) = channel();
+    let folder = session.folder.clone();
+    let files: Vec<_> = session.tabs.iter().filter_map(|tab| tab.path.clone()).collect();
+    std::thread::spawn(move || {
+        if let Some(folder) = folder {
+            let _ = std::fs::read_dir(folder);
+        }
+        for file in files {
+            let _ = std::fs::File::open(file);
+        }
+        let _ = done.send(());
+        let _ = sender.send(Message::Reachable);
+    });
+    reachable
+}
+
 impl App {
     /// `store` is `None` when unsaved work can't be kept, for example on a full disk.
     pub fn new(folders: Folders, store: Option<Store>) -> Self {
@@ -191,6 +219,7 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         crate::mac_open::send_to(sender.clone());
+        let reachable = look_at(&session, sender.clone());
         let inner = Inner {
             folders,
             recovery: store.map(write_sessions),
@@ -200,6 +229,8 @@ impl App {
             recovery_waits: Cell::new(false),
             window_waits: Cell::new(false),
             receiver: RefCell::new(Some(receiver)),
+            waiting: RefCell::new(None),
+            opened_early: RefCell::new(Vec::new()),
         };
         let app = Self {
             settings: RwSignal::new(settings),
@@ -234,7 +265,11 @@ impl App {
             opened_outside: RwSignal::new(0),
             inner: RwSignal::new(Rc::new(inner)),
         };
-        app.restore(session);
+        if reachable.recv_timeout(LOOKING).is_ok() {
+            app.restore(session);
+        } else {
+            app.inner().waiting.replace(Some(session));
+        }
         app
     }
 
@@ -398,10 +433,18 @@ impl App {
                 }
             }
             Message::Opened(files) => {
-                for file in &files {
-                    self.open(file);
-                }
+                self.open_from_outside(files);
                 self.opened_outside.update(|times| *times += 1);
+            }
+            Message::Reachable => {
+                let session = self.inner().waiting.take();
+                if let Some(session) = session {
+                    Effect::untrack(|| self.restore(session));
+                    self.focus_editor();
+                    let files = self.inner().opened_early.take();
+                    self.open_from_outside(files);
+                    self.keep_unsaved();
+                }
             }
             Message::Found(number, hits) => self.search.found(number, hits),
             Message::Tools(tools) => self.tools.set(Some(tools)),
@@ -548,6 +591,18 @@ impl App {
 
     pub fn new_from(self, template: &Snippet) {
         self.new_with(template.kind, template.text.clone());
+    }
+
+    /// After the last session, so that a file in it is not opened twice.
+    pub fn open_from_outside(self, files: Vec<PathBuf>) {
+        let inner = self.inner();
+        if inner.waiting.borrow().is_some() {
+            inner.opened_early.borrow_mut().extend(files);
+            return;
+        }
+        for file in &files {
+            self.open(file);
+        }
     }
 
     /// Opens a file, or shows its tab. Says why if it can't.
@@ -853,7 +908,7 @@ impl App {
         let tabs = self.tabs.get_untracked();
         let front = self.active.get_untracked().or(self.graph.behind.get_untracked());
         let active = tabs.iter().position(|tab| Some(tab.id) == front);
-        Session {
+        let mut session = Session {
             folder: self.folder.get_untracked(),
             active: active.unwrap_or(0),
             tabs: tabs
@@ -875,7 +930,16 @@ impl App {
                         .then(|| tab.tests.snapshot(None)),
                 })
                 .collect(),
+        };
+        // What waits to be opened again must not be lost by writing over it.
+        if let Some(waiting) = self.inner().waiting.borrow().clone() {
+            if session.tabs.is_empty() {
+                session.active = waiting.active;
+            }
+            session.folder = session.folder.or(waiting.folder);
+            session.tabs.extend(waiting.tabs);
         }
+        session
     }
 
     /// Writes the recovery file soon.
@@ -900,10 +964,22 @@ impl App {
     }
 
     fn restore(self, session: Session) {
-        self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        if self.folder.with_untracked(Option::is_none) {
+            self.folder.set(session.folder.filter(|folder| folder.is_dir()));
+        }
         let reopen = self.settings.with_untracked(|s| s.environment.reopen);
         let mut ids = Vec::new();
         for old in session.tabs {
+            // Opened by hand while the session was waiting.
+            let open = self.tabs.with_untracked(|tabs| {
+                let path = old.path.as_ref();
+                let same = tabs.iter().find(|t| t.path.with_untracked(|p| p.as_ref() == path));
+                same.filter(|_| path.is_some() && old.unsaved.is_none()).map(|tab| tab.id)
+            });
+            if open.is_some() {
+                ids.push(open);
+                continue;
+            }
             let file = old.path.as_deref().map(files::open).and_then(Result::ok);
             let content = |file: Option<Loaded>| {
                 file.map_or(Content::New(old.kind, String::new()), Content::File)
@@ -934,7 +1010,9 @@ impl App {
         }
         let active =
             ids.get(session.active).copied().flatten().or_else(|| ids.into_iter().flatten().next());
-        self.active.set(active);
+        if self.active.get_untracked().is_none() {
+            self.active.set(active);
+        }
     }
 
     // Things over the window
