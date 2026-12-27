@@ -10,6 +10,8 @@ mod editor;
 mod find;
 mod graph;
 mod jobs;
+#[cfg(target_os = "macos")]
+mod mac_open;
 mod output;
 mod samples;
 mod tab;
@@ -61,7 +63,10 @@ fn main() {
     load_fonts();
     let shown = Rc::new(Cell::new(None));
     let last = shown.clone();
-    Application::new()
+    let application = Application::new();
+    #[cfg(target_os = "macos")]
+    mac_open::listen();
+    application
         .open_window(
             move |window| {
                 let app = app::App::new(folders, store);

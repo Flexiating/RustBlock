@@ -38,6 +38,17 @@ impl System {
 /// What a debugged program needs before `main`, see the file itself.
 const DEBUG_START: &str = include_str!("../assets/debug-start.cpp");
 
+/// What `system` of a program does on a Mac, see the file itself.
+const WINDOWS_COMMANDS: &str = include_str!("../assets/windows-commands.cpp");
+
+/// Whether `code` calls `system`.
+fn calls_system(code: &str) -> bool {
+    code.match_indices("system").any(|(at, name)| {
+        code[at + name.len()..].trim_start().starts_with('(')
+            && !code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+    })
+}
+
 /// The name that a debugged program's code has for the debugger. The real one can have letters that
 /// an older GDB does not find.
 pub const DEBUG_NAME: &str = "rustblock-code.cpp";
@@ -283,7 +294,14 @@ fn build_as(
     let headers = plain_path(&headers);
     let system = System::CURRENT;
     let copy = plain_folder.join(DEBUG_NAME);
-    let arguments = if debug {
+    let text = String::from_utf8_lossy(&code);
+    // Another file of the student's may have changed, so a file that includes one is always built.
+    let alone = !text.lines().any(|l| {
+        l.trim_start()
+            .strip_prefix('#')
+            .is_some_and(|l| l.trim_start().starts_with("include") && l.contains('"'))
+    });
+    let mut arguments = if debug {
         std::fs::write(&copy, &code)?;
         let start = plain_folder.join("start.cpp");
         std::fs::write(&start, DEBUG_START)?;
@@ -303,20 +321,23 @@ fn build_as(
     } else {
         arguments(settings, compiler, system, &headers, name, &output)
     };
+    let commands = system != System::Windows && (calls_system(&text) || !alone);
+    if commands {
+        let file = plain_folder.join("windows-commands.cpp");
+        std::fs::write(&file, WINDOWS_COMMANDS)?;
+        arguments.push(file.into());
+    }
 
     let shown = display(Path::new(compiler.path.file_name().unwrap_or_default()), &arguments);
     let key = {
         let mut parts: Vec<&[u8]> = vec![&code, compiler.version.as_bytes()];
         parts.push(compiler.path.as_os_str().as_encoded_bytes());
         parts.extend(arguments.iter().map(|a| a.as_encoded_bytes()));
+        if commands {
+            parts.push(WINDOWS_COMMANDS.as_bytes());
+        }
         format!("{:016x}", fnv(&parts))
     };
-    // Another file of the student's may have changed, so a file that includes one is always built.
-    let alone = !String::from_utf8_lossy(&code).lines().any(|l| {
-        l.trim_start()
-            .strip_prefix('#')
-            .is_some_and(|l| l.trim_start().starts_with("include") && l.contains('"'))
-    });
     if alone && program.is_file() && std::fs::read_to_string(&key_file).is_ok_and(|old| old == key)
     {
         let log = std::fs::read_to_string(&log_file).unwrap_or_default();
@@ -582,6 +603,74 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&beside).unwrap(), "my notes");
         let left = std::fs::read_dir(source.parent().unwrap()).unwrap().count();
         assert_eq!(left, 2, "no copy is left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_understands_commands_of_windows() {
+        assert!(calls_system("x = std::system (\"a\")"));
+        assert!(!calls_system("chrono::system_clock::now(); my_system(1);"));
+        let mut bench = Bench::new();
+        bench.settings.wextra = true;
+        bench.settings.wshadow = true;
+        bench.settings.extra = "-Werror".into();
+        let folder = bench.folder.path().join("bài tập");
+        std::fs::create_dir_all(folder.join("thu muc")).unwrap();
+        let file = |name: &str, text: &str| std::fs::write(folder.join(name), text).unwrap();
+        file("a", "1 2\n3");
+        file("same", "1 2\r\n3\r\n");
+        file("case", "1  2\n3\n");
+        file("b", "1 2\n4\n");
+        file("long", "1 2\n3\n\n");
+        file("thu muc/a b", "1 2\n3\n");
+        let built = bench.build("bai.cpp", "int main(int n, char**) { return n == 1 ? 0 : 7; }\n");
+        place_beside(&folder.join("bai.cpp"), &built.program.unwrap()).unwrap();
+        let runner = bench.build(
+            "gen.cpp",
+            "#include <cstdio>\n#include <cstdlib>\n\
+             int main(int, char** a) { printf(\"=%d\", std::system(a[1])); }\n",
+        );
+        assert!(runner.diagnostics.is_empty(), "{}", runner.log);
+        let runner = runner.program.expect(&runner.log);
+        let run = |command: &str| {
+            let mut run = process::command(&runner);
+            let output = run.arg(command).current_dir(&folder).output().unwrap();
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        for (command, wanted) in [
+            ("bai.exe", 0),
+            ("BAI.EXE 1", if cfg!(target_os = "macos") { 7 } else { 127 }),
+            ("bai", 0),
+            (r".\bai.exe 1", 7),
+            ("\"bai.exe\" 1 > nul 2>&1", 7),
+            ("bai.exe < a > nul && fc a b >nul", 1),
+            ("fc a same > nul", 0),
+            ("fc a b > NUL", 1),
+            ("fc a long > nul", 1),
+            ("fc a case > nul", 1),
+            ("fc /w a case > nul", 0),
+            ("fc a missing > nul", 2),
+            (r#"fc a "thu muc\a b" > nul"#, 0),
+            (r"copy /y a thu.txt > nul && fc a thu.txt > nul && del thu.txt", 0),
+            ("fc a thu.txt > nul", 2),
+            // Those of the Mac are as they were, with the number in the upper half.
+            ("./bai", 0),
+            ("./bai 1", 7 << 8),
+            ("cmp -s a b", 1 << 8),
+            ("test -f a", 0),
+        ] {
+            assert_eq!(run(command), format!("={wanted}"), "{command}");
+        }
+        assert!(run("fc a same").contains("FC: no differences encountered"));
+        let different = run("fc a b");
+        assert!(different.contains("***** a (2)\n3\n***** b (2)\n4\n"), "{different}");
+        assert!(!folder.join("nul").exists());
+        // In what is debugged too.
+        let source = folder.join("gen.cpp");
+        let (compiler, cache) = (&bench.compiler, bench.folder.path().join("cache"));
+        let stopper = Stopper::default();
+        let built = build_for_debugger(&bench.settings, compiler, &source, &cache, &stopper);
+        assert!(built.unwrap().program.is_some());
     }
 
     #[test]

@@ -1646,11 +1646,6 @@ fn a_generator_runs_the_programs_of_two_other_files() {
                  cout << best;\n";
     let generator = r#"#include <bits/stdc++.h>
 using namespace std;
-#ifdef _WIN32
-const char *BAI = "bai.exe", *TRAU = "trau.exe", *FC = "fc bai.out bai.ans > nul";
-#else
-const char *BAI = "./bai", *TRAU = "./trau", *FC = "cmp -s bai.out bai.ans";
-#endif
 int main() {
     mt19937 rnd(1);
     for (int test = 1; test <= 40; test++) {
@@ -1659,8 +1654,8 @@ int main() {
         inp << n << "\n";
         while (n--) inp << uniform_int_distribution<int>(-9, 9)(rnd) << " ";
         inp.close();
-        if (system(BAI) || system(TRAU)) { cout << "not run"; return 0; }
-        if (system(FC)) { cout << "Test " << test << ": WRONG"; return 0; }
+        if (system("bai.exe") || system("trau.exe")) { cout << "not run"; return 0; }
+        if (system("fc bai.out bai.ans > nul")) { cout << "Test " << test << ": WRONG"; return 0; }
     }
     cout << "all the same";
 }

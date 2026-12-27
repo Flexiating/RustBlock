@@ -189,6 +189,8 @@ impl App {
             let sender = sender.clone();
             store.watch_handed(move |files| sender.send(Message::Opened(files)).is_ok());
         }
+        #[cfg(target_os = "macos")]
+        crate::mac_open::send_to(sender.clone());
         let inner = Inner {
             folders,
             recovery: store.map(write_sessions),
