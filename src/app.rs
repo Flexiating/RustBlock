@@ -158,7 +158,7 @@ pub struct App {
     /// A short message in the status bar.
     pub notice: RwSignal<Option<Text>>,
     /// When building or running was last asked for.
-    launched: RwSignal<Option<(Command, Instant)>>,
+    launched: RwSignal<Option<(Command, Option<TabId>, Instant)>>,
     pub tools: RwSignal<Option<Tools>>,
     pub find: Find,
     pub search: Search,
@@ -966,13 +966,16 @@ impl App {
     }
 
     /// A key that is held down, or stuck, sends one press after the other. Without this, F9 would
-    /// open one window after the other.
+    /// open one window after the other. For another file it is a new press.
     fn held_down(self, command: Command) -> bool {
         const LONGER_THAN_THE_FIRST_REPEAT: Duration = Duration::from_millis(700);
         let now = Instant::now();
         let before = self.launched.get_untracked();
-        self.launched.set(Some((command, now)));
-        before.is_some_and(|(last, at)| last == command && now - at < LONGER_THAN_THE_FIRST_REPEAT)
+        let file = self.active.get_untracked();
+        self.launched.set(Some((command, file, now)));
+        before.is_some_and(|(last, of, at)| {
+            (last, of) == (command, file) && now - at < LONGER_THAN_THE_FIRST_REPEAT
+        })
     }
 
     pub fn run(self, command: Command) {

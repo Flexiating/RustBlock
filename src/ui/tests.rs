@@ -1697,3 +1697,18 @@ fn an_error_shows_in_a_file_that_opens_later() {
     let opened = page.app.open(&path).unwrap();
     assert_eq!(opened.marks.borrow().problems.len(), 1);
 }
+
+#[test]
+fn builds_two_files_right_after_each_other() {
+    // The second is no key that is held down, however soon it comes.
+    let (mut page, first) = Page::with("one.cpp", "int main() {}\n");
+    let second = page.open("two.cpp", "int main() {}\n");
+    for tab in [&first, &second] {
+        page.app.activate(tab.id);
+        page.step();
+        page.key(NamedKey::F9, MAIN);
+        page.wait(|app| !app.jobs.is_busy());
+        let source = tab.path.get_untracked().unwrap();
+        assert!(source.with_extension(std::env::consts::EXE_EXTENSION).is_file());
+    }
+}
