@@ -119,6 +119,8 @@ fn row(app: App, command: Command) -> impl IntoView {
     let reset = small_button(app, icons::UNDO, texts::KEYS_RESET, move || {
         app.give_back_shortcut(command);
     });
+    let reset = Stack::new().children(reset.style(move |s| s.apply_if(!changed(), |s| s.hide())));
+    let reset = reset.style(|s| s.width(24.0).flex_shrink(0.0));
     Stack::horizontal().children((name, shown, remove, reset)).style(|s| {
         s.width_full()
             .height(ROW)

@@ -119,3 +119,20 @@ fn the_value_shows_under_the_pointer() {
     page.wait(|app| !app.jobs.is_busy());
     assert_eq!(shown(page.app), None);
 }
+
+#[test]
+fn a_wrapped_line_stays_clear_of_the_scroll_bar() {
+    let (mut page, tab) = Page::with("a.cpp", &format!("{}\n", "abcde ".repeat(60)));
+    let ed = tab.editor.get_untracked().unwrap();
+    let mut widest: f64 = 0.0;
+    // One of these widths has a word that ends right at the edge.
+    for tests in 260..310 {
+        page.app.tests_width.set(f64::from(tests));
+        page.step();
+        let room = ed.viewport.get_untracked().width();
+        let text = ed.text_layout(0).text.size().width;
+        assert!(text <= room - 8.0, "{text} {room}");
+        widest = widest.max(text / room);
+    }
+    assert!(widest > 0.95, "{widest}");
+}

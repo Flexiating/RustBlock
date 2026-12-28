@@ -169,7 +169,7 @@ pub fn settings_page(app: App, first: Section) -> impl IntoView {
             box_look(s, app.colours())
                 .background(app.colours().sidebar)
                 .border_radius(6.0)
-                .width(820.0)
+                .width(900.0)
                 .max_width(96.pct())
                 .height(704.0)
                 .max_height(96.pct())

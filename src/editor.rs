@@ -407,10 +407,19 @@ fn right_margin(app: App, ed: &Editor) -> impl IntoView + use<> {
 }
 
 /// How every editor looks, also the one with the output.
-pub fn look(editor: TextEditor, app: App, wrap: WrapMethod) -> TextEditor {
+pub fn look(editor: TextEditor, app: App, wraps: impl Fn() -> bool + Copy + 'static) -> TextEditor {
+    /// The bar for scrolling lies over the end of the rows, where a letter would be under it.
+    const BAR: f64 = 10.0;
+    let viewport = editor.editor().viewport;
+    let width = Memo::new(move |_| {
+        // The space after the last word counts too, and would bring the other bar.
+        let space = 0.6 * app.settings.with(|s| s.font_size) as f64;
+        (viewport.with(|seen| seen.width()) - BAR - space).max(100.0) as f32
+    });
     editor.editor_style(move |s| {
         let c = app.colours();
-        s.wrap_method(wrap)
+        let width = width.get();
+        s.wrap_method(if wraps() { WrapMethod::WrapWidth { width } } else { WrapMethod::None })
             .cursor_color(c.primary)
             .selection_color(c.selection)
             .current_line_color(c.line)
@@ -482,31 +491,31 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
     // `margin` has the line numbers.
     let look_tab = tab.clone();
-    let editor = look(editor, app, WrapMethod::None).editor_style(move |s| {
-        let c = app.colours();
-        look_tab.path.track();
-        let editing = app.settings.with(|s| s.editing.clone());
-        let text = look_tab.text();
-        let indent = editing.indent(text.lines(..));
-        s.hide_gutter(true)
-            .wrap_method(if editing.word_wrap { WrapMethod::EditorWidth } else { WrapMethod::None })
-            .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
-            .cursor_surrounding_lines(editing.caret_buffer)
-            .scroll_beyond_last_line(editing.scroll_past_end)
-            .indent_guide(editing.guides)
-            .indent_guide_color(c.muted.multiply_alpha(0.35))
-            .visible_whitespace(c.muted.multiply_alpha(0.6))
-            .render_white_space(match editing.spaces {
-                Spaces::Hidden => RenderWhitespace::None,
-                Spaces::Ends => RenderWhitespace::Boundary,
-                Spaces::Always => RenderWhitespace::All,
-            })
-            .indent_style(if indent.tabs {
-                IndentStyle::Tabs
-            } else {
-                IndentStyle::Spaces(indent.size as u8)
-            })
-    });
+    let editor = look(editor, app, move || app.settings.with(|s| s.editing.word_wrap))
+        .editor_style(move |s| {
+            let c = app.colours();
+            look_tab.path.track();
+            let editing = app.settings.with(|s| s.editing.clone());
+            let text = look_tab.text();
+            let indent = editing.indent(text.lines(..));
+            s.hide_gutter(true)
+                .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
+                .cursor_surrounding_lines(editing.caret_buffer)
+                .scroll_beyond_last_line(editing.scroll_past_end)
+                .indent_guide(editing.guides)
+                .indent_guide_color(c.muted.multiply_alpha(0.35))
+                .visible_whitespace(c.muted.multiply_alpha(0.6))
+                .render_white_space(match editing.spaces {
+                    Spaces::Hidden => RenderWhitespace::None,
+                    Spaces::Ends => RenderWhitespace::Boundary,
+                    Spaces::Always => RenderWhitespace::All,
+                })
+                .indent_style(if indent.tabs {
+                    IndentStyle::Tabs
+                } else {
+                    IndentStyle::Spaces(indent.size as u8)
+                })
+        });
 
     let ed = editor.editor().clone();
     ed.cursor.set(caret(tab.start.get()));
@@ -990,7 +999,7 @@ pub fn small_editor(
         }
         keys.handle_keypress(ed, press)
     });
-    let editor = look(editor, app, WrapMethod::EditorWidth).editor_style(|s| {
+    let editor = look(editor, app, || true).editor_style(|s| {
         s.hide_gutter(true).current_line_color(Color::TRANSPARENT).scroll_beyond_last_line(false)
     });
     let ed = editor.editor().clone();
