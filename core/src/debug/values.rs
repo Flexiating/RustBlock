@@ -67,7 +67,7 @@ fn tidy_leaf(value: &str) -> String {
     }
     if value.starts_with("std::") && !value.contains('{') {
         let empty = ["length 0", "with 0 elements", "is empty"];
-        if empty.iter().any(|sign| value.contains(sign)) {
+        if value == "std::bitset" || empty.iter().any(|sign| value.contains(sign)) {
             return "{}".into();
         }
     }
@@ -92,7 +92,9 @@ pub fn from_gdb(name: impl Into<String>, text: &str) -> Variable {
     if !text[close + 1..].trim().is_empty() {
         return Variable::leaf(name, text);
     }
-    let map = text.starts_with("std::") && text[..open].contains("map");
+    // The places of a `bitset` that are 1.
+    let map = text.starts_with("std::")
+        && (text[..open].contains("map") || text[..open].contains("bitset"));
     let mut parts = Vec::new();
     let mut place = 0usize;
     for item in split(&text[open + 1..close]) {
@@ -247,6 +249,21 @@ fn split(text: &str) -> Vec<&str> {
     all
 }
 
+/// The type of `x` or `y` in `auto [x, y]`, which debuggers call
+/// `tuple_element<1, pair<int, string>>::type`.
+pub fn bound_kind(kind: &str) -> Option<String> {
+    let inside = kind.strip_prefix("tuple_element<")?;
+    let (which, of) = inside.split_once(", ")?;
+    let of = &of[of.find('<')? + 1..of.rfind(">::type")?.checked_sub(1)?];
+    let mut depth = 0;
+    let parts = of.split(|c| {
+        depth += i32::from(c == '<') - i32::from(c == '>');
+        c == ',' && depth == 0
+    });
+    let kind = parts.into_iter().nth(which.parse().ok()?)?.trim();
+    Some(kind.strip_suffix(" const").unwrap_or(kind).to_string())
+}
+
 /// `vector<pair<int, string>>` for the long names that debuggers give.
 pub fn tidy_kind(kind: &str) -> String {
     let kind = kind.replace("std::__cxx11::", "").replace("std::__1::", "").replace("std::", "");
@@ -331,6 +348,18 @@ mod tests {
         assert!(cut.parts.is_empty());
         let long = format!("{{{}}}", vec!["số"; 500].join(", "));
         assert!(from_gdb("a", &long).value.len() < 400);
+    }
+
+    #[test]
+    fn names_that_share_a_pair() {
+        let kind = |text: &str| bound_kind(text).unwrap_or_default();
+        assert_eq!(
+            kind("tuple_element<1, pair<string const, map<int, int>>>::type &&"),
+            "map<int, int>"
+        );
+        assert_eq!(kind("tuple_element<0, pair<string const, int>>::type"), "string");
+        assert_eq!(kind("const tuple_element<0, x>"), "");
+        assert_eq!(kind("tuple_element<9, pair<int, int>>::type"), "");
     }
 
     #[test]

@@ -19,6 +19,8 @@ pub struct Gdb {
     globals: Option<Vec<(String, String)>>,
     /// What GDB printed as text for the last command.
     text: String,
+    /// How many parts of an array or a container GDB shows now.
+    parts: usize,
 }
 
 impl Gdb {
@@ -51,6 +53,7 @@ impl Gdb {
 impl Backend for Gdb {
     fn start(&mut self, link: &mut Link, task: &Task, lines: &BTreeSet<usize>) -> Answer<()> {
         let elements = format!("-gdb-set print elements {MAX_PARTS}");
+        self.parts = MAX_PARTS;
         self.try_all(
             link,
             &[
@@ -161,11 +164,11 @@ impl Backend for Gdb {
             }
             let kind = values::tidy_kind(variable["type"].as_str().unwrap_or(""));
             let value = match variable["value"].as_str() {
-                Some(value) => value.to_string(),
-                None => self.start(link, name, &kind),
+                Some(value) if !is_address(value) => value.to_string(),
+                _ => self.start(link, name, &kind),
             };
             let mut shown = values::from_gdb(name, &value);
-            shown.kind = kind;
+            shown.kind = values::bound_kind(&kind).unwrap_or(kind);
             if variable["arg"] == "1" { &mut arguments } else { &mut all }.push(shown);
         }
         Ok((arguments, all))
@@ -179,12 +182,19 @@ impl Backend for Gdb {
         if calls {
             self.ask(link, &format!("-break-disable {breakpoints}"))?;
         }
-        let typed = format!("whatis {what}");
-        let known = self.ask(link, &format!("-interpreter-exec console {}", quote(&typed)));
-        let kind = self.text.lines().find_map(|line| line.strip_prefix("type = "));
-        let kind = values::tidy_kind(kind.unwrap_or(""));
+        let (mut kind, mut known) = self.kind(link, what);
+        let mut asked = what.to_string();
+        // GCC leaves out what the program does not call, such as `size` of a queue.
+        if known.is_err()
+            && let Some((of, method)) = method(what)
+            && let (of_kind, Ok(())) = self.kind(link, of)
+            && let Some(inner) = without_method(of, &of_kind, method)
+        {
+            (kind, known) = self.kind(link, &inner);
+            asked = inner;
+        }
         let value = match known {
-            Ok(_) => self.start(link, &format!("({what})"), &kind),
+            Ok(()) => self.start(link, &format!("({asked})"), &kind),
             Err(error) => format!("<{error}>"),
         };
         if calls {
@@ -240,9 +250,54 @@ impl Backend for Gdb {
 }
 
 impl Gdb {
+    /// What `whatis` says.
+    fn kind(&mut self, link: &mut Link, what: &str) -> (String, Answer<()>) {
+        let typed = quote(&format!("whatis {what}"));
+        let known = self.ask(link, &format!("-interpreter-exec console {typed}"));
+        let kind = self.text.lines().find_map(|line| line.strip_prefix("type = "));
+        (values::tidy_kind(kind.unwrap_or("")), known.map(|_| ()))
+    }
+
+    /// GDB takes a hundred parts at each level, and shows a container in a container so slowly that
+    /// a step takes seconds, or minutes with a `vector` of three dimensions. So the more there is,
+    /// the fewer parts of each level are shown.
+    fn limit(&mut self, link: &mut Link, name: &str, kind: &str) {
+        let levels = containers(kind);
+        let mut most = MAX_PARTS;
+        if levels > 1 {
+            let mut sizes = Vec::new();
+            let mut inner = name.to_string();
+            let mut rest = kind;
+            while sizes.len() < levels {
+                if sizes.is_empty() && rest.ends_with(']') {
+                    sizes.push(MAX_PARTS);
+                } else if let Some(of) = rest.strip_prefix("vector<") {
+                    let size = self.value(link, &format!("({inner}).size()")).parse();
+                    // The first one can be shorter than the others, as in a list of edges.
+                    sizes.push(size.unwrap_or(MAX_PARTS).clamp(16, MAX_PARTS));
+                    rest = of;
+                } else {
+                    sizes.push(MAX_PARTS);
+                    rest = "";
+                }
+                inner.push_str("[0]");
+            }
+            most = parts_of_each(&sizes);
+        }
+        if self.parts != most {
+            self.parts = most;
+            let _ = self.ask(link, &format!("-gdb-set print elements {most}"));
+        }
+    }
+
     fn start(&mut self, link: &mut Link, name: &str, kind: &str) -> String {
+        self.limit(link, name, kind);
         let asked = start_of(name, kind);
         let mut value = self.value(link, &asked);
+        if is_address(&value) {
+            // A reference, of which only the place was told.
+            value = self.value(link, &format!("*&{asked}"));
+        }
         // Many equal values count as one, so GDB may not say that there are more.
         if asked != name && value.ends_with('}') && !value.ends_with("...}") {
             value.pop();
@@ -259,6 +314,83 @@ impl Gdb {
             Err(error) => format!("<{error}>"),
         }
     }
+}
+
+/// Whether this is `@0x7ffe1234`, a reference without its value.
+fn is_address(value: &str) -> bool {
+    value.starts_with("@0x") && !value.contains(": ")
+}
+
+/// How many containers are inside each other in a type, with an array of them as one more.
+fn containers(kind: &str) -> usize {
+    const ALL: [&str; 13] = [
+        "vector",
+        "deque",
+        "list",
+        "forward_list",
+        "array",
+        "set",
+        "multiset",
+        "map",
+        "multimap",
+        "unordered_set",
+        "unordered_map",
+        "unordered_multiset",
+        "unordered_multimap",
+    ];
+    let (mut open, mut now, mut most, mut name) = (Vec::new(), 0, 0, 0);
+    for (at, c) in kind.char_indices() {
+        match c {
+            '<' => {
+                let is = ALL.contains(&&kind[name..at]);
+                open.push(is);
+                now += usize::from(is);
+                most = most.max(now);
+            }
+            '>' => now -= usize::from(open.pop() == Some(true)),
+            _ => {}
+        }
+        if !c.is_alphanumeric() && c != '_' {
+            name = at + c.len_utf8();
+        }
+    }
+    most + usize::from(most > 0 && kind.ends_with(']'))
+}
+
+/// How many parts of each level can be shown, for containers of these sizes in each other.
+fn parts_of_each(sizes: &[usize]) -> usize {
+    const TOGETHER: usize = 1600;
+    let all = |most| sizes.iter().fold(1_usize, |all, size| all.saturating_mul(*size.min(&most)));
+    (5..=MAX_PARTS).rev().find(|most| all(*most) <= TOGETHER).unwrap_or(5)
+}
+
+/// `q` and `size` for `q.size()`.
+fn method(what: &str) -> Option<(&str, &str)> {
+    let (of, method) = what.trim().strip_suffix("()")?.rsplit_once('.')?;
+    Some((of.trim(), method.trim()))
+}
+
+/// The same as `of.method()`, from the parts of the containers of GCC.
+fn without_method(of: &str, kind: &str, method: &str) -> Option<String> {
+    let kind = kind.trim_end_matches([' ', '&']).trim_start_matches("const ");
+    let kind = kind.split('<').next()?;
+    let size = match kind {
+        "queue" | "stack" | "priority_queue" => format!("({of}).c.size()"),
+        "set" | "multiset" | "map" | "multimap" => {
+            format!("({of})._M_t._M_impl._M_node_count")
+        }
+        _ if kind.starts_with("unordered_") => format!("({of})._M_h._M_element_count"),
+        "vector" | "deque" if method == "empty" => format!("({of}).size()"),
+        _ => return None,
+    };
+    Some(match (method, kind) {
+        ("size", _) => size,
+        ("empty", _) => format!("{size} == 0"),
+        ("front" | "back", "queue") => format!("({of}).c.{method}()"),
+        ("top", "stack") => format!("({of}).c.back()"),
+        ("top", "priority_queue") => format!("({of}).c.front()"),
+        _ => return None,
+    })
 }
 
 /// GDB reads an array completely before it shows the start, and those of contest programs are large.
@@ -501,6 +633,41 @@ mod tests {
         ] {
             assert_eq!(start_of("a", kind), asked, "{kind}");
         }
+    }
+
+    #[test]
+    fn shows_less_of_containers_in_containers() {
+        for (kind, levels) in [
+            ("int [5][5]", 0),
+            ("vector<int>", 1),
+            ("string", 0),
+            ("vector<pair<int, int>> [100]", 2),
+            ("queue<int, deque<int>>", 1),
+            ("map<string, vector<set<int>>>", 3),
+            ("pair<vector<int>, vector<int>>", 1),
+        ] {
+            assert_eq!(containers(kind), levels, "{kind}");
+        }
+        assert_eq!(parts_of_each(&[100, 16]), 100);
+        assert_eq!(parts_of_each(&[100, 100]), 40);
+        assert_eq!(parts_of_each(&[100, 100, 100]), 11);
+        assert_eq!(parts_of_each(&[16, 100, 1]), 100);
+    }
+
+    #[test]
+    fn calls_that_the_program_does_not_have() {
+        let inner = |what: &str, kind: &str| {
+            let (of, method) = method(what)?;
+            without_method(of, kind, method)
+        };
+        assert_eq!(inner("q.size()", "queue<int, deque<int>>").unwrap(), "(q).c.size()");
+        assert_eq!(inner("a[1].top()", "priority_queue<int>").unwrap(), "(a[1]).c.front()");
+        assert_eq!(
+            inner("m.empty()", "map<int, int> &").unwrap(),
+            "(m)._M_t._M_impl._M_node_count == 0"
+        );
+        assert_eq!(inner("x.f()", "P"), None);
+        assert_eq!(inner("x", "P"), None);
     }
 
     #[test]

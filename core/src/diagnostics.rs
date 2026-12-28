@@ -68,7 +68,14 @@ fn located(line: &str) -> Option<Diagnostic> {
 }
 
 fn linker(line: &str) -> Option<Diagnostic> {
-    let message = ["undefined reference to ", "multiple definition of "]
+    // The one before the last is for arrays of more than 2 GB, the last for a program that runs.
+    let marks = [
+        "undefined reference to ",
+        "multiple definition of ",
+        "relocation truncated to fit",
+        "cannot open output file ",
+    ];
+    let message = marks
         .iter()
         .find_map(|mark| line.find(mark).map(|at| line[at..].to_string()))
         // Apple's linker names what is missing on a line of its own.

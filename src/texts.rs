@@ -304,6 +304,7 @@ texts! {
     CRASH_ABORT: "Chương trình tự hủy, thường do exception hoặc assert", "Program aborted, usually an exception or assert";
     CRASH_TRAP: "Chia cho 0, hoặc một hàm thiếu return", "Division by zero, or a function without its return";
     CRASH_LIBRARY: "Thiếu thư viện của trình biên dịch", "A library of the compiler is missing";
+    CRASH_INSTRUCTION: "Bộ xử lý của máy không chạy được một lệnh, thường do #pragma GCC target", "The processor does not know a command, usually because of #pragma GCC target";
     OUTPUT_CUT: "(chỉ giữ 5000 dòng cuối)", "(only the last 5000 lines are kept)";
     PB_DS: "Trình biên dịch của Apple không có ext/pb_ds", "Apple’s compiler does not have ext/pb_ds";
 
