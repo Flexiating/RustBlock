@@ -139,3 +139,21 @@ fn a_wrapped_line_stays_clear_of_the_scroll_bar() {
     }
     assert!(widest > 0.95, "{widest}");
 }
+
+#[test]
+fn the_old_keys_of_windows_cut_copy_and_paste() {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (mut page, tab) = Page::with("a.cpp", "one two\n");
+    tab.select(0..3);
+    page.key(NamedKey::Insert, MAIN);
+    tab.select(7..7);
+    page.key(NamedKey::Insert, Modifiers::SHIFT);
+    assert_eq!(tab.text().to_string(), "one twoone\n");
+    tab.select(0..4);
+    page.key(NamedKey::Delete, Modifiers::SHIFT);
+    assert_eq!(tab.text().to_string(), "twoone\n");
+    page.key(NamedKey::Insert, Modifiers::SHIFT);
+    assert_eq!(tab.text().to_string(), "one twoone\n");
+}

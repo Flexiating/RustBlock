@@ -306,6 +306,8 @@ fn keymap() -> KeypressMap {
         add(Key::Named(NamedKey::ArrowRight), main, EditorCommand::Move(MoveCommand::WordForward));
         let cut = EditorCommand::Edit(EditCommand::ClipboardCut);
         add(Key::Named(NamedKey::Delete), Modifiers::SHIFT, cut);
+        let copy = EditorCommand::Edit(EditCommand::ClipboardCopy);
+        add(Key::Named(NamedKey::Insert), main, copy);
     }
     map
 }
