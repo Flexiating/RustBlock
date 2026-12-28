@@ -1,16 +1,19 @@
 //! Debugging the open file: breakpoints, and what the window shows while the program waits.
 
 use std::collections::{BTreeSet, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use floem::prelude::*;
 use rustblock_core::Language;
+use rustblock_core::debug::values::Variable;
 use rustblock_core::debug::{self, Go, Pause};
+use rustblock_core::hover;
 
 use crate::app::{App, Panel};
 use crate::jobs::{Job, Status, What};
-use crate::tab::Tab;
+use crate::tab::{Tab, TabData, TabId};
 use crate::texts;
 
 /// A step mostly takes less than this. Until then nothing changes, or everything would flicker.
@@ -32,9 +35,20 @@ pub struct Debug {
     pub note: RwSignal<bool>,
     /// The program was started with typed input.
     pub typed: RwSignal<bool>,
+    /// What the pointer rests on.
+    pub hover: RwSignal<Option<Hover>>,
     /// It goes on from `pause`, and nobody knows yet if only for a moment.
     moves: RwSignal<bool>,
     steps: RwSignal<u64>,
+}
+
+/// Something in the code whose value is shown beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hover {
+    pub tab: TabId,
+    pub range: Range<usize>,
+    /// `None` until the debugger has answered.
+    pub value: Option<Variable>,
 }
 
 impl Debug {
@@ -47,6 +61,7 @@ impl Debug {
             watching: RwSignal::new(true),
             note: RwSignal::new(false),
             typed: RwSignal::new(true),
+            hover: RwSignal::new(None),
             moves: RwSignal::new(false),
             steps: RwSignal::new(0),
         }
@@ -128,6 +143,49 @@ impl App {
         }
     }
 
+    /// Finds out the value of the code at `at`, or of what is chosen there.
+    pub fn look_under(self, tab: &Tab, at: usize) {
+        if !self.jobs.is_source(tab) {
+            return;
+        }
+        let text = tab.text();
+        let line = TabData::line_range(&text, text.line_of_offset(at.min(text.len())));
+        let code = text.slice_to_cow(line.clone());
+        let chosen = tab.selection();
+        let range = if !chosen.is_empty()
+            && chosen.contains(&at)
+            && line.start <= chosen.start
+            && chosen.end <= line.end
+        {
+            chosen
+        } else {
+            let Some(range) = hover::expression_at(&code, at - line.start) else { return };
+            line.start + range.start..line.start + range.end
+        };
+        let what = code[range.start - line.start..range.end - line.start].trim().to_string();
+        let found = self.debug.pause.with_untracked(|pause| {
+            let pause = pause.as_deref()?;
+            let named = |name: &str| {
+                let all = [&pause.locals, &pause.arguments, &pause.globals, &pause.watches];
+                // The last of the same name is the innermost.
+                all.into_iter().find_map(|all| all.iter().rev().find(|v| v.name == name)).cloned()
+            };
+            if let Some(value) = named(&what) {
+                return Some(Some(value));
+            }
+            // Only of a variable. A place of a map would be made by looking at it.
+            let owner = named(hover::first_name(&what)).or_else(|| named("this"))?;
+            let makes = owner.kind.contains("map<") && what.contains('[');
+            (hover::is_quiet(&what) && !makes).then_some(None)
+        });
+        let Some(value) = found else { return };
+        let asks = value.is_none();
+        self.debug.hover.set(Some(Hover { tab: tab.id, range, value }));
+        if asks && let Job::Debugging(_, debugger) = self.jobs.job.get_untracked() {
+            debugger.send(debug::Command::Evaluate(what));
+        }
+    }
+
     pub fn show_frame(self, frame: usize) {
         if let Job::Debugging(_, debugger) = self.jobs.job.get_untracked() {
             debugger.send(debug::Command::Frame(frame));
@@ -152,6 +210,11 @@ impl App {
             debug::Event::Watched(values) => self.debug.pause.update(|pause| {
                 if let Some(pause) = pause {
                     Arc::make_mut(pause).watches = values;
+                }
+            }),
+            debug::Event::Evaluated(value) => self.debug.hover.update(|hover| {
+                if let Some(hover) = hover {
+                    hover.value.get_or_insert(value);
                 }
             }),
             debug::Event::Resumed => self.resumed(),
@@ -179,7 +242,7 @@ impl App {
             self.new_output();
         }
         let Some(tab) = self.source_tab() else { return };
-        let at = line.checked_sub(1).map(|line| crate::tab::TabData::line_range(&tab.text(), line));
+        let at = line.checked_sub(1).map(|line| TabData::line_range(&tab.text(), line));
         tab.mark(|marks| marks.now = at.as_ref().map(|at| at.start));
         if line > 0 {
             self.go_to(&tab, line - 1, 0);
@@ -191,6 +254,7 @@ impl App {
         let debug = self.debug;
         let step = debug.steps.get_untracked() + 1;
         debug.steps.set(step);
+        debug.hover.set(None);
         debug.moves.set(true);
         Timer::after(STEP, move || {
             if debug.steps.get_untracked() != step || !self.is_debugging() {
@@ -214,6 +278,7 @@ impl App {
         self.debug.steps.update(|n| *n += 1);
         self.debug.moves.set(false);
         self.debug.pause.set(None);
+        self.debug.hover.set(None);
         self.debug.before.set(None);
         for tab in self.tabs.get_untracked() {
             tab.mark(|marks| marks.now = None);

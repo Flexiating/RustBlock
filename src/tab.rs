@@ -18,6 +18,7 @@ use rustblock_core::diagnostics::Severity;
 use rustblock_core::files::{Format, Loaded, Stamp};
 use rustblock_core::snippets::FileKind;
 
+use crate::changes::Changes;
 use crate::samples::Tests;
 
 pub type TabId = u64;
@@ -56,6 +57,8 @@ pub struct TabData {
     pub breakpoints: RwSignal<Vec<usize>>,
     /// The same for the lines that the student marked.
     pub bookmarks: RwSignal<Vec<usize>>,
+    /// What was changed since it was opened.
+    pub changes: RwSignal<Changes>,
     pub tests: Tests,
     /// Goes up when the student wants to see the names that fit.
     pub asked: RwSignal<u64>,
@@ -109,6 +112,7 @@ impl TabData {
                 tests,
                 breakpoints: RwSignal::new(Vec::new()),
                 bookmarks: RwSignal::new(Vec::new()),
+                changes: RwSignal::new(Changes::default()),
                 asked: RwSignal::new(0),
                 path: RwSignal::new(path),
                 number,
@@ -128,7 +132,9 @@ impl TabData {
         let weak = Rc::downgrade(&tab);
         tab.doc.add_on_update(move |update| {
             let Some(tab) = weak.upgrade() else { return };
+            let text = tab.text();
             for delta in update.deltas() {
+                tab.changes.update(|all| all.edited(delta, &text));
                 let mut moved = Transformer::new(delta);
                 let mut marks = tab.marks.borrow_mut();
                 for (_, range, _) in &mut marks.problems {
@@ -173,6 +179,9 @@ impl TabData {
         };
         if self.dirty.get_untracked() != dirty {
             self.dirty.set(dirty);
+            if !dirty {
+                self.changes.update(Changes::taken_back);
+            }
         }
     }
 
@@ -180,6 +189,7 @@ impl TabData {
     pub fn was_saved(&self, text: Rope, stamp: Option<Stamp>) {
         *self.saved.borrow_mut() = text;
         self.stamp.set(stamp);
+        self.changes.update(Changes::saved);
         self.update_dirty();
     }
 

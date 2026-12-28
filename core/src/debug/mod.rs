@@ -83,6 +83,8 @@ pub enum Command {
     /// Show the variables of another function in the list of calls.
     Frame(usize),
     Watches(Vec<String>),
+    /// Work this out once, for the pointer on it.
+    Evaluate(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +116,7 @@ pub enum Event {
     Paused(Arc<Pause>),
     /// The answers to other watches, at the same pause.
     Watched(Vec<Variable>),
+    Evaluated(Variable),
     Ended(Ending, Duration),
     /// The debugger itself did not work.
     Failed(String),
@@ -533,6 +536,12 @@ impl Session<'_> {
                     self.watches = watches;
                     if paused {
                         notify(Event::Watched(self.watched()?));
+                    }
+                }
+                Some(Input::Command(Command::Evaluate(what))) => {
+                    if paused {
+                        let value = self.backend.watch(&mut self.link, self.frame, &what)?;
+                        notify(Event::Evaluated(value));
                     }
                 }
                 Some(Input::Command(Command::Frame(frame))) => {

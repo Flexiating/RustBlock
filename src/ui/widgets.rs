@@ -288,6 +288,9 @@ pub fn over_window(app: App, content: impl IntoView + 'static, from_top: bool) -
         // Nothing reaches the window behind.
         .on_event_stop(listener::KeyDown, |_, _| {});
     keys_first(layer, move |key, held| {
+        if app.take_shortcut(key, held) {
+            return true;
+        }
         // A list that is open on it comes first.
         if menu_bar::key(app, key, held) {
             return true;

@@ -1,8 +1,10 @@
 //! Finding text in the open file.
 
 use std::collections::HashMap;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
 
 /// More matches than this are not useful, and marking them would slow the window down.
 pub const MAX_MATCHES: usize = 10_000;
@@ -163,20 +165,94 @@ pub fn previous(matches: &[Range<usize>], offset: usize) -> Option<usize> {
 /// A larger file is not looked through each time something is chosen.
 const SAME_WORDS_UP_TO: usize = 300_000;
 
-/// Where else the chosen word stands, as Code::Blocks marks it. Empty when what is chosen is not
-/// one whole word of two letters or more.
-pub fn same_words(text: &str, chosen: Range<usize>) -> Vec<Range<usize>> {
+/// Which places of a chosen word are marked, with the choices of Code::Blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SameWords {
+    pub match_case: bool,
+    pub whole_word: bool,
+    /// Something shorter is not looked for.
+    pub letters: usize,
+}
+
+impl Default for SameWords {
+    fn default() -> Self {
+        Self { match_case: true, whole_word: true, letters: 2 }
+    }
+}
+
+impl SameWords {
+    pub const LETTERS: RangeInclusive<usize> = 1..=20;
+}
+
+/// Where else the chosen text stands, as Code::Blocks marks it. Empty when it is no word or a part
+/// of one, or too short.
+pub fn same_words(text: &str, chosen: Range<usize>, how: SameWords) -> Vec<Range<usize>> {
     let part = |c: char| c.is_alphanumeric() || c == '_';
     let Some(word) = text.get(chosen.clone()) else { return Vec::new() };
     if text.len() > SAME_WORDS_UP_TO
-        || word.chars().nth(1).is_none()
+        || word.is_empty()
+        || word.chars().take(how.letters).count() < how.letters
         || !word.chars().all(part)
-        || !is_whole(text, &chosen)
+        || how.whole_word && !is_whole(text, &chosen)
     {
         return Vec::new();
     }
-    let all = text.match_indices(word).map(|(at, _)| at..at + word.len());
-    all.filter(|range| *range != chosen && is_whole(text, range)).collect()
+    let how = How { match_case: how.match_case, whole_word: how.whole_word };
+    let mut all = find_all(text, word, how);
+    all.retain(|range| *range != chosen);
+    all
+}
+
+/// Where Ctrl with an arrow goes from `at`, when it stops at the parts of `soLuong` and `so_luong`
+/// too.
+pub fn camel_step(text: &str, at: usize, forward: bool) -> usize {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Sort {
+        Space,
+        Line,
+        Sign,
+        Low,
+        Up,
+        Digit,
+    }
+    let sort = |c: char| match c {
+        '\n' => Sort::Line,
+        c if c.is_whitespace() => Sort::Space,
+        c if c.is_numeric() => Sort::Digit,
+        c if c.is_uppercase() => Sort::Up,
+        c if c.is_alphabetic() => Sort::Low,
+        _ => Sort::Sign,
+    };
+    // Whether a part starts between these two, `next` being what follows them.
+    let starts = |before: char, after: char, next: Option<char>| {
+        let (before, after) = (sort(before), sort(after));
+        match (before, after) {
+            (_, Sort::Space) => false,
+            (_, Sort::Line) | (Sort::Line, _) => true,
+            (Sort::Up, Sort::Low) => false,
+            // `Tree` of `RBTree`.
+            (Sort::Up, Sort::Up) => next.is_some_and(|c| sort(c) == Sort::Low),
+            _ => before != after,
+        }
+    };
+    let is_start = |at: usize| {
+        let mut after = text[at..].chars();
+        match (text[..at].chars().next_back(), after.next()) {
+            (Some(before), Some(first)) => starts(before, first, after.next()),
+            _ => true,
+        }
+    };
+    let mut at = at;
+    loop {
+        let letter =
+            if forward { text[at..].chars().next() } else { text[..at].chars().next_back() };
+        let Some(letter) = letter else { return at };
+        at = if forward { at + letter.len_utf8() } else { at - letter.len_utf8() };
+        if is_start(at) {
+            return at;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -190,10 +266,35 @@ mod tests {
 
     #[test]
     fn marks_the_same_word_but_not_a_part_of_another() {
-        let text = "sum = sum + summary; // sum";
-        assert_eq!(same_words(text, 0..3), vec![6..9, 24..27]);
-        assert_eq!(same_words(text, 0..2), Vec::new());
-        assert_eq!(same_words(text, 3..5), Vec::new());
+        let text = "sum = sum + summary; // Sum";
+        let how = SameWords::default();
+        assert_eq!(same_words(text, 0..3, how), vec![6..9]);
+        assert_eq!(same_words(text, 0..2, how), Vec::new());
+        assert_eq!(same_words(text, 3..5, how), Vec::new());
+        let loose = SameWords { match_case: false, whole_word: false, letters: 3 };
+        assert_eq!(same_words(text, 0..3, loose), vec![6..9, 12..15, 24..27]);
+        assert_eq!(same_words(text, 0..2, loose), Vec::new());
+    }
+
+    #[test]
+    fn stops_at_the_parts_of_a_name() {
+        let text = "soLuong RBTree[x1] =  tổng_dài;\n  a";
+        let mut stops = vec![0];
+        while *stops.last().unwrap() < text.len() {
+            stops.push(camel_step(text, *stops.last().unwrap(), true));
+        }
+        let parts: Vec<_> = stops.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+        let wanted = [
+            "so", "Luong ", "RB", "Tree", "[", "x", "1", "] ", "=  ", "tổng", "_", "dài", ";",
+            "\n  ", "a",
+        ];
+        assert_eq!(parts, wanted);
+        let mut back = vec![text.len()];
+        while *back.last().unwrap() > 0 {
+            back.push(camel_step(text, *back.last().unwrap(), false));
+        }
+        back.reverse();
+        assert_eq!(back, stops);
     }
 
     #[test]

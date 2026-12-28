@@ -153,9 +153,13 @@ The dialog has the sections of Code::Blocks: Environment (language, theme, start
 | Strip trailing blanks, End files with blank line | On or off, done when saving. The line with the cursor keeps its spaces | On, as in Code::Blocks |
 | End-of-line mode | As the computer, CR LF, LF, for new files | As the computer |
 | Word wrap | On or off. Not as in Code::Blocks, asked for by the owner | On |
+| Use changebar | On or off: yellow beside the lines that changed, green once they are saved | On, as in Code::Blocks |
+| Highlight text beyond margin | On or off, with the column of the right margin hint | Off |
+| Words considering CamelCase | On or off: Ctrl with an arrow stops inside `soLuong` | Off, as in Code::Blocks |
 | Simple Home key, Show indentation guides, Right margin hint | On or off | Off, as in Code::Blocks |
 | Smooth caret | On or off: the caret glides to its new place | On |
 | Caret blink rate, caret width | 100 to 1000 ms, 1 to 3 | 500 ms, 2 |
+| Caret style, Editor caret buffer | Line or block, 0 to 10 lines that stay in view around the caret | Line, 1 |
 | Highlight braces, Scroll beyond last line | On or off | On |
 | Autoselect single match | On or off: Ctrl+Space puts in the only name that fits | Off |
 | Search directories | Folders for the compiler and for the linker | Empty |
@@ -171,7 +175,10 @@ The dialog has the sections of Code::Blocks: Environment (language, theme, start
 | Selection brace completion | On or off | Off, as in Code::Blocks |
 | Code completion, Case sensitive | On or off | On, off |
 | Theme | Dark, light, classic | Dark |
-| Highlight occurrences of the chosen word | On or off, in files up to 300 KB | On |
+| Highlight occurrences of the chosen word | On or off, in files up to 300 KB. Case sensitive, whole words only, and from 1 to 20 letters | On, on, on, 2 |
+| Keyboard shortcuts | A key for each command of the menus. The keys that edit text stay as they are, and a key that another command had is taken from it | As in Code::Blocks |
+| Toolbar icon size | Small, normal, large | Small |
+| Evaluate expression under cursor | On or off: while a debugged program waits, resting the pointer on a variable or on chosen code shows its value | On |
 | Run in a console window | On or off | On |
 | Autolaunch after typing # letters | 1 to 9 | 2 |
 | Default code | A text for each of C/C++ source, C/C++ header and Python source | Empty, `#pragma once`, empty |

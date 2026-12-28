@@ -12,6 +12,7 @@ pub mod files;
 pub mod graph;
 pub mod headers;
 pub mod highlight;
+pub mod hover;
 mod names;
 pub mod process;
 pub mod quick_open;

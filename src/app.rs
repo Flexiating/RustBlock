@@ -23,7 +23,8 @@ use rustblock_core::snippets::{self, FileKind, Snippet};
 use rustblock_core::toolchain::{self, Compiler, Python};
 use rustblock_core::{Language, compile, edit, quick_open, samples};
 
-use crate::commands::Command;
+use crate::changes::Changes;
+use crate::commands::{Command, Keys, assign, give_back};
 use crate::debug::Debug;
 use crate::find::{Find, Search};
 use crate::graph::GraphTab;
@@ -169,6 +170,9 @@ pub struct App {
     pub search: Search,
     /// The settings as the open dialog has them.
     pub draft: RwSignal<Settings>,
+    /// The next keys are for this command, and what became of the last ones.
+    pub shortcut_for: RwSignal<Option<Command>>,
+    pub shortcut_note: RwSignal<String>,
     pub jobs: Jobs,
     pub debug: Debug,
     /// The tests on the right.
@@ -256,6 +260,8 @@ impl App {
             find: Find::new(),
             search: Search::new(),
             draft: RwSignal::new(Settings::default()),
+            shortcut_for: RwSignal::new(None),
+            shortcut_note: RwSignal::new(String::new()),
             jobs: Jobs::new(),
             debug: Debug::new(),
             tests: RwSignal::new(window.tests),
@@ -471,7 +477,54 @@ impl App {
     /// Opens the settings with a copy, which counts once it is accepted.
     pub fn open_settings(self, section: Section) {
         self.draft.set(self.settings.get_untracked());
+        self.shortcut_for.set(None);
+        self.shortcut_note.set(String::new());
         self.overlay.set(Some(Overlay::Settings(section)));
+    }
+
+    /// Takes the keys that a command waits for in the settings. `false` when none does.
+    pub fn take_shortcut(self, key: &Key, held: Modifiers) -> bool {
+        let Some(command) = self.shortcut_for.get_untracked() else { return false };
+        if matches!(
+            key,
+            Key::Named(
+                NamedKey::Control
+                    | NamedKey::Shift
+                    | NamedKey::Alt
+                    | NamedKey::AltGraph
+                    | NamedKey::Meta
+            )
+        ) {
+            return true;
+        }
+        let mut note = String::new();
+        if *key != Key::Named(NamedKey::Escape) {
+            let Some(keys) = Keys::of(key, held) else {
+                self.shortcut_note.set(self.t(texts::KEYS_REFUSED).into());
+                return true;
+            };
+            let mut had = None;
+            self.draft.update(|s| had = assign(&mut s.shortcuts, command, keys));
+            if let Some(other) = had {
+                note = self.taken_from(other, &keys.show());
+            }
+        }
+        self.shortcut_for.set(None);
+        self.shortcut_note.set(note);
+        true
+    }
+
+    fn taken_from(self, command: Command, keys: &str) -> String {
+        let name = self.t(command.name()).trim_end_matches('.');
+        fill(self.t(texts::KEYS_TAKEN), &[keys, name])
+    }
+
+    pub fn give_back_shortcut(self, command: Command) {
+        let mut had = None;
+        self.draft.update(|s| had = give_back(&mut s.shortcuts, command));
+        let keys = self.draft.with_untracked(|s| command.keys_in(&s.shortcuts));
+        self.shortcut_for.set(None);
+        self.shortcut_note.set(had.map(|had| self.taken_from(had, &keys)).unwrap_or_default());
     }
 
     pub fn accept_settings(self) {
@@ -800,6 +853,7 @@ impl App {
             tab.take_over(&file.text);
             tab.format.set(file.format);
             tab.was_saved(tab.text(), Some(file.stamp));
+            tab.changes.set(Changes::default());
         }
     }
 

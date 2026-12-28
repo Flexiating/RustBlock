@@ -170,6 +170,11 @@ mod tests {
             "Undefined symbols for architecture arm64:\n  \"f()\", referenced from:\n      _main in x.o\n",
         );
         assert_eq!(found[0].message, "undefined symbol \"f()\"");
+        let found = parse(
+            "ld.exe: cannot open output file bai.exe: Permission denied\nx.o:x.cpp:(.text+0x7): relocation truncated to fit: R_X86_64_PC32 against `.bss'\n",
+        );
+        assert_eq!(found[0].message, "cannot open output file bai.exe: Permission denied");
+        assert!(found[1].message.starts_with("relocation truncated to fit"));
     }
 
     #[test]

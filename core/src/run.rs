@@ -423,5 +423,7 @@ mod tests {
             );
         }
         assert_eq!(Crash::of_windows_code(0xc000_00fd), Some(Crash::StackOverflow));
+        assert_eq!(Crash::of_windows_code(0xc000_001d), Some(Crash::Instruction));
+        assert_eq!(Crash::of_windows_code(0xc000_0095), Some(Crash::DivisionByZero));
     }
 }

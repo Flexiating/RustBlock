@@ -1,5 +1,6 @@
 //! What the student chose, kept in one JSON file.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -241,6 +242,8 @@ pub struct Environment {
     pub autosave_minutes: u32,
     /// Of the build log and the output.
     pub log_font_size: usize,
+    /// Of the toolbar, in pixels.
+    pub icon_size: usize,
 }
 
 impl Default for Environment {
@@ -253,6 +256,7 @@ impl Default for Environment {
             console_window: true,
             autosave_minutes: 0,
             log_font_size: 13,
+            icon_size: 16,
         }
     }
 }
@@ -260,6 +264,7 @@ impl Default for Environment {
 impl Environment {
     pub const AUTOSAVE: std::ops::RangeInclusive<u32> = 0..=60;
     pub const LOG_FONT_SIZE: std::ops::RangeInclusive<usize> = 8..=24;
+    pub const ICON_SIZES: [usize; 3] = [16, 22, 28];
 }
 
 /// The switches of Code::Blocks for its debugger.
@@ -272,6 +277,8 @@ pub struct Debugging {
     pub catch_exceptions: bool,
     /// Commands for GDB, one in each line, before the program starts.
     pub commands: String,
+    /// Shows the value of what the pointer is on.
+    pub evaluate: bool,
 }
 
 impl Default for Debugging {
@@ -281,6 +288,7 @@ impl Default for Debugging {
             watch_locals: true,
             catch_exceptions: false,
             commands: String::new(),
+            evaluate: true,
         }
     }
 }
@@ -315,6 +323,8 @@ pub struct Settings {
     pub default_code: DefaultCode,
     pub templates: Vec<Snippet>,
     pub abbreviations: Vec<Snippet>,
+    /// The keys that were changed, by the name of the command. Empty for no key.
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -336,6 +346,7 @@ impl Default for Settings {
             default_code: DefaultCode::default(),
             templates: snippets::templates(),
             abbreviations: snippets::abbreviations(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -365,6 +376,9 @@ impl Settings {
         let sizes = Environment::LOG_FONT_SIZE;
         let log = &mut settings.environment.log_font_size;
         *log = (*log).clamp(*sizes.start(), *sizes.end());
+        if !Environment::ICON_SIZES.contains(&settings.environment.icon_size) {
+            settings.environment.icon_size = Environment::ICON_SIZES[0];
+        }
         let most = *CompilerSettings::MAX_ERRORS.end();
         settings.compiler.max_errors = settings.compiler.max_errors.min(most);
         // It was off before 1.0.0, and that is in the file also when nobody chose it.

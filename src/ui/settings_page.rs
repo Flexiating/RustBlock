@@ -12,6 +12,7 @@ use rustblock_core::Language;
 use rustblock_core::compile::{self, System};
 use rustblock_core::complete::Completion;
 use rustblock_core::editing::{Editing, LineEnds, Spaces};
+use rustblock_core::search::SameWords;
 use rustblock_core::settings::{
     CompilerSettings, Environment, FLAGS, FlagKind, Logging, Optimisation, Settings, Standard,
     UiLanguage, has_flag,
@@ -19,6 +20,7 @@ use rustblock_core::settings::{
 use rustblock_core::toolchain::{Compiler, Family};
 
 use super::drop_down::{Item, Owner, opens};
+use super::shortcuts_page::shortcuts_page;
 use super::snippets_page::{self, What};
 use super::status_bar::language_name;
 use super::widgets::{
@@ -51,6 +53,7 @@ enum Part {
     Completion,
     Code,
     Abbreviations,
+    Shortcuts,
 }
 
 pub fn settings_page(app: App, first: Section) -> impl IntoView {
@@ -224,10 +227,21 @@ fn environment(app: App) -> impl IntoView {
             *size = size.saturating_add_signed(by).clamp(least, most);
         },
     );
+    let icon_size = choices(
+        app,
+        Environment::ICON_SIZES
+            .into_iter()
+            .zip([texts::ICONS_SMALL, texts::ICONS_NORMAL, texts::ICONS_LARGE])
+            .map(|(size, text)| (size, Rc::new(move || app.t(text)) as Name))
+            .collect(),
+        move || app.draft.with(|s| s.environment.icon_size),
+        move |size| app.draft.update(|s| s.environment.icon_size = size),
+    );
     let look = Stack::vertical().children((
         row(app, texts::SET_LANGUAGE, language),
         row(app, texts::SET_THEME, light),
         row(app, texts::V_LOG_SIZE, log_size),
+        row(app, texts::V_ICON_SIZE, icon_size),
     ));
     let start = Stack::vertical().children((help(
         app,
@@ -296,6 +310,7 @@ fn editor(app: App, now: RwSignal<Part>) -> impl IntoView {
         (Part::Completion, texts::CODE_COMPLETION),
         (Part::Code, texts::DEFAULT_CODE),
         (Part::Abbreviations, texts::ABBREVIATIONS),
+        (Part::Shortcuts, texts::SHORTCUTS),
     ];
     let titles = titles.map(|(part, text)| {
         let is_it = move || now.get() == part;
@@ -311,6 +326,7 @@ fn editor(app: App, now: RwSignal<Part>) -> impl IntoView {
                 Part::Abbreviations => {
                     snippets_page::snippets_page(app, What::Abbreviations).into_any()
                 }
+                Part::Shortcuts => shortcuts_page(app).into_any(),
             }]
         })
         .style(|s| s.width_full().flex_grow(1.0).flex_basis(0.0).min_height(0.0));
@@ -426,6 +442,12 @@ fn general(app: App) -> impl IntoView {
         ),
         help(
             app,
+            (texts::E_CAMEL, texts::H_CAMEL),
+            |s| s.editing.camel_case,
+            |s, on| s.editing.camel_case = on,
+        ),
+        help(
+            app,
             (texts::E_PAST_END, texts::H_PAST_END),
             |s| s.editing.scroll_past_end,
             |s, on| s.editing.scroll_past_end = on,
@@ -526,6 +548,12 @@ fn margins(app: App) -> impl IntoView {
             |s| s.editing.click_breakpoints,
             |s, on| s.editing.click_breakpoints = on,
         ),
+        help(
+            app,
+            (texts::E_CHANGE_BAR, texts::H_CHANGE_BAR),
+            |s| s.editing.change_bar,
+            |s, on| s.editing.change_bar = on,
+        ),
     ));
     let column = checked(
         app,
@@ -543,6 +571,12 @@ fn margins(app: App) -> impl IntoView {
             (texts::E_MARGIN, texts::H_MARGIN),
             |s| s.editing.right_margin,
             |s, on| s.editing.right_margin = on,
+        ),
+        help(
+            app,
+            (texts::E_BEYOND, texts::H_BEYOND),
+            |s| s.editing.beyond_margin,
+            |s, on| s.editing.beyond_margin = on,
         ),
         row(app, texts::E_COLUMN, column),
     ));
@@ -564,6 +598,53 @@ fn margins(app: App) -> impl IntoView {
             *width = width.saturating_add_signed(by).clamp(least, most);
         },
     );
+    let buffer = stepper(
+        app,
+        |s| s.editing.caret_buffer.to_string(),
+        |s, by| {
+            let (least, most) = Editing::CARET_BUFFER.into_inner();
+            let lines = &mut s.editing.caret_buffer;
+            *lines = lines.saturating_add_signed(by).clamp(least, most);
+        },
+    );
+    let style = choices(
+        app,
+        [(false, texts::CARET_LINE), (true, texts::CARET_BLOCK)]
+            .map(|(value, text)| (value, Rc::new(move || app.t(text)) as Name))
+            .into(),
+        move || app.draft.with(|s| s.editing.caret_block),
+        move |value| app.draft.update(|s| s.editing.caret_block = value),
+    );
+    let letters = stepper(
+        app,
+        |s| s.editing.same_words.letters.to_string(),
+        |s, by| {
+            let (least, most) = SameWords::LETTERS.into_inner();
+            let letters = &mut s.editing.same_words.letters;
+            *letters = letters.saturating_add_signed(by).clamp(least, most);
+        },
+    );
+    let same = Stack::vertical().children((
+        help(
+            app,
+            (texts::E_SAME_WORD, texts::H_SAME_WORD),
+            |s| s.editing.highlight_word,
+            |s, on| s.editing.highlight_word = on,
+        ),
+        help(
+            app,
+            (texts::E_CASE, texts::H_SAME_CASE),
+            |s| s.editing.same_words.match_case,
+            |s, on| s.editing.same_words.match_case = on,
+        ),
+        help(
+            app,
+            (texts::E_WHOLE, texts::H_WHOLE),
+            |s| s.editing.same_words.whole_word,
+            |s, on| s.editing.same_words.whole_word = on,
+        ),
+        line(app, texts::E_SAME_LETTERS, letters),
+    ));
     let caret = Stack::vertical().children((
         help(
             app,
@@ -579,12 +660,6 @@ fn margins(app: App) -> impl IntoView {
         ),
         help(
             app,
-            (texts::E_SAME_WORD, texts::H_SAME_WORD),
-            |s| s.editing.highlight_word,
-            |s, on| s.editing.highlight_word = on,
-        ),
-        help(
-            app,
             (texts::E_BRACES, texts::H_BRACES),
             |s| s.editing.highlight_braces,
             |s, on| s.editing.highlight_braces = on,
@@ -595,13 +670,16 @@ fn margins(app: App) -> impl IntoView {
             |s| s.editing.caret_blinks,
             |s, on| s.editing.caret_blinks = on,
         ),
+        line(app, texts::E_CARET_STYLE, style),
         line(app, texts::E_PERIOD, period),
         line(app, texts::E_CARET_WIDTH, width),
+        line(app, texts::E_CARET_BUFFER, buffer),
     ));
     page((
         group(app, texts::G_LEFT, left),
         group(app, texts::G_RIGHT, right),
         group(app, texts::G_CARET, caret),
+        group(app, texts::G_SAME, same),
     ))
 }
 
@@ -702,6 +780,12 @@ fn debugger(app: App) -> impl IntoView {
             (texts::D_CATCH, texts::H_CATCH),
             |s| s.debugging.catch_exceptions,
             |s, on| s.debugging.catch_exceptions = on,
+        ),
+        help(
+            app,
+            (texts::D_EVALUATE, texts::H_EVALUATE),
+            |s| s.debugging.evaluate,
+            |s, on| s.debugging.evaluate = on,
         ),
     ));
     let commands = small_editor(
