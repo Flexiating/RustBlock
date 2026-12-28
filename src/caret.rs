@@ -118,12 +118,15 @@ pub fn caret(app: App, ed: &Editor) -> impl IntoView + use<> {
             return;
         }
         let now = paint_id.get().map_or_else(Instant::now, |id| id.now());
-        let width = app.settings.with(|s| s.editing.caret_width) as f64;
-        let colour = app.colours().primary;
+        let (line_width, block) =
+            app.settings.with(|s| (s.editing.caret_width as f64, s.editing.caret_block));
+        // The letter under a block has to be seen.
+        let colour = app.colours().primary.multiply_alpha(if block { 0.5 } else { 1.0 });
         cx.clip(&Rect::from_origin_size(Point::ZERO, size));
         let regions: Vec<_> = cursor.with_untracked(|cursor| cursor.regions_iter().collect());
         for (_, end, affinity) in &regions {
-            let place = cursor_caret(&ed, *end, false, *affinity);
+            let place = cursor_caret(&ed, *end, block, *affinity);
+            let width = if block { place.width.max(line_width) } else { line_width };
             let height = f64::from(ed.line_height(place.rvline.line));
             let Some(line) = lines.info(place.rvline) else {
                 way.set(None);

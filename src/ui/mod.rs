@@ -16,6 +16,7 @@ mod new_file;
 mod panel;
 mod quick_open;
 mod settings_page;
+mod shortcuts_page;
 mod sidebar;
 mod snippets_page;
 mod start_page;
@@ -23,6 +24,8 @@ mod status_bar;
 mod tab_bar;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_editing;
 #[cfg(test)]
 mod tests_graph;
 #[cfg(test)]
@@ -128,6 +131,7 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
     app.start();
     // For a file from the last session.
     app.focus_editor();
+    Effect::new(move |_| app.settings.with(|s| commands::use_shortcuts(&s.shortcuts)));
     if cfg!(windows) {
         Timer::next_frame(move || fit_screen(window));
     }
@@ -160,7 +164,9 @@ pub fn window_view(app: App, window: Window) -> impl IntoView {
     });
     if !menu_bar::HERE {
         // Only for what the menus show, and not for each change of the settings.
-        let shown = Memo::new(move |_| (app.settings.with(|s| s.language), app.recent.get()));
+        let shown = Memo::new(move |_| {
+            (app.settings.with(|s| (s.language, s.shortcuts.clone())), app.recent.get())
+        });
         Effect::new(move |_| {
             shown.track();
             window.set_menu(Effect::untrack(|| commands::mac_menus(app)));

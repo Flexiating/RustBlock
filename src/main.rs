@@ -4,6 +4,7 @@
 
 mod app;
 mod caret;
+mod changes;
 mod commands;
 mod debug;
 mod editor;

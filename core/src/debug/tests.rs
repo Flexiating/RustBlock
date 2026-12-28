@@ -314,6 +314,23 @@ fn large_arrays_show_their_start_quickly() {
     }
 }
 
+/// This took minutes for each step once.
+#[test]
+fn containers_in_containers_show_their_start_quickly() {
+    let code = "#include <bits/stdc++.h>\nusing namespace std;\nint main() {\n    int n = 100;\n    vector<vector<vector<long long>>> dp(n, vector<vector<long long>>(n, vector<long long>(n, 1)));\n    queue<int> q;\n    q.push(7);\n    map<int, int> m{{5, 6}};\n    for (auto [x, y] : m)\n        n += x + y;\n    return n - 111;\n}\n";
+    for tool in tools().into_iter().filter(|tool| matches!(tool, DebugTool::Gdb(_))) {
+        let bench = Bench::new(&tool, code, Some(""), &[10]);
+        bench.debugger.send(Command::Watches(["q.size()", "q.front()"].map(Into::into).to_vec()));
+        let mut pause = bench.pause();
+        let started = std::time::Instant::now();
+        pause = if pause.watches.len() == 2 { pause } else { bench.go(Go::Next) };
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(value(&pause.locals, "dp").starts_with("{{{1, 1"));
+        assert_eq!(value(&pause.watches, "q.size()"), "1");
+        assert_eq!(value(&pause.watches, "q.front()"), "7");
+    }
+}
+
 #[test]
 fn shows_where_a_division_by_zero_happened() {
     let code = "int main() {\n    volatile int zero = 0;\n    return 5 / zero;\n}\n";

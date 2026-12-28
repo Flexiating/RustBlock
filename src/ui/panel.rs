@@ -252,6 +252,7 @@ pub fn crash_text(crash: Crash) -> Text {
         Crash::Aborted => texts::CRASH_ABORT,
         Crash::Trap => texts::CRASH_TRAP,
         Crash::MissingLibrary => texts::CRASH_LIBRARY,
+        Crash::Instruction => texts::CRASH_INSTRUCTION,
     }
 }
 

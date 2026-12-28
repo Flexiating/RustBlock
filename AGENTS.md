@@ -2,7 +2,7 @@
 
 A small desktop editor for writing, running and debugging C++, with basic Python support, on Windows and Mac. It does the everyday job of Code::Blocks in the layout of Code::Blocks, is made for slow computers, and looks like part of the site [Minhfxb CP](https://github.com/Flexiating/Minhfxb-CP).
 
-**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. It was tried on an ordinary Windows 10 laptop (AMD); a try on a real slow computer is still missing. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Together they are version 0.2.0. Version 0.3.0 adds smoother drawing, brackets that close, suggestions, templates, more settings and the console window of F9. Version 1.0.0 adds wrapped lines, the gliding caret, names of libraries after `#include`, bookmarks, more keys and settings of Code::Blocks, and opening files in the window that is there.
+**State:** all four steps of the plan in [docs/design.md](docs/design.md) are built: files, tabs, colouring, find and replace, compiling and running C++ and Python, compiler settings, sample tests, debugging C++, and the installers. It was tried on an ordinary Windows 10 laptop (AMD); a try on a real slow computer is still missing. The window is being rebuilt to feel like Code::Blocks: step 1 of [that design](docs/superpowers/specs/2026-12-25-codeblocks-ui-design.md) and step 2, the settings dialog, Watches and finding in files, are built, and so is step 3, the graph editor. Together they are version 0.2.0. Version 0.3.0 adds smoother drawing, brackets that close, suggestions, templates, more settings and the console window of F9. Version 1.0.0 adds wrapped lines, the gliding caret, names of libraries after `#include`, bookmarks, more keys and settings of Code::Blocks, and opening files in the window that is there. Version 1.0.1 repairs a crash of Backspace after a letter with an accent and a debugger that hung on vectors in vectors, takes less memory on Windows, and adds own keys, values under the pointer, the bar beside changed lines and more settings of the editor.
 
 Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1 measured it and kept it ([docs/step-1-results.md](docs/step-1-results.md)).
 
@@ -33,7 +33,7 @@ Stack: Rust, with the UI toolkit [Floem](https://github.com/lapce/floem). Step 1
 ```
 core/           everything without a window, and most of the tests: highlight, typing (what the
                 editor adds by itself), complete (names that fit, listed in names), headers (what `#include` offers), compile, toolchain,
-                run (pseudo-terminal), console (the window of F9), terminal, diagnostics, files, settings, search,
+                run (pseudo-terminal), console (the window of F9), terminal, diagnostics, files, settings, search, hover (what is under the pointer),
                 editing (how a file is shown and tidied), snippets (default code, templates, abbreviations),
                 samples (sample tests), session (unsaved work, files handed to an open window), build_log (the wording of Code::Blocks), remember (panes and
                 recent files), debug/ (GDB, LLDB, and the values of variables), graph/ (the graph editor of
@@ -44,16 +44,16 @@ src/app.rs      the state of the window and what commands do
 src/jobs.rs     compiling, running, testing and debugging, one job at a time
 src/samples.rs  the tests of an open file; src/debug.rs what the window does while debugging
 src/graph.rs    the state of the graph editor: history, layout, player, links, pictures
-src/caret.rs    draws the caret of the editor
+src/caret.rs    draws the caret of the editor; src/changes.rs knows the lines that were changed
 src/editor.rs   the code editor; output.rs is the log that the program prints to
 src/typist.rs   what happens while code is typed: brackets that close, the list of names, abbreviations
 src/commands.rs every command, its key and the menus; src/texts.rs every text; src/theme.rs every colour
 src/title_bar.rs the colour of the title bar on Windows; src/mac_open.rs files opened from Finder
-src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page with snippets_page, new_file, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
+src/ui/         the views (menu_bar and drop_down for the menus, toolbar, sidebar for Management, panel for Logs & others, watches, find_in_files, settings_page with snippets_page and shortcuts_page, new_file, start_page, and graph_page with the other graph_ files), and tests.rs and the tests_graph files, which use the whole window without a screen
 assets/         fonts, icons, logo and app icon, with their licences
 packaging/      the installers, and the C++ compiler that comes with the Windows one
 build.rs        the icon and version of the Windows program
-vendor/         changed copies of three small Floem crates (keys, drawing with the processor, drawing with the graphics chip), see the README
+vendor/         changed copies of four small Floem crates (keys, drawing with the processor, drawing with the graphics chip, what both share), see the README
 docs/           the design, and measurements
 ```
 Set `RUSTBLOCK_HOME` to an empty folder to run without your own settings and open files.

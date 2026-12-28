@@ -5,6 +5,8 @@ use std::ops::{Range, RangeInclusive};
 
 use serde::{Deserialize, Serialize};
 
+use crate::search::SameWords;
+
 /// Of new files. The others keep theirs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LineEnds {
@@ -52,15 +54,26 @@ pub struct Editing {
     pub caret_line: bool,
     /// Marks the other places of a word that is chosen.
     pub highlight_word: bool,
+    pub same_words: SameWords,
     /// Marks the bracket at the caret and its partner.
     pub highlight_braces: bool,
     /// The Home key goes to the first column, not to the first letter.
     pub simple_home: bool,
+    /// Ctrl with an arrow stops inside `soLuong` too.
+    pub camel_case: bool,
     pub spaces: Spaces,
     pub right_margin: bool,
     pub right_margin_column: usize,
+    /// Marks what is beyond the column, with or without the line.
+    pub beyond_margin: bool,
+    /// Marks the lines that were changed, at the left.
+    pub change_bar: bool,
     pub click_breakpoints: bool,
     pub caret_blinks: bool,
+    /// It covers a letter, as in a terminal.
+    pub caret_block: bool,
+    /// So many lines above and below it stay in view.
+    pub caret_buffer: usize,
     /// How long it is shown, then hidden, in milliseconds.
     pub caret_period: u64,
     /// In pixels.
@@ -87,13 +100,19 @@ impl Default for Editing {
             line_numbers: true,
             caret_line: true,
             highlight_word: true,
+            same_words: SameWords::default(),
             highlight_braces: true,
             simple_home: false,
+            camel_case: false,
             spaces: Spaces::default(),
             right_margin: false,
             right_margin_column: 80,
+            beyond_margin: false,
+            change_bar: true,
             click_breakpoints: true,
             caret_blinks: true,
+            caret_block: false,
+            caret_buffer: 1,
             caret_period: 500,
             caret_width: 2,
             caret_glides: true,
@@ -123,6 +142,7 @@ impl Editing {
     pub const COLUMN: RangeInclusive<usize> = 1..=400;
     pub const CARET_PERIOD: RangeInclusive<u64> = 100..=1000;
     pub const CARET_WIDTH: RangeInclusive<usize> = 1..=3;
+    pub const CARET_BUFFER: RangeInclusive<usize> = 0..=10;
 
     pub fn tidy(&mut self) {
         self.tab_size = self.tab_size.clamp(*Self::TAB_SIZE.start(), *Self::TAB_SIZE.end());
@@ -132,6 +152,9 @@ impl Editing {
             self.caret_period.clamp(*Self::CARET_PERIOD.start(), *Self::CARET_PERIOD.end());
         self.caret_width =
             self.caret_width.clamp(*Self::CARET_WIDTH.start(), *Self::CARET_WIDTH.end());
+        self.caret_buffer = self.caret_buffer.min(*Self::CARET_BUFFER.end());
+        let letters = &mut self.same_words.letters;
+        *letters = (*letters).clamp(*SameWords::LETTERS.start(), *SameWords::LETTERS.end());
     }
 
     pub fn indent(&self, lines: impl Iterator<Item = impl AsRef<str>>) -> Indent {

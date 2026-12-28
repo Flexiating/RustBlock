@@ -4,17 +4,19 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use floem::ViewId;
 use floem::event::{EventCallbackConfig, EventPropagation, Phases};
 use floem::kurbo::{BezPath, Circle, Point, Rect};
 use floem::prelude::*;
-use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned, TextLayout};
+use floem::style::TextOverflow;
+use floem::text::{Affinity, Attrs, AttrsList, FamilyOwned, OverflowWrap, TextLayout, WordBreak};
 use floem::ui_events::pointer::PointerButton;
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MoveCommand};
-use floem::views::editor::core::cursor::Cursor;
+use floem::views::editor::core::cursor::{Cursor, CursorAffinity};
 use floem::views::editor::core::editor::EditType;
 use floem::views::editor::core::indent::IndentStyle;
 use floem::views::editor::core::mode::Mode;
@@ -40,7 +42,8 @@ use rustblock_core::settings::Settings;
 use crate::app::App;
 use crate::caret::{self, calm_cursor};
 use crate::commands;
-use crate::tab::{Tab, TabData, caret, same_start};
+use crate::debug::Hover;
+use crate::tab::{Tab, TabData, TabId, caret, same_start, selected};
 use crate::theme::Palette;
 use crate::typist::{Suggester, Typist};
 use crate::ui::drop_down::{Item, Owner};
@@ -56,6 +59,8 @@ struct CodeStyle {
     palette: &'static Palette,
     tab: Tab,
     colours: RefCell<Colouring>,
+    /// What is further to the right is marked.
+    beyond: Option<f64>,
 }
 
 #[derive(Default)]
@@ -125,13 +130,25 @@ impl Styling for CodeStyle {
         line: usize,
         layout: &mut TextLayoutLine,
     ) {
+        let height = f64::from(self.line_height(edid, line));
+        let width = layout.text.size().width;
+        if let Some(beyond) = self.beyond.filter(|beyond| *beyond < width) {
+            layout.extra_style.push(LineExtraStyle {
+                x: beyond,
+                y: 0.0,
+                width: Some(width - beyond),
+                height,
+                bg_color: Some(self.palette.danger.multiply_alpha(0.18)),
+                under_line: None,
+                wave_line: None,
+            });
+        }
         let marks = self.tab.marks.borrow();
         if *marks == Default::default() {
             return;
         }
         let text = self.tab.text();
         let at = TabData::line_range(&text, line);
-        let height = f64::from(self.line_height(edid, line));
         let x = |offset: usize| {
             let column = layout.phantom_text.col_at(offset.clamp(at.start, at.end) - at.start);
             layout.text.cursor_point(column, Affinity::Upstream).x
@@ -287,6 +304,10 @@ fn keymap() -> KeypressMap {
         add(Key::Named(NamedKey::End), main, EditorCommand::Move(MoveCommand::DocumentEnd));
         // To where the next word starts, as in Code::Blocks.
         add(Key::Named(NamedKey::ArrowRight), main, EditorCommand::Move(MoveCommand::WordForward));
+        let cut = EditorCommand::Edit(EditCommand::ClipboardCut);
+        add(Key::Named(NamedKey::Delete), Modifiers::SHIFT, cut);
+        let copy = EditorCommand::Edit(EditCommand::ClipboardCopy);
+        add(Key::Named(NamedKey::Insert), main, copy);
     }
     map
 }
@@ -298,6 +319,26 @@ fn main_key(held: Modifiers) -> bool {
 
 pub fn is_paste(key: &Key, held: Modifiers) -> bool {
     matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("v")) && main_key(held)
+        || *key == Key::Named(NamedKey::Insert) && held == Modifiers::SHIFT
+}
+
+/// Ctrl with an arrow, through the parts of a name.
+fn camel_move(ed: &Editor, key: &Key, held: Modifiers) -> bool {
+    let words = if cfg!(target_os = "macos") { Modifiers::ALT } else { Modifiers::CONTROL };
+    let forward = match key {
+        Key::Named(NamedKey::ArrowRight) => true,
+        Key::Named(NamedKey::ArrowLeft) => false,
+        _ => return false,
+    };
+    if held - Modifiers::SHIFT != words {
+        return false;
+    }
+    let from = ed.cursor.with_untracked(|cursor| cursor.regions_iter().next());
+    let Some((start, end, _)) = from else { return false };
+    let to = search::camel_step(&ed.text().to_string(), end, forward);
+    let start = if held.contains(Modifiers::SHIFT) { start } else { to };
+    ed.cursor.set(selected(start..to));
+    true
 }
 
 /// The brackets to mark for a cursor at `offset`: the one before it or after it, and its partner.
@@ -368,10 +409,19 @@ fn right_margin(app: App, ed: &Editor) -> impl IntoView + use<> {
 }
 
 /// How every editor looks, also the one with the output.
-pub fn look(editor: TextEditor, app: App, wrap: WrapMethod) -> TextEditor {
+pub fn look(editor: TextEditor, app: App, wraps: impl Fn() -> bool + Copy + 'static) -> TextEditor {
+    /// The bar for scrolling lies over the end of the rows, where a letter would be under it.
+    const BAR: f64 = 10.0;
+    let viewport = editor.editor().viewport;
+    let width = Memo::new(move |_| {
+        // The space after the last word counts too, and would bring the other bar.
+        let space = 0.6 * app.settings.with(|s| s.font_size) as f64;
+        (viewport.with(|seen| seen.width()) - BAR - space).max(100.0) as f32
+    });
     editor.editor_style(move |s| {
         let c = app.colours();
-        s.wrap_method(wrap)
+        let width = width.get();
+        s.wrap_method(if wraps() { WrapMethod::WrapWidth { width } } else { WrapMethod::None })
             .cursor_color(c.primary)
             .selection_color(c.selection)
             .current_line_color(c.line)
@@ -418,6 +468,11 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
                 let start = EditorCommand::Move(MoveCommand::LineStart);
                 return ed_now.doc().run_command(&ed_now, &start, None, press.modifiers);
             }
+            key if app.settings.with_untracked(|s| s.editing.camel_case)
+                && camel_move(&ed_now, key, press.modifiers) =>
+            {
+                return CommandExecuted::Yes;
+            }
             key if is_paste(key, press.modifiers) => {
                 paste(&ed_now);
                 return CommandExecuted::Yes;
@@ -438,30 +493,31 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     });
     // `margin` has the line numbers.
     let look_tab = tab.clone();
-    let editor = look(editor, app, WrapMethod::None).editor_style(move |s| {
-        let c = app.colours();
-        look_tab.path.track();
-        let editing = app.settings.with(|s| s.editing.clone());
-        let text = look_tab.text();
-        let indent = editing.indent(text.lines(..));
-        s.hide_gutter(true)
-            .wrap_method(if editing.word_wrap { WrapMethod::EditorWidth } else { WrapMethod::None })
-            .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
-            .scroll_beyond_last_line(editing.scroll_past_end)
-            .indent_guide(editing.guides)
-            .indent_guide_color(c.muted.multiply_alpha(0.35))
-            .visible_whitespace(c.muted.multiply_alpha(0.6))
-            .render_white_space(match editing.spaces {
-                Spaces::Hidden => RenderWhitespace::None,
-                Spaces::Ends => RenderWhitespace::Boundary,
-                Spaces::Always => RenderWhitespace::All,
-            })
-            .indent_style(if indent.tabs {
-                IndentStyle::Tabs
-            } else {
-                IndentStyle::Spaces(indent.size as u8)
-            })
-    });
+    let editor = look(editor, app, move || app.settings.with(|s| s.editing.word_wrap))
+        .editor_style(move |s| {
+            let c = app.colours();
+            look_tab.path.track();
+            let editing = app.settings.with(|s| s.editing.clone());
+            let text = look_tab.text();
+            let indent = editing.indent(text.lines(..));
+            s.hide_gutter(true)
+                .current_line_color(if editing.caret_line { c.line } else { Color::TRANSPARENT })
+                .cursor_surrounding_lines(editing.caret_buffer)
+                .scroll_beyond_last_line(editing.scroll_past_end)
+                .indent_guide(editing.guides)
+                .indent_guide_color(c.muted.multiply_alpha(0.35))
+                .visible_whitespace(c.muted.multiply_alpha(0.6))
+                .render_white_space(match editing.spaces {
+                    Spaces::Hidden => RenderWhitespace::None,
+                    Spaces::Ends => RenderWhitespace::Boundary,
+                    Spaces::Always => RenderWhitespace::All,
+                })
+                .indent_style(if indent.tabs {
+                    IndentStyle::Tabs
+                } else {
+                    IndentStyle::Spaces(indent.size as u8)
+                })
+        });
 
     let ed = editor.editor().clone();
     ed.cursor.set(caret(tab.start.get()));
@@ -483,6 +539,10 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             palette: app.colours(),
             tab: style_tab.clone(),
             colours: RefCell::default(),
+            beyond: app.settings.with(|s| {
+                let column = s.editing.right_margin_column as f64;
+                s.editing.beyond_margin.then(|| column * letter_width(s))
+            }),
         }));
         id
     });
@@ -490,13 +550,15 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     Effect::new(move |_| {
         mark_tab.edits.track();
         let offset = ed.cursor.with(Cursor::offset);
-        let (wanted, braces) =
-            app.settings.with(|s| (s.editing.highlight_word, s.editing.highlight_braces));
+        let (wanted, how, braces) = app
+            .settings
+            .with(|s| (s.editing.highlight_word, s.editing.same_words, s.editing.highlight_braces));
         let found = if braces { brackets(&mark_tab, offset) } else { Vec::new() };
         let chosen = ed.cursor.with(|cursor| cursor.regions_iter().next());
         let same = match chosen.filter(|(start, end, _)| wanted && start != end) {
             Some((start, end, _)) => {
-                search::same_words(&mark_tab.text().to_string(), start.min(end)..start.max(end))
+                let chosen = start.min(end)..start.max(end);
+                search::same_words(&mark_tab.text().to_string(), chosen, how)
             }
             None => Vec::new(),
         };
@@ -521,6 +583,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             ed.active.set(false);
         }
     });
+    let editor = hover(app, &tab, &list_ed, editor);
     // Before the editor scrolls.
     let first = EventCallbackConfig { phases: Phases::CAPTURE };
     let turned = Cell::new(0.0);
@@ -548,6 +611,7 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
     let list = suggester.view(&list_ed);
     let right = right_margin(app, &list_ed);
     let caret = caret::caret(app, &list_ed);
+    let value = hover_view(app, id, &list_ed);
     let asked = tab.asked;
     Effect::new(move |_| {
         if asked.get() > 0 {
@@ -555,11 +619,123 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
         }
     });
     let editor = Stack::horizontal()
-        .children((editor, right, caret, list))
+        .children((editor, right, caret, list, value))
         .style(|s| s.flex_grow(1.0).flex_basis(0.0).min_width(0.0).height_full());
     Stack::horizontal()
         .children((strip, editor))
         .style(move |s| s.size_full().apply_if(app.active.get() != Some(id), |s| s.hide()))
+}
+
+/// Shows the value of what the pointer rests on, while a debugged program waits.
+fn hover(app: App, tab: &Tab, ed: &Editor, editor: TextEditor) -> TextEditor {
+    const REST: Duration = Duration::from_millis(350);
+    let (ed, tab) = (ed.clone(), tab.clone());
+    let waiting: Rc<Cell<Option<Timer>>> = Rc::default();
+    let shown = app.debug.hover;
+    let stop = {
+        let waiting = waiting.clone();
+        move || {
+            if let Some(timer) = waiting.take() {
+                timer.cancel();
+            }
+        }
+    };
+    let leave = {
+        let stop = stop.clone();
+        move || {
+            stop();
+            if shown.with_untracked(Option::is_some) {
+                shown.set(None);
+            }
+        }
+    };
+    let (press, turn) = (leave.clone(), leave.clone());
+    editor
+        .on_event_cont(listener::PointerMove, move |_, moved| {
+            if app.debug.pause.with_untracked(Option::is_none)
+                || !app.settings.with_untracked(|s| s.debugging.evaluate)
+            {
+                return;
+            }
+            stop();
+            let at = moved.current.logical_point() + ed.viewport.get_untracked().origin().to_vec2();
+            let (offset, inside, _) = ed.offset_of_point(Mode::Normal, at);
+            let on =
+                |hover: &Option<Hover>| hover.as_ref().is_some_and(|h| h.range.contains(&offset));
+            if inside && shown.with_untracked(on) {
+                return;
+            }
+            if shown.with_untracked(Option::is_some) {
+                shown.set(None);
+            }
+            // No button is held, as it is while text is chosen.
+            if inside && moved.current.buttons.is_empty() {
+                let tab = tab.clone();
+                let look = move || Effect::untrack(|| app.look_under(&tab, offset));
+                waiting.set(Some(Timer::after(REST, look)));
+            }
+        })
+        .on_event_cont(listener::PointerLeave, move |_, _| leave())
+        .on_event_cont(listener::PointerDown, move |_, _| press())
+        .on_event_cont(listener::PointerWheel, move |_, _| turn())
+}
+
+fn hover_view(app: App, id: TabId, ed: &Editor) -> impl IntoView + use<> {
+    const WIDTH: f64 = 460.0;
+    let ed = ed.clone();
+    let hover = Memo::new(move |_| {
+        app.debug.hover.get().filter(|hover| hover.tab == id && hover.value.is_some())
+    });
+    let text = move || {
+        let value = hover.get().and_then(|hover| hover.value);
+        value.map(|v| format!("{} = {}", v.name, v.value)).unwrap_or_default()
+    };
+    let kind = move || {
+        let value = hover.get().and_then(|hover| hover.value);
+        value.map(|value| value.kind).unwrap_or_default()
+    };
+    Stack::vertical()
+        .children((
+            Label::new(text).style(|s| {
+                s.max_width_full().text_overflow(TextOverflow::Wrap {
+                    overflow_wrap: OverflowWrap::Anywhere,
+                    word_break: WordBreak::Normal,
+                })
+            }),
+            Label::new(kind).style(move |s| {
+                s.max_width_full()
+                    .text_ellipsis()
+                    .color(app.colours().muted)
+                    .apply_if(kind().is_empty(), |s| s.hide())
+            }),
+        ))
+        .style(move |s| {
+            let c = app.colours();
+            let s = s.absolute().max_width(WIDTH).pointer_events_none();
+            let Some(hover) = hover.get() else { return s.hide() };
+            let seen = ed.viewport.get();
+            let start = hover.range.start.min(ed.text().len());
+            let (above, below) = ed.points_of_offset(start, CursorAffinity::Forward);
+            let left = (below.x - seen.x0).min(seen.width() - WIDTH).max(0.0);
+            let s = s.inset_left(left);
+            // Over the code when there is no room under it.
+            let s = if below.y - seen.y0 + 90.0 < seen.height() {
+                s.inset_top(below.y - seen.y0 + 2.0)
+            } else {
+                s.inset_bottom(seen.y1 - above.y + 2.0)
+            };
+            s.gap(2.0)
+                .padding_horiz(8.0)
+                .padding_vert(5.0)
+                .font_family(CODE_FONT.to_string())
+                .font_size(13.0)
+                .color(c.foreground)
+                .background(c.surface_2)
+                .border(1.0)
+                .border_radius(4.0)
+                .border_color(c.border)
+                .z_index(4)
+        })
 }
 
 /// What a right click offers, with the words of Code::Blocks.
@@ -625,7 +801,6 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
     });
     let (paint_tab, style_tab) = (tab.clone(), tab.clone());
     let (viewport, cursor, screen) = (ed.viewport, ed.cursor, ed.screen_lines);
-    let paint_ed = ed.clone();
     let revision = ed.doc().cache_rev();
     let drawn = RefCell::new(Numbers::default());
     let move_at = line_at.clone();
@@ -642,12 +817,37 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let (wrapped, caret_line, numbered) = app
             .settings
             .with(|s| (s.editing.word_wrap, s.editing.caret_line, s.editing.line_numbers));
-        // A line that is wrapped takes several rows.
-        let row = |line: usize| if wrapped { paint_ed.vline_of_line(line).get() } else { line };
-        let band = |line: usize| {
-            Rect::from_origin_size((0.0, row(line) as f64 * height - top), (size.width, height))
+        // A line that is wrapped takes several rows. Floem knows where the lines in view are; for
+        // any other it would count the rows of half the file, each time this is drawn.
+        let in_view: Vec<(usize, f64)> =
+            if wrapped { screen.with(|seen| seen.iter_lines_y().collect()) } else { Vec::new() };
+        let below = screen.with(|seen| {
+            seen.lines.last().and_then(|last| seen.info(*last)).map_or(top, |i| i.vline_y + height)
+        });
+        let start = |line: usize| {
+            if !wrapped {
+                return line as f64 * height;
+            }
+            match in_view.binary_search_by_key(&line, |(line, _)| *line) {
+                Ok(at) => in_view[at].1,
+                Err(0) => top - 100.0 * height,
+                Err(_) => below + 100.0 * height,
+            }
         };
+        let band =
+            |line: usize| Rect::from_origin_size((0.0, start(line) - top), (size.width, height));
         let line_of = |offset: usize| text.line_of_offset(offset.min(text.len()));
+        // Where the last row of a line ends.
+        let bottom = |line: usize| {
+            let last = in_view.last().is_some_and(|(last, _)| *last == line);
+            if wrapped && last {
+                below - top
+            } else if wrapped && in_view.iter().any(|(seen, _)| *seen == line) {
+                band(line + 1).y0
+            } else {
+                band(line).y1
+            }
+        };
 
         // What is behind a line of the code goes on up to the margin.
         let caret = cursor.with(|cursor| {
@@ -671,13 +871,8 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let seen = if !numbered {
             0..0
         } else if wrapped {
-            let lines = screen.with(|seen| {
-                seen.iter_lines().fold(None, |all, line| match all {
-                    None => Some((line, line)),
-                    Some((first, last)) => Some((line.min(first), line.max(last))),
-                })
-            });
-            lines.map_or(0..0, |(first, last)| first..(last + 1).min(end))
+            let lines = in_view.first().zip(in_view.last());
+            lines.map_or(0..0, |(first, last)| first.0..(last.0 + 1).min(end))
         } else {
             let last = ((top + size.height) / height).ceil().max(0.0) as usize;
             (top / height).max(0.0) as usize..last.min(end)
@@ -689,6 +884,17 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
             number.draw(cx, Point::new(numbers - 8.0 - place.width, y));
         }
 
+        if app.settings.with(|s| s.editing.change_bar) {
+            paint_tab.changes.with(|changes| {
+                for (first, last, saved) in changes.lines(&text) {
+                    let bar = Rect::new(edge + 1.0, band(first).y0, edge + 4.0, bottom(last));
+                    if bar.y1 > 0.0 && bar.y0 < size.height {
+                        let colour = if saved { c.tool_green } else { c.tool_yellow };
+                        cx.fill(&bar, colour, 0.0);
+                    }
+                }
+            });
+        }
         for line in paint_tab.bookmark_lines(&text) {
             let (left, middle) = (numbers + 5.0, band(line).center().y);
             if middle < -height || middle > size.height + height {
@@ -806,7 +1012,7 @@ pub fn small_editor(
         }
         keys.handle_keypress(ed, press)
     });
-    let editor = look(editor, app, WrapMethod::EditorWidth).editor_style(|s| {
+    let editor = look(editor, app, || true).editor_style(|s| {
         s.hide_gutter(true).current_line_color(Color::TRANSPARENT).scroll_beyond_last_line(false)
     });
     let ed = editor.editor().clone();

@@ -13,7 +13,8 @@ use crate::commands::{Command, can};
 use crate::texts;
 use crate::theme::Palette;
 
-const BUTTON: f64 = 28.0;
+/// Around the icon of a button.
+const AROUND: f64 = 12.0;
 const GAP: f64 = 1.0;
 const LINE: f64 = 9.0;
 const CHOICE: f64 = 120.0;
@@ -77,9 +78,9 @@ const TOOLS: &[Tool] = &[
 ];
 
 impl Tool {
-    fn width(self) -> f64 {
+    fn width(self, icon: f64) -> f64 {
         GAP + match self {
-            Button(..) => BUTTON,
+            Button(..) => icon + AROUND,
             Line => LINE,
             Choice => CHOICE,
         }
@@ -99,10 +100,11 @@ fn fit(widths: &[f64], room: f64, more: f64) -> usize {
 }
 
 /// How many tools a bar shows that is `width` wide.
-fn shown(width: f64) -> usize {
-    let widths: Vec<f64> = TOOLS.iter().map(|tool| tool.width()).collect();
+fn shown(width: f64, icon: f64) -> usize {
+    let widths: Vec<f64> = TOOLS.iter().map(|tool| tool.width(icon)).collect();
+    let button = icon + AROUND;
     // The theme is always at the right end.
-    fit(&widths, width - 2.0 * PADDING - BUTTON - GAP, BUTTON + GAP)
+    fit(&widths, width - 2.0 * PADDING - button - GAP, button + GAP)
 }
 
 /// The commands for which there is no room.
@@ -114,8 +116,18 @@ fn rest(shown: usize) -> impl Iterator<Item = Command> {
     })
 }
 
+fn icon_size(app: App) -> f64 {
+    app.settings.with(|s| s.environment.icon_size) as f64
+}
+
 pub fn toolbar(app: App) -> impl IntoView {
     let count = RwSignal::new(TOOLS.len());
+    Effect::new(move |_| {
+        let now = shown(app.window_width.get(), icon_size(app));
+        if app.window_width.get_untracked() > 0.0 && now != count.get_untracked() {
+            count.set(now);
+        }
+    });
     let tools = TOOLS.iter().enumerate().map(move |(i, tool)| {
         let view = match *tool {
             Button(svg, Command::NewFile, tint) => {
@@ -173,7 +185,7 @@ pub fn toolbar(app: App) -> impl IntoView {
         .style(move |s| {
             let c = app.colours();
             s.width_full()
-                .height(38.0)
+                .height(icon_size(app) + AROUND + 10.0)
                 .flex_shrink(0.0)
                 .items_center()
                 .gap(GAP)
@@ -184,10 +196,6 @@ pub fn toolbar(app: App) -> impl IntoView {
         })
         .on_event_cont(listener::LayoutChanged, move |_, layout| {
             app.window_width.set(layout.new_box.width());
-            let now = shown(layout.new_box.width());
-            if now != count.get_untracked() {
-                count.set(now);
-            }
         })
 }
 
@@ -208,7 +216,8 @@ fn button(app: App, svg: &'static str, command: Command, tint: Colour) -> impl I
         let part = move |svg, tint| {
             icon(svg, 13.0).style(move |s| {
                 let c = app.colours();
-                s.color(shade(c, colour(c, tint), can()))
+                let size = (icon_size(app) * 0.8).round();
+                s.size(size, size).color(shade(c, colour(c, tint), can()))
             })
         };
         let both = Stack::horizontal().children((part(svg, tint), part(icons::PLAY, Green)));
@@ -258,14 +267,15 @@ fn square(
 ) -> Stack {
     let svg = icon(svg, 16.0).style(move |s| {
         let c = app.colours();
-        s.color(shade(c, colour(c), can()))
+        s.size(icon_size(app), icon_size(app)).color(shade(c, colour(c), can()))
     });
     frame(app, svg, can)
 }
 
 fn frame(app: App, child: impl IntoView + 'static, can: impl Fn() -> bool + 'static) -> Stack {
     Stack::new().children(child).style(move |s| {
-        s.size(BUTTON, BUTTON)
+        let size = icon_size(app) + AROUND;
+        s.size(size, size)
             .flex_shrink(0.0)
             .items_center()
             .justify_center()
@@ -327,7 +337,7 @@ fn choice_menu(app: App) -> Vec<Item> {
 pub fn place(command: Command) -> f64 {
     let is_it = |tool: &&Tool| matches!(tool, Button(_, other, _) if *other == command);
     let before = TOOLS.iter().take_while(|tool| !is_it(tool));
-    PADDING + before.map(|tool| tool.width()).sum::<f64>() + BUTTON / 2.0
+    PADDING + before.map(|tool| tool.width(16.0)).sum::<f64>() + (16.0 + AROUND) / 2.0
 }
 
 #[cfg(test)]
@@ -345,15 +355,15 @@ mod tests {
 
     #[test]
     fn all_is_visible_on_a_small_laptop() {
-        assert_eq!(shown(1366.0), TOOLS.len());
+        assert_eq!(shown(1366.0, 16.0), TOOLS.len());
     }
 
     #[test]
     fn every_command_stays_in_reach_of_a_narrow_window() {
         for width in [720.0, 400.0, 100.0] {
-            let count = shown(width);
-            let used: f64 = TOOLS[..count].iter().map(|tool| tool.width()).sum();
-            assert!(used + 2.0 * (BUTTON + GAP) + 2.0 * PADDING <= width || count == 0);
+            let count = shown(width, 16.0);
+            let used: f64 = TOOLS[..count].iter().map(|tool| tool.width(16.0)).sum();
+            assert!(used + 2.0 * (16.0 + AROUND + GAP) + 2.0 * PADDING <= width || count == 0);
             assert!(rest(count).any(|command| command == Command::GraphEditor), "{width}");
         }
     }

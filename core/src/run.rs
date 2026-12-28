@@ -36,6 +36,8 @@ pub enum Crash {
     /// Stopped by a check of Clang: a division by zero, or a function that ends without `return`.
     Trap,
     MissingLibrary,
+    /// The processor does not know a command, as after `#pragma GCC target("avx2")` on an old one.
+    Instruction,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,7 +263,9 @@ impl Crash {
         match code {
             0xc000_0005 => Some(Self::Memory),
             0xc000_00fd => Some(Self::StackOverflow),
-            0xc000_0094 | 0xc000_008e => Some(Self::DivisionByZero),
+            // The last one is the smallest number divided by -1.
+            0xc000_0094 | 0xc000_008e | 0xc000_0095 => Some(Self::DivisionByZero),
+            0xc000_001d => Some(Self::Instruction),
             0xc000_0409 | 0xc000_0374 => Some(Self::Aborted),
             0xc000_0135 | 0xc000_0139 => Some(Self::MissingLibrary),
             _ => None,
@@ -419,5 +423,7 @@ mod tests {
             );
         }
         assert_eq!(Crash::of_windows_code(0xc000_00fd), Some(Crash::StackOverflow));
+        assert_eq!(Crash::of_windows_code(0xc000_001d), Some(Crash::Instruction));
+        assert_eq!(Crash::of_windows_code(0xc000_0095), Some(Crash::DivisionByZero));
     }
 }

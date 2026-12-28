@@ -542,7 +542,7 @@ pub fn backspace(place: Place, typing: &Typing) -> Option<Change> {
         && place.language != Language::Other
         && place.inside != Some(Kind::Comment)
         && last != '<'
-        && !before[..before.len() - 1].ends_with('\\')
+        && !before[..before.len() - last.len_utf8()].ends_with('\\')
         && partner(last).is_some_and(|close| place.next() == Some(close))
         // Between two quotes that end one string and start another, both have to stay.
         && (!matches!(last, '"' | '\'') || place.inside == Some(Kind::Text))
@@ -602,7 +602,10 @@ mod tests {
             });
             let at = now.find('|').unwrap();
             let change = change.unwrap_or_else(|| match key {
-                '\x08' => Change::new(at - 1..at, String::new(), at - 1),
+                '\x08' => {
+                    let start = now[..at].char_indices().next_back().map_or(0, |(i, _)| i);
+                    Change::new(start..at, String::new(), start)
+                }
                 _ => Change::new(at..at, key.to_string(), at + key.len_utf8()),
             });
             now = apply(text, change);
@@ -722,6 +725,8 @@ mod tests {
     fn backspaces() {
         cpp("f(|)", "\x08", "f|");
         cpp("s = \"|\"", "\x08", "s = |");
+        // Letters of more than one byte once closed the whole program here.
+        cpp("s = \"số|\"", "\x08", "s = \"s|\"");
         cpp("s = \"\\\"|\"", "\x08", "s = \"\\|\"");
         cpp("        |", "\x08", "    |");
         cpp("      |", "\x08", "    |");

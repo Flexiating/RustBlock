@@ -12,7 +12,7 @@ use floem::views::editor::core::xi_rope::{Interval, Rope, RopeDelta};
 use floem::views::editor::id::EditorId;
 use floem::views::editor::keypress::KeypressMap;
 use floem::views::editor::phantom_text::PhantomTextLine;
-use floem::views::editor::text::{Document, DocumentPhantom, PreeditData, WrapMethod};
+use floem::views::editor::text::{Document, DocumentPhantom, PreeditData};
 use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 
@@ -160,7 +160,7 @@ pub fn output(app: App) -> impl IntoView {
     })
     .use_doc(Rc::new(OutputDocument { text: app.jobs.output.get_untracked(), app }))
     .read_only();
-    let editor = look(editor, app, WrapMethod::EditorWidth).editor_style(|s| {
+    let editor = look(editor, app, || true).editor_style(|s| {
         s.hide_gutter(true)
             .current_line_color(floem::peniko::Color::TRANSPARENT)
             .scroll_beyond_last_line(false)

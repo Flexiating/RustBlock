@@ -1,6 +1,9 @@
 //! What can be done, with the one table of names and keys that the menus, tooltips and key handler
 //! share.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use floem::menu::{Accelerator, Menu, Submenu};
 use floem::prelude::{Code, Key, Modifiers, NamedKey, SignalGet, SignalTrack, SignalWith};
 use rustblock_core::Language;
@@ -103,11 +106,35 @@ struct Entry {
     name: Text,
     /// Explains the command.
     text: Text,
+    keys: Keys,
+}
+
+/// Keys that are pressed together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keys {
     /// Cmd on Mac, Ctrl elsewhere.
     main: bool,
     shift: bool,
     alt: bool,
     press: Press,
+}
+
+thread_local! {
+    /// The commands whose keys the student changed. `None` for one without a key.
+    static OWN: RefCell<Vec<(Command, Option<Keys>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes the keys from the settings. What can't be read, as from another version, is left out.
+pub fn use_shortcuts(shortcuts: &BTreeMap<String, String>) {
+    let own = shortcuts.iter().filter_map(|(name, keys)| {
+        let command = Command::all().find(|command| command.id() == *name)?;
+        if keys.is_empty() {
+            return Some((command, None));
+        }
+        Keys::read(keys).map(|keys| (command, Some(keys)))
+    });
+    let own = own.collect();
+    OWN.set(own);
 }
 
 const MAC: bool = cfg!(target_os = "macos");
@@ -121,11 +148,12 @@ const fn entry(
     shift: bool,
     press: Press,
 ) -> Entry {
-    Entry { command, name, text, main, shift, alt: false, press }
+    Entry { command, name, text, keys: Keys { main, shift, alt: false, press } }
 }
 
 const fn with_alt(command: Command, name: Text, text: Text, key: NamedKey) -> Entry {
-    Entry { command, name, text, main: false, shift: false, alt: true, press: Named(key) }
+    let keys = Keys { main: false, shift: false, alt: true, press: Named(key) };
+    Entry { command, name, text, keys }
 }
 
 use Press::{Letter, Named, Own};
@@ -306,11 +334,19 @@ pub fn find(key: &Key, held: Modifiers) -> Option<Command> {
         let shift = held.contains(Modifiers::SHIFT);
         return TABS.iter().find(|(_, back)| *back == shift).map(|(command, _)| *command);
     }
-    // Not in the table, because Mac keeps the space with its main key for itself.
-    if *key == Key::Character(" ".into()) && held == Modifiers::CONTROL {
-        return Some(Command::Complete);
-    }
-    TABLE.iter().find(|entry| entry.modifiers() == held && entry.is_key(key)).map(|e| e.command)
+    OWN.with_borrow(|own| {
+        let chosen = own.iter().find(|(_, keys)| keys.is_some_and(|keys| keys.are(key, held)));
+        if let Some((command, _)) = chosen {
+            return Some(*command);
+        }
+        let changed = |command| own.iter().any(|(other, _)| *other == command);
+        // Not in the table, because Mac keeps the space with its main key for itself.
+        if *key == Key::Character(" ".into()) && held == Modifiers::CONTROL {
+            return Some(Command::Complete).filter(|command| !changed(*command));
+        }
+        let found = TABLE.iter().find(|entry| entry.keys.are(key, held))?;
+        Some(found.command).filter(|command| !changed(*command))
+    })
 }
 
 /// Alt with a letter, which belongs to the menus. AltGr, which types letters, is Ctrl and Alt.
@@ -357,8 +393,8 @@ pub fn can(app: App, command: Command) -> bool {
     }
 }
 
-impl Entry {
-    fn modifiers(&self) -> Modifiers {
+impl Keys {
+    fn modifiers(self) -> Modifiers {
         let mut all = Modifiers::empty();
         all.set(if MAC { Modifiers::META } else { Modifiers::CONTROL }, self.main);
         all.set(Modifiers::SHIFT, self.shift);
@@ -366,17 +402,91 @@ impl Entry {
         all
     }
 
-    fn is_key(&self, key: &Key) -> bool {
-        match (self.press, key) {
-            (Letter(wanted), Key::Character(typed)) => typed.to_lowercase().chars().eq([wanted]),
-            (Named(wanted), Key::Named(pressed)) => wanted == *pressed,
-            _ => false,
-        }
+    fn are(self, key: &Key, held: Modifiers) -> bool {
+        self.modifiers() == held
+            && match (self.press, key) {
+                (Letter(wanted), Key::Character(typed)) => {
+                    typed.to_lowercase().chars().eq([wanted])
+                }
+                (Named(wanted), Key::Named(pressed)) => wanted == *pressed,
+                _ => false,
+            }
     }
 
-    /// Its key on a menu. A menu on Mac takes the key before the window hears it, so there the keys
-    /// that belong to a field stay away.
-    fn accelerator(&self) -> Option<Accelerator> {
+    /// What was pressed, if a command may have it: not what types a letter, edits the text or opens
+    /// a menu.
+    pub fn of(key: &Key, held: Modifiers) -> Option<Self> {
+        let main = held.contains(if MAC { Modifiers::META } else { Modifiers::CONTROL });
+        let (shift, alt) = (held.contains(Modifiers::SHIFT), held.contains(Modifiers::ALT));
+        let press = match key {
+            Key::Character(typed) if main && !alt => {
+                let mut letters = typed.to_lowercase().chars().collect::<Vec<_>>().into_iter();
+                let letter = letters.next().filter(|c| c.is_ascii_graphic())?;
+                if letters.next().is_some() {
+                    return None;
+                }
+                Letter(letter)
+            }
+            Key::Named(named) if is_function(*named) => Named(*named),
+            Key::Named(
+                named @ (NamedKey::PageUp
+                | NamedKey::PageDown
+                | NamedKey::Home
+                | NamedKey::End
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown),
+            ) if alt && !main => Named(*named),
+            _ => return None,
+        };
+        let keys = Self { main, shift, alt, press };
+        // On a menu they would do something else than in the text.
+        let taken = !shift && matches!(press, Letter('z' | 'y' | 'x' | 'c' | 'v' | 'a'));
+        (!taken && keys.modifiers() == held).then_some(keys)
+    }
+
+    /// For the file with the settings: `Main+Shift+F9`, the same on every system.
+    pub fn write(self) -> String {
+        let marks = [(self.main, "Main+"), (self.shift, "Shift+"), (self.alt, "Alt+")];
+        let mut text: String = marks.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
+        match self.press {
+            Press::None => {}
+            Letter(letter) | Own(letter) => text.push(letter),
+            Named(key) => text.push_str(&key.to_string()),
+        }
+        text
+    }
+
+    fn read(text: &str) -> Option<Self> {
+        let mut rest = text;
+        let mut has = |mark| rest.strip_prefix(mark).inspect(|after| rest = after).is_some();
+        let (main, shift, alt) = (has("Main+"), has("Shift+"), has("Alt+"));
+        let mut letters = rest.chars();
+        let press = match (letters.next()?, letters.next()) {
+            (letter, None) => Letter(letter),
+            _ => Named(rest.parse().ok()?),
+        };
+        Some(Self { main, shift, alt, press })
+    }
+
+    /// Such as `Ctrl+S` or `⌘S`.
+    pub fn show(self) -> String {
+        let parts = if MAC {
+            [(self.alt, "⌥"), (self.shift, "⇧"), (self.main, "⌘")]
+        } else {
+            [(self.main, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+")]
+        };
+        let mut shown: String = parts.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
+        match self.press {
+            Press::None => {}
+            Letter(letter) | Own(letter) => shown.extend(letter.to_uppercase()),
+            Named(key) => shown.push_str(&key.to_string()),
+        }
+        shown
+    }
+
+    /// On a menu. A menu on Mac takes the key before the window hears it, so there the keys that
+    /// belong to a field stay away.
+    fn accelerator(self) -> Option<Accelerator> {
         let code = match self.press {
             Press::None => return None,
             Own(_) if MAC => return None,
@@ -385,30 +495,46 @@ impl Entry {
             Letter('.') => Code::Period,
             Letter('=') => Code::Equal,
             Letter('-') => Code::Minus,
+            Letter(';') => Code::Semicolon,
+            Letter('\'') => Code::Quote,
+            Letter('[') => Code::BracketLeft,
+            Letter(']') => Code::BracketRight,
+            Letter('\\') => Code::Backslash,
+            Letter('`') => Code::Backquote,
             Letter(letter) | Own(letter) => {
-                format!("Key{}", letter.to_ascii_uppercase()).parse().unwrap_or(Code::Unidentified)
+                let kind = if letter.is_ascii_digit() { "Digit" } else { "Key" };
+                let name = format!("{kind}{}", letter.to_ascii_uppercase());
+                name.parse().unwrap_or(Code::Unidentified)
             }
-            Named(NamedKey::PageUp) => Code::PageUp,
-            Named(NamedKey::PageDown) => Code::PageDown,
-            Named(NamedKey::F1) => Code::F1,
-            Named(NamedKey::F2) => Code::F2,
-            Named(NamedKey::F3) => Code::F3,
-            Named(NamedKey::F4) => Code::F4,
-            Named(NamedKey::F5) => Code::F5,
-            Named(NamedKey::F7) => Code::F7,
-            Named(NamedKey::F8) => Code::F8,
-            Named(NamedKey::F9) => Code::F9,
-            Named(NamedKey::F10) => Code::F10,
-            Named(NamedKey::F11) => Code::F11,
-            Named(_) => Code::Unidentified,
+            Named(key) => key.to_string().parse().unwrap_or(Code::Unidentified),
         };
         Some(Accelerator::new(Some(self.modifiers()), code))
     }
 }
 
+fn is_function(key: NamedKey) -> bool {
+    let name = key.to_string();
+    name.strip_prefix('F').is_some_and(|number| number.parse::<u8>().is_ok())
+}
+
 impl Command {
     fn entry(self) -> Option<&'static Entry> {
         TABLE.iter().find(|entry| entry.command == self)
+    }
+
+    /// Those with a name on a menu, in that order.
+    fn all() -> impl Iterator<Item = Self> {
+        TABLE.iter().map(|entry| entry.command)
+    }
+
+    /// Those whose keys can be changed.
+    pub fn with_shortcuts() -> impl Iterator<Item = Self> {
+        TABLE.iter().filter(|e| !matches!(e.keys.press, Own(_))).map(|entry| entry.command)
+    }
+
+    /// In the file with the settings.
+    pub fn id(self) -> String {
+        format!("{self:?}")
     }
 
     /// The word on a menu.
@@ -425,27 +551,72 @@ impl Command {
         if self == Self::NextTab { texts::NEXT_TAB } else { texts::PREVIOUS_TAB }
     }
 
+    /// Its keys, which the student may have changed.
+    fn now(self) -> Option<Keys> {
+        let own = OWN.with_borrow(|own| own.iter().find(|(other, _)| *other == self).copied());
+        match own {
+            Some((_, keys)) => keys,
+            None => self.entry().map(|entry| entry.keys),
+        }
+    }
+
     /// Its key, such as `Ctrl+S` or `⌘S`. Empty when it has none.
     pub fn keys(self) -> String {
-        let Some(entry) = self.entry() else {
-            return if self == Self::NextTab { "Ctrl+Tab" } else { "Ctrl+Shift+Tab" }.into();
-        };
-        if self == Self::Complete {
-            return "Ctrl+Space".into();
-        }
-        let parts = if MAC {
-            [(entry.alt, "⌥"), (entry.shift, "⇧"), (entry.main, "⌘")]
-        } else {
-            [(entry.main, "Ctrl+"), (entry.alt, "Alt+"), (entry.shift, "Shift+")]
-        };
-        let mut shown: String = parts.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
-        match entry.press {
-            Press::None => {}
-            Letter(letter) | Own(letter) => shown.extend(letter.to_uppercase()),
-            Named(key) => shown.push_str(&key.to_string()),
-        }
-        shown
+        let changed = OWN.with_borrow(|own| own.iter().any(|(other, _)| *other == self));
+        if changed { self.now().map(Keys::show).unwrap_or_default() } else { self.first_keys() }
     }
+
+    /// The key that it has when nothing was changed.
+    fn first_keys(self) -> String {
+        match self {
+            Self::NextTab => "Ctrl+Tab".into(),
+            Self::PreviousTab => "Ctrl+Shift+Tab".into(),
+            Self::Complete => "Ctrl+Space".into(),
+            _ => self.entry().map(|entry| entry.keys.show()).unwrap_or_default(),
+        }
+    }
+
+    /// Its key with these settings, for the page where they are changed.
+    pub fn keys_in(self, shortcuts: &BTreeMap<String, String>) -> String {
+        match shortcuts.get(&self.id()) {
+            Some(keys) => Keys::read(keys).map(Keys::show).unwrap_or_default(),
+            None => self.first_keys(),
+        }
+    }
+}
+
+/// Gives `keys` to `command`, and takes them from the one that had them, which is returned.
+pub fn assign(
+    shortcuts: &mut BTreeMap<String, String>,
+    command: Command,
+    keys: Keys,
+) -> Option<Command> {
+    let shown = keys.show();
+    let had = take_from_others(shortcuts, command, &shown);
+    if command.first_keys() == shown {
+        shortcuts.remove(&command.id());
+    } else {
+        shortcuts.insert(command.id(), keys.write());
+    }
+    had
+}
+
+/// Gives a command the key back that it had at first.
+pub fn give_back(shortcuts: &mut BTreeMap<String, String>, command: Command) -> Option<Command> {
+    shortcuts.remove(&command.id());
+    let keys = command.first_keys();
+    if keys.is_empty() { None } else { take_from_others(shortcuts, command, &keys) }
+}
+
+fn take_from_others(
+    shortcuts: &mut BTreeMap<String, String>,
+    command: Command,
+    shown: &str,
+) -> Option<Command> {
+    let had = Command::with_shortcuts()
+        .find(|other| *other != command && other.keys_in(shortcuts) == shown)?;
+    shortcuts.insert(had.id(), String::new());
+    Some(had)
 }
 
 /// A menu of the menu bar.
@@ -545,7 +716,7 @@ pub fn mac_menus(app: App) -> Menu {
 fn add(app: App, menu: Submenu, command: Command) -> Submenu {
     menu.item(app.t(command.name()), |item| {
         let item = item.action(move || app.run(command));
-        match command.entry().and_then(Entry::accelerator) {
+        match command.now().and_then(Keys::accelerator) {
             Some(key) => item.accelerator(key),
             None => item,
         }
@@ -642,13 +813,13 @@ mod tests {
         for (i, a) in TABLE.iter().enumerate() {
             for b in &TABLE[i + 1..] {
                 assert!(
-                    a.press == Press::None || a.modifiers() != b.modifiers() || a.press != b.press,
+                    a.keys.press == Press::None || a.keys != b.keys,
                     "{:?} {:?}",
                     a.command,
                     b.command
                 );
             }
-            let shown = a.accelerator().map(|key| key.key());
+            let shown = a.keys.accelerator().map(|key| key.key());
             assert_ne!(shown, Some(Code::Unidentified), "{:?}", a.command);
         }
     }
@@ -708,5 +879,70 @@ mod tests {
         assert_eq!(Run.keys(), "F9");
         assert_eq!(Copy.keys(), if MAC { "⌘C" } else { "Ctrl+C" });
         assert_eq!(SaveAs.keys(), "");
+    }
+
+    #[test]
+    fn keys_can_be_changed() {
+        use Command::*;
+        let main = if MAC { Modifiers::META } else { Modifiers::CONTROL };
+        let none = Modifiers::empty();
+        let f = |key| Key::Named(key);
+        let letter = |c: &str| Key::Character(c.into());
+        let mut all = BTreeMap::new();
+        // F6 was free, F9 belonged to Run.
+        assert_eq!(assign(&mut all, Test, Keys::of(&f(NamedKey::F6), none).unwrap()), None);
+        assert_eq!(assign(&mut all, Build, Keys::of(&f(NamedKey::F9), none).unwrap()), Some(Run));
+        assert_eq!(Run.keys_in(&all), "");
+        assert_eq!(Build.keys_in(&all), "F9");
+        use_shortcuts(&all);
+        assert_eq!(find(&f(NamedKey::F6), none), Some(Test));
+        assert_eq!(find(&f(NamedKey::F9), none), Some(Build));
+        assert_eq!(find(&f(NamedKey::F9), main), None);
+        assert_eq!((Build.keys().as_str(), Run.keys().as_str()), ("F9", ""));
+        // Back to its own.
+        let keys = Keys::of(&f(NamedKey::F9), main).unwrap();
+        assert_eq!(assign(&mut all, Build, keys), None);
+        assert!(!all.contains_key("Build"));
+        all.insert("Complete".into(), Keys::of(&letter("I"), main).unwrap().write());
+        assign(&mut all, Test, Keys::of(&f(NamedKey::F9), none).unwrap());
+        assert_eq!(give_back(&mut all, Run), Some(Test));
+        assert_eq!((Run.keys_in(&all).as_str(), Test.keys_in(&all).as_str()), ("F9", ""));
+        all.insert("Later".into(), "Main+x".into());
+        all.insert("Save".into(), "?!".into());
+        use_shortcuts(&all);
+        assert_eq!(find(&letter("i"), main), Some(Complete));
+        assert_eq!(find(&letter(" "), Modifiers::CONTROL), None);
+        assert_eq!(find(&letter("s"), main), Some(Save));
+        use_shortcuts(&BTreeMap::new());
+        assert_eq!(find(&letter(" "), Modifiers::CONTROL), Some(Complete));
+    }
+
+    #[test]
+    fn a_command_cannot_take_what_types_or_edits() {
+        let main = if MAC { Modifiers::META } else { Modifiers::CONTROL };
+        let none = Modifiers::empty();
+        for (key, held) in [
+            (Key::Character("a".into()), none),
+            (Key::Character("c".into()), main),
+            // AltGr, and a menu.
+            (Key::Character("q".into()), main | Modifiers::ALT),
+            (Key::Character("f".into()), Modifiers::ALT),
+            (Key::Named(NamedKey::Enter), none),
+            (Key::Named(NamedKey::ArrowLeft), main),
+            (Key::Named(NamedKey::Tab), none),
+            (Key::Named(NamedKey::Control), main),
+        ] {
+            assert_eq!(Keys::of(&key, held), None, "{key:?} {held:?}");
+        }
+        for (key, held, text) in [
+            (Key::Named(NamedKey::F12), main | Modifiers::SHIFT, "Main+Shift+F12"),
+            (Key::Named(NamedKey::ArrowUp), Modifiers::ALT, "Alt+ArrowUp"),
+            (Key::Character("+".into()), main | Modifiers::SHIFT, "Main+Shift++"),
+            (Key::Character("5".into()), main, "Main+5"),
+        ] {
+            let keys = Keys::of(&key, held).unwrap();
+            assert_eq!(keys.write(), text);
+            assert_eq!(Keys::read(text), Some(keys));
+        }
     }
 }

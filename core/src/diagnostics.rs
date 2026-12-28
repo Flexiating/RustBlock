@@ -68,7 +68,14 @@ fn located(line: &str) -> Option<Diagnostic> {
 }
 
 fn linker(line: &str) -> Option<Diagnostic> {
-    let message = ["undefined reference to ", "multiple definition of "]
+    // The one before the last is for arrays of more than 2 GB, the last for a program that runs.
+    let marks = [
+        "undefined reference to ",
+        "multiple definition of ",
+        "relocation truncated to fit",
+        "cannot open output file ",
+    ];
+    let message = marks
         .iter()
         .find_map(|mark| line.find(mark).map(|at| line[at..].to_string()))
         // Apple's linker names what is missing on a line of its own.
@@ -163,6 +170,11 @@ mod tests {
             "Undefined symbols for architecture arm64:\n  \"f()\", referenced from:\n      _main in x.o\n",
         );
         assert_eq!(found[0].message, "undefined symbol \"f()\"");
+        let found = parse(
+            "ld.exe: cannot open output file bai.exe: Permission denied\nx.o:x.cpp:(.text+0x7): relocation truncated to fit: R_X86_64_PC32 against `.bss'\n",
+        );
+        assert_eq!(found[0].message, "cannot open output file bai.exe: Permission denied");
+        assert!(found[1].message.starts_with("relocation truncated to fit"));
     }
 
     #[test]

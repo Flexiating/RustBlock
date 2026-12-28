@@ -65,7 +65,8 @@ fn action(app: App, svg: &'static str, text: Text, command: Command) -> impl Int
         .children((
             icon(svg, 19.0).style(move |s| s.color(app.colours().primary)),
             Label::new(move || app.t(text)).style(|s| s.font_size(15.0).flex_grow(1.0)),
-            Label::new(command.keys()).style(move |s| s.color(app.colours().muted)),
+            Label::new(move || app.settings.with(|s| command.keys_in(&s.shortcuts)))
+                .style(move |s| s.color(app.colours().muted)),
         ))
         .style(move |s| row(s, app).height(38.0).gap(12.0))
         .on_click(move |_| app.run(command))
