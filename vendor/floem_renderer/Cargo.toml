@@ -1,0 +1,20 @@
+[package]
+name = "floem_renderer"
+version = "0.3.0"
+edition = "2024"
+description = "What Floem's renderers share: the trait they implement, text, images and GPU setup"
+license = "MIT"
+
+[dependencies]
+peniko = { version = "0.6.0", features = ["serde"] }
+resvg = "0.46"
+parley = { version = "0.14.0", features = ["bytemuck"] }
+fontique = "0.14.0"
+winit = "=0.31.0-beta.5"
+wgpu = "27.0"
+crossbeam = { version = "0.8", optional = true }
+futures = "0.3.32"
+floem_style = { git = "https://github.com/lapce/floem", rev = "555c1c54462236268739b0bf7b1922f0e68191e1" }
+
+[features]
+crossbeam = ["dep:crossbeam"]

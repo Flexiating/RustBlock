@@ -13,3 +13,8 @@
 One of its tests needs a font from Floem's own folder, so run them there: copy `src` over `crates/tiny_skia_renderer/src` and call `cargo test -p floem_tiny_skia_renderer`.
 
 `floem_vger_renderer` is from the same commit, under MIT. It draws with the graphics chip. One thing is changed in `src/lib.rs`: with DirectX 12, two pictures may be on their way to the screen instead of one, as with Vulkan. On Windows 10 with an AMD Radeon Vega 8 and a 120 Hz screen, scrolling made 408 pictures for 100 steps of the wheel before and 805 after, one every 8.3 ms.
+
+`floem_renderer` is from the same commit, under MIT. The renderers share it. Changed in `src/gpu_resources.rs`:
+
+- The chip's memory is reserved in blocks of 8 MB and 4 MB. With DirectX 12 the default is 256 MB and 64 MB, however little is drawn.
+- On Windows only DirectX 12 is asked for a graphics chip first. The drivers of Vulkan and OpenGL are loaded only when it finds none.

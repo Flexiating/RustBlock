@@ -106,6 +106,7 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 | Save / save all | Ctrl+S / Ctrl+Shift+S |
 | Show the logs / the management | F2 / Shift+F2 |
 | Cut line / delete line | Ctrl+L / Ctrl+Shift+L |
+| Cut / copy / paste, besides Ctrl+X, C and V | Shift+Delete / Ctrl+Insert / Shift+Insert |
 | Uppercase / lowercase | Ctrl+Shift+U / Ctrl+U |
 | Go to the matching brace | Ctrl+Shift+B |
 | Toggle bookmark / next / previous | Ctrl+B / Alt+PgDn / Alt+PgUp |
@@ -117,7 +118,7 @@ The window follows Code::Blocks, which students know from contests: menus and a 
 
 As in Code::Blocks, build and run opens a terminal window for the program's input and output. It shows the exit code and the time, and waits for a key. A setting runs it in the Program log below instead.
 
-On Mac, Cmd replaces Ctrl, and Cmd+. also aborts.
+On Mac, Cmd replaces Ctrl, and Cmd+. also aborts. The keys of the commands in the menus can be changed under Settings > Environment > Keyboard shortcuts.
 
 ### Graph editor
 

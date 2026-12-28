@@ -823,7 +823,6 @@ dependencies = [
 [[package]]
 name = "floem_renderer"
 version = "0.3.0"
-source = "git+https://github.com/lapce/floem?rev=555c1c54462236268739b0bf7b1922f0e68191e1#555c1c54462236268739b0bf7b1922f0e68191e1"
 dependencies = [
  "floem_style",
  "fontique",
@@ -831,7 +830,6 @@ dependencies = [
  "parley",
  "peniko",
  "resvg",
- "wasm-bindgen-futures",
  "wgpu",
  "winit",
 ]
@@ -2697,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "rustblock"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "floem",
  "objc2 0.6.5",
@@ -2711,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "rustblock-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "libc",
  "portable-pty",

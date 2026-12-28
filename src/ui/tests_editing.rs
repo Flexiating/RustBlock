@@ -124,6 +124,7 @@ fn the_value_shows_under_the_pointer() {
 fn a_wrapped_line_stays_clear_of_the_scroll_bar() {
     let (mut page, tab) = Page::with("a.cpp", &format!("{}\n", "abcde ".repeat(60)));
     let ed = tab.editor.get_untracked().unwrap();
+    let space = 0.6 * page.app.settings.with_untracked(|s| s.font_size) as f64;
     let mut widest: f64 = 0.0;
     // One of these widths has a word that ends right at the edge.
     for tests in 260..310 {
@@ -131,7 +132,9 @@ fn a_wrapped_line_stays_clear_of_the_scroll_bar() {
         page.step();
         let room = ed.viewport.get_untracked().width();
         let text = ed.text_layout(0).text.size().width;
-        assert!(text <= room - 8.0, "{text} {room}");
+        // The space after the last word may be under the bar, but not outside the view.
+        assert!(text <= room, "{text} {room}");
+        assert!(text - space <= room - 10.0, "{text} {room}");
         widest = widest.max(text / room);
     }
     assert!(widest > 0.95, "{widest}");

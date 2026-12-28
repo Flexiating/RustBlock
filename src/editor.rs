@@ -799,7 +799,6 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
     });
     let (paint_tab, style_tab) = (tab.clone(), tab.clone());
     let (viewport, cursor, screen) = (ed.viewport, ed.cursor, ed.screen_lines);
-    let paint_ed = ed.clone();
     let revision = ed.doc().cache_rev();
     let drawn = RefCell::new(Numbers::default());
     let move_at = line_at.clone();
@@ -816,17 +815,35 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let (wrapped, caret_line, numbered) = app
             .settings
             .with(|s| (s.editing.word_wrap, s.editing.caret_line, s.editing.line_numbers));
-        // A line that is wrapped takes several rows.
-        let row = |line: usize| if wrapped { paint_ed.vline_of_line(line).get() } else { line };
-        let band = |line: usize| {
-            Rect::from_origin_size((0.0, row(line) as f64 * height - top), (size.width, height))
+        // A line that is wrapped takes several rows. Floem knows where the lines in view are; for
+        // any other it would count the rows of half the file, each time this is drawn.
+        let in_view: Vec<(usize, f64)> =
+            if wrapped { screen.with(|seen| seen.iter_lines_y().collect()) } else { Vec::new() };
+        let below = screen.with(|seen| {
+            seen.lines.last().and_then(|last| seen.info(*last)).map_or(top, |i| i.vline_y + height)
+        });
+        let start = |line: usize| {
+            if !wrapped {
+                return line as f64 * height;
+            }
+            match in_view.binary_search_by_key(&line, |(line, _)| *line) {
+                Ok(at) => in_view[at].1,
+                Err(0) => top - 100.0 * height,
+                Err(_) => below + 100.0 * height,
+            }
         };
+        let band =
+            |line: usize| Rect::from_origin_size((0.0, start(line) - top), (size.width, height));
         let line_of = |offset: usize| text.line_of_offset(offset.min(text.len()));
-        let rows = |line: usize| {
-            if wrapped && line < text.last_line() {
-                (row(line + 1) - row(line)) as f64
+        // Where the last row of a line ends.
+        let bottom = |line: usize| {
+            let last = in_view.last().is_some_and(|(last, _)| *last == line);
+            if wrapped && last {
+                below - top
+            } else if wrapped && in_view.iter().any(|(seen, _)| *seen == line) {
+                band(line + 1).y0
             } else {
-                1.0
+                band(line).y1
             }
         };
 
@@ -852,13 +869,8 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         let seen = if !numbered {
             0..0
         } else if wrapped {
-            let lines = screen.with(|seen| {
-                seen.iter_lines().fold(None, |all, line| match all {
-                    None => Some((line, line)),
-                    Some((first, last)) => Some((line.min(first), line.max(last))),
-                })
-            });
-            lines.map_or(0..0, |(first, last)| first..(last + 1).min(end))
+            let lines = in_view.first().zip(in_view.last());
+            lines.map_or(0..0, |(first, last)| first.0..(last.0 + 1).min(end))
         } else {
             let last = ((top + size.height) / height).ceil().max(0.0) as usize;
             (top / height).max(0.0) as usize..last.min(end)
@@ -873,8 +885,7 @@ fn margin(app: App, tab: Tab, ed: Editor) -> impl IntoView {
         if app.settings.with(|s| s.editing.change_bar) {
             paint_tab.changes.with(|changes| {
                 for (first, last, saved) in changes.lines(&text) {
-                    let end = band(last).y0 + height * rows(last);
-                    let bar = Rect::new(edge + 1.0, band(first).y0, edge + 4.0, end);
+                    let bar = Rect::new(edge + 1.0, band(first).y0, edge + 4.0, bottom(last));
                     if bar.y1 > 0.0 && bar.y0 < size.height {
                         let colour = if saved { c.tool_green } else { c.tool_yellow };
                         cx.fill(&bar, colour, 0.0);
