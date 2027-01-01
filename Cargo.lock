@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "rustblock"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "floem",
  "objc2 0.6.5",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "rustblock-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "libc",
  "portable-pty",
