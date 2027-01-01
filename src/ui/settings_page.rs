@@ -791,7 +791,11 @@ fn debugger(app: App) -> impl IntoView {
     let commands = small_editor(
         app,
         &app.draft.with_untracked(|s| s.debugging.commands.clone()),
-        |ed| ed.doc().receive_char(ed, " "),
+        |ed, held| {
+            if !held.contains(Modifiers::SHIFT) {
+                ed.doc().receive_char(ed, " ");
+            }
+        },
         move |new| app.draft.update(|s| s.debugging.commands = new),
     );
     let commands = Stack::new().children(commands).style(move |s| {

@@ -135,6 +135,74 @@ impl Indent {
         let tabs = space.contains('\t') || self.tabs && !space.contains(' ');
         if tabs { "\t".into() } else { " ".repeat(self.size).into() }
     }
+
+    /// What Tab changes, and Shift+Tab with `back`, in order. Without a selection Tab goes on to
+    /// the next stop. Otherwise the lines move by a step, and nothing that is selected is replaced.
+    pub fn tab(
+        self,
+        text: &str,
+        chosen: &[Range<usize>],
+        back: bool,
+    ) -> Vec<(Range<usize>, String)> {
+        let line_start = |at: usize| text[..at].rfind('\n').map_or(0, |found| found + 1);
+        let mut all = Vec::new();
+        if !back && chosen.iter().all(Range::is_empty) {
+            for caret in chosen {
+                let before = &text[line_start(caret.start)..caret.start];
+                all.push((caret.clone(), self.to_next_stop(before)));
+            }
+        } else {
+            for chosen in chosen {
+                let mut start = line_start(chosen.start);
+                loop {
+                    let end = text[start..].find('\n').map_or(text.len(), |found| start + found);
+                    let line = &text[start..end];
+                    let space = line.len() - line.trim_start_matches([' ', '\t']).len();
+                    let (space, rest) = line.split_at(space);
+                    let inside = start + space.len();
+                    if back {
+                        all.extend(
+                            self.back_out(space).map(|(kept, new)| (start + kept..inside, new)),
+                        );
+                    } else if !rest.trim().is_empty() {
+                        all.push((inside..inside, self.to_next_stop(space)));
+                    }
+                    start = end + 1;
+                    // A selection that ends where a line starts has nothing of that line.
+                    if start >= chosen.end {
+                        break;
+                    }
+                }
+            }
+        }
+        all.sort_by_key(|(range, _)| (range.start, range.end));
+        all.dedup();
+        all
+    }
+
+    /// The column after `before`, which starts a line.
+    fn column(self, before: &str) -> usize {
+        before.chars().fold(0, |column, c| match c {
+            '\t' => (column / self.size + 1) * self.size,
+            _ => column + 1,
+        })
+    }
+
+    fn to_next_stop(self, before: &str) -> String {
+        let space = &before[..before.len() - before.trim_start_matches([' ', '\t']).len()];
+        let step = self.after(space);
+        if step == "\t" {
+            return step.into();
+        }
+        " ".repeat(self.size - self.column(before) % self.size)
+    }
+
+    /// How much of `space` stays when its line goes back to the stop before, and what follows it.
+    fn back_out(self, space: &str) -> Option<(usize, String)> {
+        let to = self.column(space).checked_sub(1)? / self.size * self.size;
+        let kept = (0..space.len()).rev().find(|&kept| self.column(&space[..kept]) <= to)?;
+        Some((kept, " ".repeat(to - self.column(&space[..kept]))))
+    }
 }
 
 impl Editing {
@@ -222,6 +290,58 @@ mod tests {
         assert_eq!(indent.after(""), "\t");
         // The line above says more than the setting.
         assert_eq!(indent.after("  "), "  ");
+    }
+
+    fn tabbed(indent: Indent, text: &str, chosen: Range<usize>, back: bool) -> String {
+        let mut new = text.to_string();
+        for (range, with) in indent.tab(text, &[chosen], back).into_iter().rev() {
+            new.replace_range(range, &with);
+        }
+        new
+    }
+
+    #[test]
+    fn tab_goes_to_the_next_stop() {
+        let spaces = Indent { size: 4, tabs: false };
+        let tabs = Indent { size: 4, tabs: true };
+        assert_eq!(tabbed(spaces, "a;", 0..0, false), "    a;");
+        assert_eq!(tabbed(spaces, "ab;", 2..2, false), "ab  ;");
+        assert_eq!(tabbed(spaces, "ế;", 3..3, false), "ế   ;");
+        assert_eq!(tabbed(tabs, "a;", 0..0, false), "\ta;");
+        assert_eq!(tabbed(Indent { size: 2, tabs: false }, "a\n  b", 4..4, false), "a\n    b");
+        // A line goes on as it starts.
+        assert_eq!(tabbed(spaces, "\ta", 1..1, false), "\t\ta");
+        assert_eq!(tabbed(tabs, "    a", 4..4, false), "        a");
+    }
+
+    #[test]
+    fn chosen_lines_go_in_together() {
+        let spaces = Indent { size: 4, tabs: false };
+        assert_eq!(tabbed(spaces, "a;\n\n  b;\nc;\n", 0..9, false), "    a;\n\n    b;\nc;\n");
+        assert_eq!(tabbed(spaces, "a b\n", 0..1, false), "    a b\n");
+        assert_eq!(tabbed(Indent { size: 4, tabs: true }, "a\nb", 0..3, false), "\ta\n\tb");
+    }
+
+    #[test]
+    fn shift_tab_goes_back_by_one_step() {
+        let spaces = Indent { size: 4, tabs: false };
+        assert_eq!(tabbed(spaces, "\t\t\ta;", 5..5, true), "\t\ta;");
+        assert_eq!(tabbed(spaces, "        a;", 9..9, true), "    a;");
+        assert_eq!(tabbed(spaces, "      a;", 0..0, true), "    a;");
+        assert_eq!(tabbed(spaces, "    \ta;", 0..0, true), "    a;");
+        assert_eq!(tabbed(spaces, "  \t\ta;", 0..0, true), "  \ta;");
+        assert_eq!(tabbed(spaces, "a;", 2..2, true), "a;");
+        assert_eq!(tabbed(spaces, "", 0..0, true), "");
+        assert_eq!(tabbed(Indent { size: 2, tabs: false }, "    a;", 4..4, true), "  a;");
+        assert_eq!(tabbed(Indent { size: 2, tabs: false }, "\t  a;", 4..4, true), "\ta;");
+        assert_eq!(tabbed(spaces, "\ta\n\t\tb\n\tc\n", 0..6, true), "a\n\tb\n\tc\n");
+    }
+
+    #[test]
+    fn two_cursors_on_a_line_move_it_once() {
+        let spaces = Indent { size: 4, tabs: false };
+        assert_eq!(spaces.tab("        a", &[1..1, 9..9], true), [(4..8, String::new())]);
+        assert_eq!(spaces.tab("a\nb", &[0..0, 2..2], false).len(), 2);
     }
 
     #[test]
