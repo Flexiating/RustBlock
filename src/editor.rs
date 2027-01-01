@@ -16,11 +16,11 @@ use floem::ui_events::pointer::PointerButton;
 use floem::views::editor::command::{Command as EditorCommand, CommandExecuted};
 use floem::views::editor::core::buffer::rope_text::RopeText;
 use floem::views::editor::core::command::{EditCommand, MoveCommand};
-use floem::views::editor::core::cursor::{Cursor, CursorAffinity};
+use floem::views::editor::core::cursor::{Cursor, CursorAffinity, CursorMode};
 use floem::views::editor::core::editor::EditType;
 use floem::views::editor::core::indent::IndentStyle;
 use floem::views::editor::core::mode::Mode;
-use floem::views::editor::core::selection::Selection;
+use floem::views::editor::core::selection::{SelRegion, Selection};
 use floem::views::editor::core::xi_rope::Rope;
 use floem::views::editor::id::EditorId;
 use floem::views::editor::keypress::{KeypressKey, KeypressMap};
@@ -34,7 +34,7 @@ use floem::views::editor::text_document::TextDocument;
 use floem::views::editor::{Editor, EditorStyle};
 use rustblock_core::Language;
 use rustblock_core::diagnostics::Severity;
-use rustblock_core::editing::Spaces;
+use rustblock_core::editing::{Indent, Spaces};
 use rustblock_core::highlight::States;
 use rustblock_core::search;
 use rustblock_core::settings::Settings;
@@ -298,7 +298,6 @@ fn keymap() -> KeypressMap {
     let mut add = |key: Key, modifiers, command| {
         map.keymaps.insert(KeypressKey { key, modifiers }, command);
     };
-    add(Key::Named(NamedKey::Tab), Modifiers::SHIFT, EditorCommand::Edit(EditCommand::OutdentLine));
     if !cfg!(target_os = "macos") {
         add(Key::Named(NamedKey::Home), main, EditorCommand::Move(MoveCommand::DocumentStart));
         add(Key::Named(NamedKey::End), main, EditorCommand::Move(MoveCommand::DocumentEnd));
@@ -459,6 +458,12 @@ pub fn code_editor(app: App, tab: Tab) -> impl IntoView {
             Key::Named(NamedKey::Backspace)
                 if press.modifiers.is_empty() && keys_typist.backspace(&ed_now) =>
             {
+                return CommandExecuted::Yes;
+            }
+            Key::Named(NamedKey::Tab) if (press.modifiers - Modifiers::SHIFT).is_empty() => {
+                let lines = ed_now.text();
+                let step = app.settings.with_untracked(|s| s.editing.indent(lines.lines(..)));
+                indent(&ed_now, step, press.modifiers);
                 return CommandExecuted::Yes;
             }
             Key::Named(NamedKey::Home)
@@ -989,11 +994,40 @@ impl Numbers {
     }
 }
 
+/// Tab and Shift+Tab in code, which Floem does without looking at the settings: it puts a tab in
+/// place of what is selected.
+pub fn indent(ed: &Editor, step: Indent, held: Modifiers) {
+    if ed.read_only.get_untracked() {
+        return;
+    }
+    let chosen = ed.cursor.with_untracked(|cursor| cursor.edit_selection(&ed.rope_text()));
+    let ranges: Vec<_> = chosen.regions().iter().map(|one| one.min()..one.max()).collect();
+    let edits = step.tab(&ed.text().to_string(), &ranges, held.contains(Modifiers::SHIFT));
+    if edits.is_empty() {
+        return;
+    }
+    let moved = |at: usize| {
+        let before = edits.iter().filter(|(range, _)| range.start <= at);
+        before.fold(at, |now, (range, new)| now + new.len() - (at.min(range.end) - range.start))
+    };
+    let mut after = Selection::new();
+    for one in chosen.regions() {
+        let (start, end) = (moved(one.start), moved(one.end));
+        after.add_region(SelRegion::new(start, end, CursorAffinity::Backward, None));
+    }
+    let mut places = edits.iter().map(|(range, new)| {
+        let place = Selection::region(range.start, range.end, CursorAffinity::Backward);
+        (place, new.as_str())
+    });
+    ed.doc().edit(&mut places, EditType::Other);
+    ed.cursor.set(Cursor::new(CursorMode::Insert(after), None, None));
+}
+
 /// A field for several lines of text. `changed` gets the new text after each edit.
 pub fn small_editor(
     app: App,
     text: &str,
-    on_tab: impl Fn(&Editor) + 'static,
+    on_tab: impl Fn(&Editor, Modifiers) + 'static,
     changed: impl Fn(String) + 'static,
 ) -> TextEditor {
     let keys = Rc::new(keymap());
@@ -1003,7 +1037,7 @@ pub fn small_editor(
             return CommandExecuted::Yes;
         }
         if press.key == Key::Named(NamedKey::Tab) {
-            on_tab(&ed.get_untracked());
+            on_tab(&ed.get_untracked(), press.modifiers);
             return CommandExecuted::Yes;
         }
         if is_paste(&press.key, press.modifiers) {

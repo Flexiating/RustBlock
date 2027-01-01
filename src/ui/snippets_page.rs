@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use floem::prelude::*;
 use floem::style::{CursorStyle, Style};
-use rustblock_core::edit::INDENT;
 use rustblock_core::settings::Settings;
 use rustblock_core::snippets::{FileKind, Snippet};
 
@@ -13,8 +12,10 @@ use super::settings_page::row;
 use super::widgets::{Name, choices, field, text_button};
 use crate::app::App;
 use crate::commands::{Command, kind_name, new_name, template_name};
-use crate::editor::small_editor;
+use crate::editor::{indent, small_editor};
 use crate::texts::{self, Text, fill};
+use rustblock_core::edit::INDENT;
+use rustblock_core::editing::Indent;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum What {
@@ -242,8 +243,9 @@ fn code(app: App, what: What, shown: Shown) -> impl IntoView {
         Shown::Own(at) => what.all(s)[at].text.clone(),
         Shown::Nothing => String::new(),
     });
-    let indent = |ed: &floem::views::editor::Editor| ed.doc().receive_char(ed, INDENT);
-    let editor = small_editor(app, &start, indent, move |new| app.draft.update(|s| place(s, new)));
+    let step = Indent { size: INDENT.len(), tabs: false };
+    let on_tab = move |ed: &_, held| indent(ed, step, held);
+    let editor = small_editor(app, &start, on_tab, move |new| app.draft.update(|s| place(s, new)));
     Stack::new().children(editor).style(move |s| {
         let c = app.colours();
         s.width_full()

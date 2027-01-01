@@ -1341,6 +1341,65 @@ fn templates_are_kept_in_the_settings() {
 }
 
 #[test]
+fn tab_in_the_default_code_goes_in_and_back_out() {
+    let mut page = Page::new();
+    page.app.open_settings(Section::Templates);
+    page.step();
+    page.window.click(700.0, 500.0);
+    page.step();
+    let code = |page: &Page| page.app.draft.with_untracked(|s| s.default_code.cpp.clone());
+    let (none, back) = (Modifiers::empty(), Modifiers::SHIFT);
+    page.write("a;");
+    page.key(NamedKey::Home, none);
+    page.key(NamedKey::Tab, none);
+    page.key(NamedKey::Tab, none);
+    assert_eq!(code(&page), "        a;");
+    page.key(NamedKey::Tab, back);
+    assert_eq!(code(&page), "    a;");
+    page.key(NamedKey::Tab, back);
+    page.key(NamedKey::Tab, back);
+    assert_eq!(code(&page), "a;");
+    // What is selected moves, and is not replaced.
+    page.key(NamedKey::End, back);
+    page.key(NamedKey::Tab, none);
+    assert_eq!(code(&page), "    a;");
+    page.key(NamedKey::Tab, back);
+    assert_eq!(code(&page), "a;");
+}
+
+#[test]
+fn tab_moves_lines_by_one_step() {
+    let (mut page, tab) = Page::with("a.cpp", "\t\t\ta;\nb;\n");
+    let (none, back) = (Modifiers::empty(), Modifiers::SHIFT);
+    tab.select(5..5);
+    page.key(NamedKey::Tab, back);
+    assert_eq!(tab.text().to_string(), "\t\ta;\nb;\n");
+    assert_eq!(tab.selection(), 4..4);
+    // Chosen code goes in, and stays chosen.
+    tab.replace_all_text("a;\nb;\nc;\n");
+    tab.select(1..5);
+    page.key(NamedKey::Tab, none);
+    assert_eq!(tab.text().to_string(), "    a;\n    b;\nc;\n");
+    assert_eq!(tab.selection(), 5..13);
+    page.key(NamedKey::Tab, none);
+    page.key(NamedKey::Tab, back);
+    assert_eq!(tab.text().to_string(), "    a;\n    b;\nc;\n");
+    page.command("z");
+    assert_eq!(tab.text().to_string(), "        a;\n        b;\nc;\n");
+    // As the settings say.
+    page.app.change_settings(|s| s.editing.tab_size = 2);
+    tab.replace_all_text("a;");
+    tab.select(0..0);
+    page.key(NamedKey::Tab, none);
+    assert_eq!(tab.text().to_string(), "  a;");
+    page.app.change_settings(|s| s.editing.use_tabs = true);
+    tab.replace_all_text("a;");
+    tab.select(0..0);
+    page.key(NamedKey::Tab, none);
+    assert_eq!(tab.text().to_string(), "\ta;");
+}
+
+#[test]
 fn saving_tidies_the_file_and_leaves_the_cursor() {
     let (mut page, tab) = Page::with("a.cpp", "int a;  \nint b;");
     tab.select(15..15);
